@@ -264,6 +264,8 @@ const LIB = [
   ["millstone", "Mahlstein", "Artifact", "{G}", 2, {}, "{T}, Mill a card: You gain 1 life."],
   ["collective", "Sammelmarke", "Sorcery", "{G}", 2, {}, "Put a +1/+1 counter on each creature target player controls."],
   ["dispatch", "Abfertigung", "Instant", "{G}", 2, {}, "Tap target creature. Metalcraft — If you control three or more artifacts, exile that creature."],
+  ["vandal", "Zerstörwut", "Sorcery", "{G}", 2, {}, "Destroy target artifact you don't control.\nOverload {1}{G}"],
+  ["devil", "Opferteufel", "Creature — Devil", "{G}", 2, { power: "1", toughness: "1" }, "Whenever a player sacrifices a permanent, you gain 1 life."],
 ];
 const facts = new Map();
 
@@ -1624,6 +1626,28 @@ describe("Bedingungen, Modi, X und Cycling", () => {
     castAndResolve(game, "u0", "Abfertigung", random, [a]);
     for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
     expect(game.players.u1.exile).toContain(a);
+  });
+
+  it("Overload: alle passenden Objekte statt eines Ziels; „Whenever a player sacrifices a permanent“", () => {
+    const { game, random } = started();
+    forest(game, "u0", 2);
+    const a = put(game, "u1", "Altar", "battlefield");
+    const b = put(game, "u1", "Altar", "battlefield");
+    const mine = put(game, "u0", "Mahlstein", "battlefield");
+    const id = put(game, "u0", "Zerstörwut", "hand", { only: "library" });
+    const card = view(game, "u0").players[0].hand.find(c => c.id === id);
+    expect(card.overload).toEqual({ ok: true, cost: "{1}{G}" });
+    expect(act(game, "u0", { type: "cast", id, overload: true }, random).ok).toBe(true);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u1.graveyard).toEqual(expect.arrayContaining([a, b]));
+    expect(game.players.u0.battlefield).toContain(mine);
+    put(game, "u0", "Opferteufel", "battlefield");
+    const life = game.players.u0.life;
+    const altar = put(game, "u0", "Altar", "battlefield");
+    const bear = put(game, "u0", "Bär", "battlefield");
+    expect(act(game, "u0", { type: "activate", id: altar, index: 0, pay: [bear] }, random).ok).toBe(true);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.life).toBe(life + 1);
   });
 
   it("„For each opponent, create …“", () => {

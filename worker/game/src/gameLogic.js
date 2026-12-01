@@ -1319,7 +1319,15 @@ function resolveTop(game) {
   if (def.types.instant || def.types.sorcery) {
     const base = def.rules?.spell ?? { effects: [], specs: [], unparsed: [] };
     const spell = base.modes ? (Array.isArray(item.modeList) ? combineModes(base.modes, item.modeList) : base.modes[item.mode] ?? { effects: [], specs: [], unparsed: [] }) : base;
-    if (spell.specs.length > 0 && !targetsLegal(game, spell.specs, item.targets ?? [], item.controller, srcOfDef(def, card.id), { checkLimit: false })) {
+    if (item.overloaded) {
+      // Overload: statt eines Ziels jedes passende Objekt (ohne Anvisieren: Hexproof schützt nicht)
+      const ids = validTargets(game, spell.specs[0], item.controller, srcOfDef(def, card.id), { counting: true });
+      addLog(game, `${def.name} löst sich mit Overload auf (${ids.length} betroffen).`);
+      for (const id of ids) {
+        if (game.choice) break;
+        runEffects(game, spell.effects, { controller: item.controller, source: card.id, sourceName: def.name, targets: [id], unparsed: spell.unparsed, x: item.x, snap: snapshotTargets(game, [id]), castInfo: { greatestPower: 0, fromExile: Boolean(item.fromExile) } });
+      }
+    } else if (spell.specs.length > 0 && !targetsLegal(game, spell.specs, item.targets ?? [], item.controller, srcOfDef(def, card.id), { checkLimit: false })) {
       addLog(game, `${def.name} verpufft (Ziel nicht mehr gültig).`);
     } else {
       addLog(game, `${def.name} löst sich auf.`);
@@ -4524,6 +4532,7 @@ function cardView(game, id, viewerId, { hideFace = false } = {}) {
     cycle: card.owner === viewerId ? cycleOptions(game, viewerId, card) : null,
     foretell: card.owner === viewerId ? foretellOptions(game, viewerId, card) : null,
     evoke: card.owner === viewerId ? evokeOptions(game, viewerId, card) : null,
+    ...(card.owner === viewerId && def.rules?.overload ? { overload: altCostOptions(game, viewerId, card, def.rules.overload) } : {}),
     mutate: card.owner === viewerId ? mutateOptions(game, viewerId, card) : null,
     mutated: card.mutStack ? card.mutStack.length : 0,
     rulesNotes: (def.rules?.notes ?? []).slice(0, 4).map(note => note.replace(/~/g, def.name)),
@@ -5141,7 +5150,8 @@ function castAction(game, userId, action) {
     if (!Number.isInteger(mode) || !spellRules.modes[mode]) return fail("Wähle zuerst einen Modus für diesen Zauber.");
     activeRules = spellRules.modes[mode];
   }
-  const specs = activeRules?.specs ?? [];
+  const overloaded = action.overload === true && Boolean(def.rules?.overload) && found.zone === "hand";
+  const specs = overloaded ? [] : activeRules?.specs ?? [];
   if (specs.length > 0 && !targetsLegal(game, specs, action.targets, userId, srcOfDef(def, found.card.id))) return fail("Wähle gültige Ziele für diesen Zauber.");
 
   const x = isInt(action.x) ? clampInt(action.x, 0, 99) : 0;
@@ -5153,7 +5163,7 @@ function castAction(game, userId, action) {
   const evoked = action.evoke === true && Boolean(def.rules?.evoke) && found.zone === "hand";
   const mutating = typeof action.mutate === "string" && Boolean(def.rules?.mutate) && found.zone === "hand";
   if (mutating && !mutateTargets(game, userId).includes(action.mutate)) return fail("Mutate: Wähle eine eigene Kreatur, die kein Mensch ist.");
-  const cost = (freeInfo ? "" : flashback ? def.rules.flashback : foretold ? def.rules.foretell : evoked ? def.rules.evoke : mutating ? def.rules.mutate : hasFreeCast(game, userId, def) ? "" : def.manaCost) + ward;
+  const cost = (freeInfo ? "" : flashback ? def.rules.flashback : foretold ? def.rules.foretell : evoked ? def.rules.evoke : overloaded ? def.rules.overload : mutating ? def.rules.mutate : hasFreeCast(game, userId, def) ? "" : def.manaCost) + ward;
   const alt = planWithAlternatives(game, userId, def, { manaCost: cost, x, extraGeneric: tax - costReduction(game, def, userId), pool: player.pool, sources: chosenSources(manaSources(game, userId), action) });
   const plan = alt.plan;
   if (!plan.ok) {
@@ -5182,7 +5192,7 @@ function castAction(game, userId, action) {
   found.card.revealed = false;
   const greatestPower = player.battlefield.reduce((max, id) => (defOf(game, game.cards[id]).types.creature ? Math.max(max, powerOf(game, game.cards[id])) : max), 0);
   found.card.faceDown = false;
-  game.stack.push({ sid: newId(game, "s"), kind: "spell", controller: userId, cardId: found.card.id, x, flashback, mode, targets: specs.length > 0 ? action.targets : [], greatestPower, fromExile: found.zone === "exile", evoked, ...(modeList ? { modeList } : {}), ...(freeInfo?.exileAfter ? { exileAfter: true } : {}), ...(mutating ? { mutate: action.mutate, over: action.over !== false } : {}) });
+  game.stack.push({ sid: newId(game, "s"), kind: "spell", controller: userId, cardId: found.card.id, x, flashback, mode, targets: specs.length > 0 ? action.targets : [], greatestPower, fromExile: found.zone === "exile", evoked, ...(overloaded ? { overloaded: true } : {}), ...(modeList ? { modeList } : {}), ...(freeInfo?.exileAfter ? { exileAfter: true } : {}), ...(mutating ? { mutate: action.mutate, over: action.over !== false } : {}) });
   game.priority = userId;
   game.passed = [];
   addLog(game, `${player.name} wirkt ${def.name}${paid}.`);
@@ -5250,6 +5260,18 @@ function foretellAction(game, userId, action) {
   found.card.foretoldTurn = game.turn.number;
   addLog(game, `${player.name} sagt eine Karte vorher (verdeckt im Exil).`);
   return ok();
+}
+
+/** Alternative Kosten aus der Hand (Overload): bezahlbar und zeitlich erlaubt? */
+function altCostOptions(game, userId, card, cost) {
+  const def = defOf(game, card);
+  const player = game.players[userId];
+  if (!player.hand.includes(card.id)) return null;
+  const playing = game.phase === "playing" && !player.eliminated && !game.pendingDiscard && !game.choice && !game.manual;
+  const mainPhase = game.turn.active === userId && (game.turn.phase === "main1" || game.turn.phase === "main2") && game.stack.length === 0;
+  const timing = playing && hasWindow(game, userId) && (def.types.instant || def.keywords.includes("flash") || mainPhase);
+  const ok = timing && planPayment({ manaCost: cost, pool: player.pool, sources: manaSources(game, userId) }).ok;
+  return { ok, cost };
 }
 
 /** Evoke: alternative Kosten; die Kreatur wird beim Ins-Spiel-Kommen geopfert. */

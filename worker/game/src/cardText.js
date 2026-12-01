@@ -1570,6 +1570,11 @@ function triggerEvent(word, condition) {
   if (/^a legendary creature you control enters( the battlefield)?$/.test(condition)) return { event: "creatureEnters", scope: { owner: "you", another: false, legendary: true } };
   if ((m = condition.match(/^you sacrifice an? (nontoken )?([a-z]+)$/))) return { event: "youSacrifice", sacrificeWhat: m[2], ...(m[1] ? { sacrificeNontoken: true } : {}), scope: { owner: "you", another: false } };
   if (/^you sacrifice (?:a|another) permanent$/.test(condition)) return { event: "youSacrifice", scope: { owner: "you", another: false } };
+  // „Whenever a player / an opponent …“: dieselben Ereignisse für andere Spieler
+  if ((m = condition.match(/^(a player|an opponent) sacrifices (a|another) permanent$/))) return { event: "youSacrifice", scope: { owner: m[1] === "a player" ? "any" : "opp", another: m[2] === "another" } };
+  if ((m = condition.match(/^(a player|an opponent) casts a spell$/))) return { event: "castSpell", scope: { owner: m[1] === "a player" ? "any" : "opp", another: false } };
+  if ((m = condition.match(/^(a player|an opponent) discards a card$/))) return { event: "youDiscard", scope: { owner: m[1] === "a player" ? "any" : "opp", another: false } };
+  if ((m = condition.match(/^(a player|an opponent) cycles a card$/))) return { event: "youCycle", scope: { owner: m[1] === "a player" ? "any" : "opp", another: false } };
   if (/^one or more creatures attack$/.test(condition)) return { event: "anyAttack", scope: { owner: "any", another: false } };
   if ((m = condition.match(/^~ or another (nontoken )?(legendary )?(permanent|creature|artifact) you control enters( the battlefield)?$/))) {
     return { event: m[3] === "creature" ? "creatureEnters" : "permanentEnters", scope: { owner: "you", another: false, ...(m[1] ? { nontoken: true } : {}), ...(m[2] ? { legendary: true } : {}), ...(m[3] === "artifact" ? { permType: "artifact" } : {}) } };
@@ -1729,6 +1734,15 @@ const stripPrefix = line => line.replace(/^[•*]\s*/, "").replace(/^[A-Z][^—.
  * Zerlegt den Text einer Karte in Zauber-Effekt, Auslöser, aktivierte Fähigkeiten und nicht automatisch behandelbare Hinweise.
  * @returns {{ spell: object|null, triggers: object[], activated: object[], notes: string[] }}
  */
+/** Overload wird nur für Zauber mit genau einem Ziel automatisiert (aus „target“ wird „each“); sonst bleibt es ein Hinweis. */
+function checkOverload(result) {
+  if (result.overload && !(result.spell && !result.spell.modes && result.spell.specs.length === 1 && !result.spell.specs[0].optional && result.spell.unparsed.length === 0)) {
+    result.notes.push(`Overload ${result.overload}`);
+    delete result.overload;
+  }
+  return result;
+}
+
 export function parseCardText({ name, typeLine, oracleText }) {
   const types = typesOf(typeLine);
   let rawLines = normalizeText(oracleText, name, /\bLegendary\b/.test(typeLine ?? ""));
@@ -1798,7 +1812,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
       const count = { one: [1, 1], two: [2, 2], three: [3, 3], "one or more": [1, modes.length], "any number": [0, modes.length] }[word];
       const commanderBoth = /if you control a commander[^.]*, you may choose both instead/i.test(header);
       result.spell = { effects: [], specs: [], unparsed: [], modes, ...(count[1] > 1 || commanderBoth ? { modeCount: { min: count[0], max: count[1], ...(commanderBoth ? { commanderMax: 2 } : {}) } } : {}) };
-      return result;
+      return checkOverload(result);
     }
     const body = [];
     for (const line of lines) {
@@ -1846,6 +1860,11 @@ export function parseCardText({ name, typeLine, oracleText }) {
         result.costReduction = { amount: 1, per: affinity[1].toLowerCase().replace(/s$/, ""), mine: true };
         continue;
       }
+      const overload = line.match(/^overload (\{[^}]+\}(?:\{[^}]+\})*)$/i);
+      if (overload) {
+        result.overload = overload[1];
+        continue;
+      }
       const foretell = line.match(/^foretell (\{[^}]+\}(?:\{[^}]+\})*)$/i);
       if (foretell) {
         result.foretell = foretell[1];
@@ -1873,7 +1892,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
     } else {
       result.spell = parseEffectText(body.join(" "));
     }
-    return result;
+    return checkOverload(result);
   }
 
   for (const line of lines) {
@@ -2556,7 +2575,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
   if (result.returnExiled) {
     for (const trigger of result.triggers) for (const effect of trigger.effects) if (effect.type === "exile") effect.until = true;
   }
-  return result;
+  return checkOverload(result);
 }
 
 export { parseManaCost };

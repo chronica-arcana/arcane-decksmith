@@ -353,6 +353,15 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Sorcery", "You may cast target instant card from your graveyard without paying its mana cost.").spell.specs[0]).toMatchObject({ kind: "gyInstSorc", onlyInstant: true });
   });
 
+  it("Overload nur bei genau einem Ziel; Auslöser anderer Spieler", () => {
+    expect(parse("Sorcery", "Destroy target artifact you don't control.\nOverload {4}{R}").overload).toBe("{4}{R}");
+    const modal = parse("Sorcery", "Tap target creature. Destroy target artifact.\nOverload {4}{R}"); // zwei Ziele: nicht automatisiert
+    expect(modal.overload).toBeUndefined();
+    expect(modal.notes).toContain("Overload {4}{R}");
+    expect(parse("Enchantment", "Whenever a player sacrifices another permanent, draw a card.").triggers[0]).toMatchObject({ event: "youSacrifice", scope: { owner: "any", another: true } });
+    expect(parse("Enchantment", "Whenever an opponent cycles a card, draw a card.").triggers[0]).toMatchObject({ event: "youCycle", scope: { owner: "opp" } });
+  });
+
   it("Goad-Sätze", () => {
     expect(parse("Instant", "Goad target creature.").spell.effects).toEqual([{ type: "goad", t: 0 }]);
     expect(parse("Sorcery", "Goad all creatures you don't control.").spell.effects).toEqual([{ type: "goad", all: true }]);
