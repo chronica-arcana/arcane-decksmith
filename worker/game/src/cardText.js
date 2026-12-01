@@ -241,7 +241,8 @@ const TYPE_WORDS = "(creature|land|artifact|enchantment|planeswalker|instant|sor
 
 /** Ein einzelner Satz (ohne Schlusspunkt, kleingeschrieben außer Symbolen). Gibt Effekte zurück oder `null`. */
 function parseSentence(raw, specs) {
-  const s = raw.trim().replace(/\.$/, "");
+  // Fähigkeitswort vor einer Bedingung („Metalcraft — If you control …“, „Threshold — …“) trägt keine Regel
+  const s = raw.trim().replace(/\.$/, "").replace(/^[A-Z][A-Za-z' ]{2,30} — (?=if |as long as )/i, "");
   const lower = s.toLowerCase().replace(/^it deals/, "~ deals");
   let m;
 
@@ -315,6 +316,8 @@ function parseSentence(raw, specs) {
   }
 
   if ((m = lower.match(/^return an? (permanent|creature|artifact|enchantment) you control to its owner's hand$/))) return [{ type: "bounceOwn", what: m[1] }];
+  // „Tap target creature. … exile that creature“: bezieht sich auf das letzte Ziel
+  if ((m = lower.match(/^(destroy|exile|tap|untap) that (creature|permanent|artifact)$/)) && specs.length > 0) return [{ type: m[1], t: specs.length - 1 }];
   if ((m = lower.match(/^(tap or untap) (target permanent|target creature|target artifact|target land)$/))) {
     const t = addTarget(specs, m[2]);
     return t === null ? null : [{ type: "tapOrUntap", t }];
@@ -780,9 +783,10 @@ function parseSentence(raw, specs) {
   }
   if ((m = lower.match(/^you may cast (target (?:instant or sorcery|instant|sorcery|creature|artifact|enchantment|permanent) card)(?: with mana value (\d+) or less)? from your graveyard without paying its mana cost$/))) {
     const t = addTarget(specs, `${m[1]} from your graveyard`);
-    if (t === null) return null;
-    if (m[2]) specs[t] = { ...specs[t], mvMax: Number(m[2]) };
-    return [{ type: "freeCast", t }];
+    if (t !== null) {
+      if (m[2]) specs[t] = { ...specs[t], mvMax: Number(m[2]) };
+      return [{ type: "freeCast", t }];
+    } // sonst: speziellere Regeln weiter unten
   }
   if ((m = lower.match(/^you may cast an? (spell|creature spell|noncreature spell|instant or sorcery spell|artifact spell) with mana value (\d+) or less from your hand without paying its mana cost$/))) {
     const what = { spell: null, "creature spell": "creature", "instant or sorcery spell": "instant or sorcery", "artifact spell": "artifact", "noncreature spell": null }[m[1]];
@@ -2505,6 +2509,12 @@ export function parseCardText({ name, typeLine, oracleText }) {
           ? [triggerEvent(trigger[1], "~ enters"), triggerEvent(trigger[1], "~ dies")]
           : /^~ attacks or blocks$/.test(condition)
           ? [triggerEvent(trigger[1], "~ attacks"), triggerEvent(trigger[1], "~ blocks")]
+          : /^.+? and (?:whenever|at) .+$/.test(condition)
+          ? // „When ~ enters and whenever you cast …“ / „When ~ enters and at the beginning of your upkeep“: zwei Auslöser, ein Effekt
+            (() => {
+              const both = condition.match(/^(.+?) and (whenever|at) (.+)$/);
+              return [triggerEvent(trigger[1], both[1]), triggerEvent(both[2] === "at" ? "At" : "Whenever", both[3])];
+            })()
           : [triggerEvent(trigger[1], condition)];
       if (events.every(Boolean)) {
         const selfEvent = events.every(event => ["etb", "attacks", "blocks", "dealsCombatDamage", "dies", "leaves", "dealtDamage", "selfCounter"].includes(event.event));

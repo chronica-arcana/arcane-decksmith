@@ -263,6 +263,7 @@ const LIB = [
   ["gydiscount", "Grabrabatt", "Creature — Samurai", "{4}{G}", 2, { power: "3", toughness: "3" }, "This spell costs {1} less to cast for each creature card in your graveyard."],
   ["millstone", "Mahlstein", "Artifact", "{G}", 2, {}, "{T}, Mill a card: You gain 1 life."],
   ["collective", "Sammelmarke", "Sorcery", "{G}", 2, {}, "Put a +1/+1 counter on each creature target player controls."],
+  ["dispatch", "Abfertigung", "Instant", "{G}", 2, {}, "Tap target creature. Metalcraft — If you control three or more artifacts, exile that creature."],
 ];
 const facts = new Map();
 
@@ -1609,6 +1610,20 @@ describe("Bedingungen, Modi, X und Cycling", () => {
     for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
     expect(game.cards[foe1].counters["+1/+1"]).toBe(1);
     expect(game.cards[mine].counters["+1/+1"] ?? 0).toBe(0);
+  });
+
+  it("„Metalcraft — If you control three or more artifacts, exile that creature“: nur mit drei Artefakten", () => {
+    const { game, random } = started();
+    forest(game, "u0", 2);
+    const a = put(game, "u1", "Bär", "battlefield");
+    castAndResolve(game, "u0", "Abfertigung", random, [a]);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.cards[a].tapped).toBe(true);
+    expect(game.players.u1.battlefield).toContain(a);
+    for (const name of ["Altar", "Altar", "Mahlstein"]) put(game, "u0", name, "battlefield"); // je Name nur zwei im Testdeck
+    castAndResolve(game, "u0", "Abfertigung", random, [a]);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u1.exile).toContain(a);
   });
 
   it("„For each opponent, create …“", () => {

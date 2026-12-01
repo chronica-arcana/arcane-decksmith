@@ -343,6 +343,16 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Sorcery", "Search your library for up to X basic land cards, where X is the number of opponents you have, put them onto the battlefield, then shuffle.").spell.effects[0]).toMatchObject({ type: "search", count: "X", xRef: { kind: "opponents" } });
   });
 
+  it("Kombinierte Auslöser, Fähigkeitswort vor „If“, „that creature“ nach einem Ziel, „target instant card“", () => {
+    const both = parse("Creature — X", "When ~ enters and whenever you cast a noncreature spell, target creature gets +1/+0 until end of turn.").triggers;
+    expect(both.map(trigger => trigger.event)).toEqual(["etb", "castNoncreature"]);
+    expect(parse("Creature — X", "When ~ enters and at the beginning of your upkeep, you gain 1 life.").triggers.map(trigger => trigger.event)).toEqual(["etb", "upkeep"]);
+    const dispatch = parse("Instant", "Tap target creature. Metalcraft — If you control three or more artifacts, exile that creature.").spell;
+    expect(dispatch.unparsed).toEqual([]);
+    expect(dispatch.effects[1]).toMatchObject({ type: "ifCond", cond: { kind: "controls", n: 3 }, effects: [{ type: "exile", t: 0 }] });
+    expect(parse("Sorcery", "You may cast target instant card from your graveyard without paying its mana cost.").spell.specs[0]).toMatchObject({ kind: "gyInstSorc", onlyInstant: true });
+  });
+
   it("Goad-Sätze", () => {
     expect(parse("Instant", "Goad target creature.").spell.effects).toEqual([{ type: "goad", t: 0 }]);
     expect(parse("Sorcery", "Goad all creatures you don't control.").spell.effects).toEqual([{ type: "goad", all: true }]);
