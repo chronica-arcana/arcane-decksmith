@@ -37,7 +37,7 @@ export function ZonePile({ player, zone }: { player: GamePlayer; zone: "graveyar
  * umgesetzt werden muss, zieht ein Klick eine Karte und ein Rechtsklick öffnet Ansehen, Durchsuchen und Mischen.
  */
 export function LibraryPile({ player }: { player: GamePlayer }) {
-  const { game, canAct, act, libraryMenu, dropProps, dropKey, moveCard, manualMine, manualAllows, canDrawNow, drawCard } = useBattlefield();
+  const { game, canAct, act, libraryMenu, dropProps, dropKey, moveCard, manualMine, manualAllows, canDrawNow, drawCard, clickCard, setHover } = useBattlefield();
   const own = player.userId === game.you;
   const key = `${player.userId}:library`;
   const manual = own && manualMine && canAct;
@@ -60,10 +60,18 @@ export function LibraryPile({ player }: { player: GamePlayer }) {
       }}
       {...(manual && manualAllows.move ? dropProps(key, (card: GameCard) => moveCard(card, "library", { position: "top" })) : {})}
     >
-      <span className="gc sm library-card">
-        <CardBack />
-        <span className="library-count" aria-hidden="true">{player.counts.library}</span>
-      </span>
+      {player.libraryTop ? (
+        // Oberste Karte sichtbar (z. B. „Play with the top card of your library revealed“); spielbar, wenn eine Erlaubnis greift
+        <span className="library-top" onClick={event => event.stopPropagation()}>
+          <CardView card={player.libraryTop} size="sm" onHover={setHover} onSelect={(card, event) => clickCard(card, event)} />
+          <span className="library-count" aria-hidden="true">{player.counts.library}</span>
+        </span>
+      ) : (
+        <span className="gc sm library-card">
+          <CardBack />
+          <span className="library-count" aria-hidden="true">{player.counts.library}</span>
+        </span>
+      )}
       <span className="pile-label">Bibliothek · {player.counts.library}</span>
     </div>
   );

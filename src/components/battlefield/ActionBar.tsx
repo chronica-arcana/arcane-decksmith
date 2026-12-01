@@ -26,7 +26,8 @@ export type ActionBarProps = {
   discardPick: string[];
   clearDiscardPick: () => void;
   canAttack: boolean;
-  targeting: { name: string; specs: { kind: string }[]; picked: string[] } | null;
+  targeting: { name: string; specs: { kind: string; optional?: boolean }[]; picked: string[] } | null;
+  skipTarget?: () => void;
   cancelTargeting: () => void;
   onRematch: () => void;
   onLeave: () => void;
@@ -85,7 +86,10 @@ export default function ActionBar(props: ActionBarProps) {
     const spec = props.targeting.specs[props.targeting.picked.length];
     return (
       <div className="action-bar" role="status">
-        <strong>{props.targeting.name}: Wähle {TARGET_LABELS[spec?.kind ?? ""] ?? "ein Ziel"} (leuchtet auf).</strong>
+        <strong>{props.targeting.name}: Wähle {TARGET_LABELS[spec?.kind ?? ""] ?? "ein Ziel"}{spec?.optional ? " (optional)" : ""} (leuchtet auf).</strong>
+        {spec?.optional && props.skipTarget && (
+          <button type="button" className="secondary" onClick={props.skipTarget}>Kein weiteres Ziel</button>
+        )}
         <button type="button" className="secondary" onClick={props.cancelTargeting}>Abbrechen</button>
       </div>
     );
@@ -195,7 +199,14 @@ export default function ActionBar(props: ActionBarProps) {
             type="button"
             className="primary"
             onClick={() => {
-              act({ type: "declareAttackers", attackers: props.attackPick.map(id => ({ id, target: props.target })) });
+              // Aufgestachelte Kreaturen greifen, wenn möglich, nicht den aufstachelnden Spieler an
+              const goadTarget = (id: string) => {
+                const goaders = props.me.battlefield.find(card => card.id === id)?.goadedBy ?? [];
+                const targetOwner = props.livingOpponents.find(player => player.userId === props.target) ? props.target : null;
+                if (!targetOwner || !goaders.includes(targetOwner)) return props.target;
+                return props.livingOpponents.find(player => !goaders.includes(player.userId))?.userId ?? props.target;
+              };
+              act({ type: "declareAttackers", attackers: props.attackPick.map(id => ({ id, target: goadTarget(id) })) });
               props.clearAttackPick();
             }}
           >

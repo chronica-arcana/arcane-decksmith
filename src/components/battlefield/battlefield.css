@@ -122,6 +122,8 @@
 .pile-label { font-size: 0.64rem; color: var(--ink-dim); }
 .pile.drop { border-color: var(--gold-bright); background: #c9a24b33; }
 .library-card { position: relative; overflow: hidden; box-shadow: 2px 2px 0 #0008, 4px 4px 0 #0006, 6px 6px 0 #0004; }
+.library-top { position: relative; display: block; box-shadow: 2px 2px 0 #0008, 4px 4px 0 #0006; border-radius: 6px; }
+.library-top .library-count { pointer-events: none; }
 .library-count { position: absolute; inset: auto 0 6px 0; text-align: center; font-family: var(--font-fantasy); font-weight: 700; font-size: 1rem; color: #fff; text-shadow: 0 1px 4px #000; }
 .command-zone { display: grid; gap: 2px; justify-items: center; padding: 3px 6px; border-radius: 10px; background: radial-gradient(#8a5cd033, #0a0d1088); border: 1px solid #8a5cd0aa; }
 .command-zone.drop { background: #8a5cd055; }
