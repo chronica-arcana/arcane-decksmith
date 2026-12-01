@@ -257,6 +257,8 @@ const LIB = [
   ["zap", "Funke", "Instant", "{G}", 2, {}, "Funke deals 2 damage to any target."],
   ["gyleave", "Grabwächter", "Creature — Zombie", "{G}", 2, { power: "1", toughness: "1" }, "Whenever one or more creature cards leave your graveyard, put a +1/+1 counter on Grabwächter."],
   ["xtap", "Lähmungswelle", "Sorcery", "{G}", 2, {}, "Tap up to X target creatures, where X is the number of opponents you have."],
+  ["perOpp", "Rundumschlag", "Sorcery", "{G}", 2, {}, "For each opponent, destroy up to one target artifact that player controls."],
+  ["countentry", "Massenwesen", "Creature — Ooze", "{G}", 2, { power: "0", toughness: "0" }, "Massenwesen enters with X +1/+1 counters on it, where X is the number of other creatures on the battlefield."],
 ];
 const facts = new Map();
 
@@ -1536,6 +1538,34 @@ describe("Bedingungen, Modi, X und Cycling", () => {
     for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
     expect(game.cards[a].tapped).toBe(true);
     expect(game.cards[b].tapped).toBe(false);
+  });
+
+  it("„For each opponent, destroy up to one target artifact that player controls“: je Gegner höchstens ein Ziel (3 Spieler)", () => {
+    const { game, random } = started("standard", 3);
+    forest(game, "u0", 2);
+    const a1 = put(game, "u1", "Altar", "battlefield");
+    const a1b = put(game, "u1", "Altar", "battlefield");
+    const a2 = put(game, "u2", "Altar", "battlefield");
+    const id = put(game, "u0", "Rundumschlag", "hand", { only: "library" });
+    const targets = view(game, "u0").players.find(p => p.userId === "u0").hand.find(c => c.id === id).play.targets;
+    expect(targets[0].options.sort()).toEqual([a1, a1b].sort());
+    expect(targets[1].options).toEqual([a2]);
+    expect(targets[2].options).toEqual([]);
+    expect(act(game, "u0", { type: "cast", id, targets: [a1, a1b, "", "", ""] }, random).ok).toBe(false); // zweites Ziel gehört nicht u2
+    expect(act(game, "u0", { type: "cast", id, targets: [a1, a2, "", "", ""] }, random).ok).toBe(true);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u1.graveyard).toContain(a1);
+    expect(game.players.u2.graveyard).toContain(a2);
+    expect(game.players.u1.battlefield).toContain(a1b);
+  });
+
+  it("„enters with X +1/+1 counters, where X is the number of other creatures“ zählt auch Hexproof-Kreaturen", () => {
+    const { game, random } = started();
+    forest(game, "u0", 1);
+    put(game, "u0", "Bär", "battlefield");
+    put(game, "u1", "Schleier", "battlefield");
+    const ooze = castAndResolve(game, "u0", "Massenwesen", random);
+    expect(game.cards[ooze].counters["+1/+1"]).toBe(2);
   });
 
   it("„For each opponent, create …“", () => {

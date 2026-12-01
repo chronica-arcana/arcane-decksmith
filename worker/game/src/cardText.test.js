@@ -329,6 +329,13 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Creature — X", "Whenever one or more creature cards leave your graveyard, draw a card.").triggers[0]).toMatchObject({ event: "gyLeave", creatureOnly: true });
   });
 
+  it("„For each opponent, … up to one target … that player controls“ und „enters with X counters, where X is …“", () => {
+    const wave = parse("Sorcery", "For each opponent, destroy up to one target artifact or enchantment that player controls.").spell;
+    expect(wave.specs.map(spec => spec.oppIndex)).toEqual([0, 1, 2, 3, 4]);
+    expect(wave.specs.every(spec => spec.optional && spec.ctrl === "opp")).toBe(true);
+    expect(parse("Creature — X", "~ enters with a number of +1/+1 counters on it equal to the number of land cards in your graveyard.").entersWithCounters).toEqual({ n: "Q", kind: "+1/+1", q: { kind: "zone", zone: "graveyard", type: "land" } });
+  });
+
   it("Goad-Sätze", () => {
     expect(parse("Instant", "Goad target creature.").spell.effects).toEqual([{ type: "goad", t: 0 }]);
     expect(parse("Sorcery", "Goad all creatures you don't control.").spell.effects).toEqual([{ type: "goad", all: true }]);

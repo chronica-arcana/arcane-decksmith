@@ -196,6 +196,7 @@ function parseTargetSpec(phrase) {
 }
 
 let variableTargets = 0;
+const MAX_OPPONENT_TARGETS = 5; // höchstens sechs Spieler je Partie
 const MAX_X_TARGETS = 5; // „up to X target …“: so viele optionale Ziele werden angeboten, gültig sind höchstens X
 
 /** Zielangabe aus einer Mehrzahl-Gruppe („lands you control“, „creatures your opponents control“, „nonland permanents“). */
@@ -508,6 +509,23 @@ function parseSentence(raw, specs) {
   if ((m = lower.match(new RegExp(`^put ${N} ([a-z]+) counters? on ~$`))) && !/[+-]1/.test(m[2])) {
     const n = num(m[1]);
     return n === null || n === "X" ? null : [{ type: "counters", n, kind: m[2], self: true }];
+  }
+  // „For each opponent, <Verb> up to one target <X> that player controls …“: je Gegner ein optionales Ziel
+  if ((m = s.match(/^for each opponent, (.*?)up to one target (.+?) (?:that player|they) controls?(.*)$/i))) {
+    const mark = specs.length;
+    const inner = parseSentence(`${m[1]}target ${m[2]} an opponent controls${m[3]}`, specs);
+    const onlyT = effect => typeof effect.from !== "number" && typeof effect.to !== "number" && effect.to?.t === undefined && effect.source?.t === undefined && !Array.isArray(effect.effects);
+    if (inner && specs.length === mark + 1 && inner.every(onlyT)) {
+      const base = { ...specs[mark], optional: true, limitGroup: mark };
+      specs.length = mark;
+      const out = [];
+      for (let i = 0; i < MAX_OPPONENT_TARGETS; i += 1) {
+        specs.push({ ...base, oppIndex: i });
+        out.push(...inner.map(effect => (effect.t === mark ? { ...effect, t: specs.length - 1 } : effect)));
+      }
+      return out;
+    }
+    specs.length = mark;
   }
   // Vorangestelltes „For each <Filter>, …“
   if ((m = s.match(/^for each ([^,]+), (.+)$/i)) && !/^for each (?:of|player|opponent,? (?:you may|that player))\b/i.test(s)) {
@@ -1966,6 +1984,12 @@ export function parseCardText({ name, typeLine, oracleText }) {
     }
     if (/^~ attacks each (?:combat|turn) if able\.?$/i.test(line)) {
       result.selfGrants = [...(result.selfGrants ?? []), "must-attack"];
+      continue;
+    }
+    const withQ = line.match(/^~ enters with (?:x|a number of) ([+-]1\/[+-]1|[a-z]+) counters on it(?:,? where x is| equal to) (.+?)\.?$/i);
+    const enterQ = withQ ? parseQuantity(withQ[2], phrase => parseTargetSpec(phrase)) : null;
+    if (enterQ) {
+      result.entersWithCounters = { n: "Q", kind: withQ[1].toLowerCase(), q: enterQ };
       continue;
     }
     const withCounters = line.match(/^~ enters with (\d+|x|an?|one|two|three) ([+-]1\/[+-]1) counters? on it\.?$/i);

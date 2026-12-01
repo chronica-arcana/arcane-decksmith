@@ -49,7 +49,9 @@ export function parseQuantity(text, parseSpec) {
   if (/^the number of differently named lands you control$/.test(t)) return done({ kind: "distinctLands" });
   if (/^the number of attacking creatures(?: you control)?$/.test(t)) return done({ kind: "attacking" });
   if ((m = t.match(/^the number of (.+?) (you control|your opponents control|on the battlefield|that player controls|target player controls)$/))) {
-    const spec = parseSpec(`target ${singular(m[1])}`);
+    const other = /^other /.test(m[1]);
+    const parsed = parseSpec(`target ${singular(m[1].replace(/^other /, ""))}`);
+    const spec = parsed && other ? { ...parsed, another: true } : parsed;
     if (!spec) return null;
     return done({ kind: "count", spec, who: { "you control": "you", "your opponents control": "opp", "on the battlefield": "all", "that player controls": "subject", "target player controls": "subject" }[m[2]] });
   }

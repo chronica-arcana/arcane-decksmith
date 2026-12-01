@@ -530,7 +530,7 @@ function enterBattlefield(game, card) {
   if (def.types.planeswalker && def.loyalty) card.counters.loyalty = def.loyalty;
   if (def.rules?.entersWithCounters) {
     const rule = def.rules.entersWithCounters;
-    const n = rule.n === "X" ? card.enterX ?? 0 : rule.n;
+    const n = rule.q ? evalQuantity(game, { controller: card.owner, source: card.id, targets: [] }, rule.q) : rule.n === "X" ? card.enterX ?? 0 : rule.n;
     if (n > 0) card.counters[rule.kind] = (card.counters[rule.kind] ?? 0) + counterAmount(game, card, rule.kind, n);
   }
   if (def.types.creature && game.seats.some(userId => userId !== card.owner && game.players[userId].battlefield.some(id => defOf(game, game.cards[id]).rules?.oppEnterTapped))) card.tapped = true;
@@ -1693,6 +1693,13 @@ function passesSpecFilter(game, id, spec, controller, src) {
   if (spec.another && src?.id === id) return false;
   if (spec.token === true && !card.token) return false;
   if (spec.token === false && card.token) return false;
+  if (spec.oppIndex !== undefined) {
+    // „for each opponent, … up to one target … that player controls“: Ziel Nr. i gehört dem i-ten Gegner (Sitzreihenfolge)
+    const seats = game.seats;
+    const start = seats.indexOf(controller);
+    const opponents = [...seats.slice(start + 1), ...seats.slice(0, start)].filter(id => !game.players[id].eliminated);
+    if (card.owner !== opponents[spec.oppIndex]) return false;
+  }
   if (spec.counter && !(spec.counter === "any" ? Object.values(card.counters ?? {}).some(value => value > 0) : (card.counters?.[spec.counter] ?? 0) > 0)) return false;
   if (spec.noKeyword && hasKeyword(game, card, spec.noKeyword)) return false;
   if (spec.enteredThisTurn && !(card.sinceSeq > (game.players[game.turn.active]?.turnStartSeq ?? 0))) return false;
@@ -1720,14 +1727,14 @@ function passesSpecFilter(game, id, spec, controller, src) {
 }
 
 /** Gültige Ziele (Karten-IDs, Spieler-IDs oder Stapel-IDs) für eine Zielangabe. */
-function validTargets(game, spec, controller, src = { colors: [], id: null }) {
+function validTargets(game, spec, controller, src = { colors: [], id: null }, { counting = false } = {}) {
   const players = alive(game);
   const battlefield = [];
   for (const userId of game.seats) {
     for (const id of game.players[userId].battlefield) {
       const card = game.cards[id];
       const def = defOf(game, card);
-      if (card.owner !== controller && (hasKeyword(game, card, "hexproof") || hasKeyword(game, card, "shroud"))) continue;
+      if (!counting && card.owner !== controller && (hasKeyword(game, card, "hexproof") || hasKeyword(game, card, "shroud"))) continue; // Zählen ist kein Anvisieren
       if ((src?.colors?.length ?? 0) > 0 && protectedFrom(game, card, src.colors)) continue;
       battlefield.push({ id, def });
     }
@@ -2554,7 +2561,7 @@ function evalQuantity(game, ctx, q) {
     case "attacking": value = (game.combat?.attackers ?? []).filter(attacker => game.cards[attacker.id]?.owner === ctx.controller).length; break;
     case "count": {
       const owners = q.who === "you" ? [ctx.controller] : q.who === "opp" ? game.seats.filter(id => id !== ctx.controller) : q.who === "subject" ? [ctx.subject ?? game.cards[ctx.targets?.[0]]?.owner ?? ctx.targets?.[0]].filter(Boolean) : game.seats;
-      value = validTargets(game, { ...q.spec, ctrl: undefined }, ctx.controller, { colors: [], id: ctx.source }).filter(id => game.cards[id] && owners.includes(game.cards[id].owner)).length;
+      value = validTargets(game, { ...q.spec, ctrl: undefined }, ctx.controller, { colors: [], id: ctx.source }, { counting: true }).filter(id => game.cards[id] && owners.includes(game.cards[id].owner)).length;
       break;
     }
     default: value = 0;
