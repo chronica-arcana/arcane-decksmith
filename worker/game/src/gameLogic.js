@@ -4431,6 +4431,33 @@ function hasFlashFor(game, userId, def) {
   });
 }
 
+/** „You may play lands / cast <Typ> spells from the top of your library“: darf die oberste Karte gespielt werden? */
+function topPlayOk(game, userId, card, zone) {
+  if (zone !== "library" || game.players[userId].library.at(-1) !== card.id) return false;
+  const def = defOf(game, card);
+  return game.players[userId].battlefield.some(id => {
+    const source = game.cards[id];
+    const rule = defOf(game, source).rules?.topPlay;
+    if (!rule) return false;
+    if (rule.whileAttached && !source.attachedTo) return false;
+    if (def.types.land) return rule.lands;
+    if (!rule.cast) return false;
+    if (rule.cast.words && !rule.cast.words.some(word => (word in def.types ? def.types[word] : hasSubtype(def, word)))) return false;
+    if (rule.cast.chosenType && !(source.chosenType && hasSubtype(def, source.chosenType))) return false;
+    if (rule.cast.minPower !== undefined && !(def.types.creature && (def.power ?? 0) >= rule.cast.minPower)) return false;
+    return true;
+  });
+}
+
+/** Sieht ein Spieler die oberste Karte dieser Bibliothek (eigene Erlaubnis oder offen gespielt)? */
+function topVisible(game, ownerId, viewerId) {
+  const rules = (game.players[ownerId]?.battlefield ?? []).map(id => defOf(game, game.cards[id]).rules ?? {});
+  const inert = rule => (rule.inert ?? []).join(" ");
+  const revealed = rule => rule.topRevealed || /play with the top card of your library revealed/i.test(inert(rule));
+  const looks = rule => rule.topPlay || rule.topLook || /look at the top card of your library any time/i.test(inert(rule));
+  return rules.some(revealed) || (ownerId === viewerId && rules.some(looks));
+}
+
 /** „You may cast ~ from your graveyard (as long as / if …)“. */
 function gyCastOk(game, userId, card, zone) {
   if (zone !== "graveyard") return false;
@@ -4447,14 +4474,15 @@ export function playOptions(game, userId, id) {
   const free = Boolean(found && freeCastOk(game, userId, found.card, found.zone));
   const gyLand = Boolean(found && found.zone === "graveyard" && defOf(game, found.card).types.land && landsFromGraveyard(game, userId));
   const gyCast = Boolean(found && gyCastOk(game, userId, found.card, found.zone));
-  if (!found || (found.zone !== "hand" && found.zone !== "command" && !flashbackOk && !foretoldOk && !impulse && !gyLand && !free && !gyCast)) return null;
+  const fromTop = Boolean(found && topPlayOk(game, userId, found.card, found.zone));
+  if (!found || (found.zone !== "hand" && found.zone !== "command" && !flashbackOk && !foretoldOk && !impulse && !gyLand && !free && !gyCast && !fromTop)) return null;
   const def = defOf(game, found.card);
   const player = game.players[userId];
   const playing = game.phase === "playing" && !player.eliminated && !game.pendingDiscard && !game.choice && !game.manual;
   const mainPhase = game.turn.active === userId && (game.turn.phase === "main1" || game.turn.phase === "main2") && game.stack.length === 0;
 
   if (def.types.land) {
-    const okNow = playing && (found.zone === "hand" || impulse || gyLand) && game.priority === userId && mainPhase && game.turn.landsPlayed < 1 + (game.turn.extraLands ?? 0) + player.battlefield.reduce((sum, id) => sum + (defOf(game, game.cards[id]).rules?.extraLand ?? 0), 0);
+    const okNow = playing && (found.zone === "hand" || impulse || gyLand || fromTop) && game.priority === userId && mainPhase && game.turn.landsPlayed < 1 + (game.turn.extraLands ?? 0) + player.battlefield.reduce((sum, id) => sum + (defOf(game, game.cards[id]).rules?.extraLand ?? 0), 0);
     return { kind: "land", ok: okNow };
   }
   const instantSpeed = def.types.instant || hasFlashFor(game, userId, def);
@@ -4620,6 +4648,7 @@ function buildGameView(game, viewerId) {
       exile: p.exile.map(id => cardView(game, id, viewerId, { hideFace: !mine && game.cards[id].faceDown })),
       command: p.command.map(id => cardView(game, id, viewerId)),
       looking: mine && p.looking ? p.looking.map(id => cardView(game, id, viewerId)) : null,
+      libraryTop: p.library.length > 0 && topVisible(game, userId, viewerId) ? cardView(game, p.library.at(-1), viewerId) : null,
       cmdDamage: p.cmdDamage,
       cmdCasts: p.cmdCasts
     };
@@ -5127,7 +5156,7 @@ function tapManaAction(game, userId, action) {
 function playLandAction(game, userId, action) {
   if (game.priority !== userId) return fail("Du hast gerade keine Priorität.");
   const found = locate(game, userId, action.id);
-  const fromElsewhere = found && ((found.zone === "exile" && impulseOk(game, userId, found.card, "exile")) || (found.zone === "graveyard" && landsFromGraveyard(game, userId)));
+  const fromElsewhere = found && ((found.zone === "exile" && impulseOk(game, userId, found.card, "exile")) || (found.zone === "graveyard" && landsFromGraveyard(game, userId)) || topPlayOk(game, userId, found.card, found.zone));
   if (!found || (found.zone !== "hand" && !fromElsewhere)) return fail("Das Land muss in deiner Hand sein.");
   if (!defOf(game, found.card).types.land) return fail("Das ist kein Land.");
   if (game.turn.active !== userId || (game.turn.phase !== "main1" && game.turn.phase !== "main2") || game.stack.length > 0) {
@@ -5155,7 +5184,7 @@ function castAction(game, userId, action) {
   if (foretold && found.card.foretoldTurn >= game.turn.number) return fail("Vorhergesagte Karten kannst du erst in einem späteren Zug wirken.");
   const impulse = Boolean(found && impulseOk(game, userId, found.card, found.zone));
   const free = Boolean(found && freeCastOk(game, userId, found.card, found.zone));
-  const gyCast = Boolean(found && gyCastOk(game, userId, found.card, found.zone));
+  const gyCast = Boolean(found && (gyCastOk(game, userId, found.card, found.zone) || topPlayOk(game, userId, found.card, found.zone)));
   if (castLocked(game, userId)) return fail("Während des Zuges dieses Gegners darfst du keine Zauber wirken.");
   if (!found || !def || (found.zone !== "hand" && found.zone !== "command" && !flashback && !foretold && !impulse && !free && !gyCast)) {
     return fail("Zaubern kannst du nur aus der Hand, der Kommandozone, (mit Rückblende) aus dem Friedhof oder (vorhergesagt) aus dem Exil.");

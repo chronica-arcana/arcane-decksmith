@@ -1,5 +1,5 @@
 {
-  "measuredAt": "2026-12-01T10:55:09.998Z",
+  "measuredAt": "2026-12-01T10:59:42.509Z",
   "focus": {
     "cards": 545,
     "automated": 342,
@@ -41,7 +41,7 @@
   },
   "all": {
     "cards": 2006,
-    "automated": 937,
-    "rate": 46.7
+    "automated": 939,
+    "rate": 46.8
   }
 }

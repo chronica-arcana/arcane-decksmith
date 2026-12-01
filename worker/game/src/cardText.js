@@ -2329,6 +2329,32 @@ export function parseCardText({ name, typeLine, oracleText }) {
       result.costReduction = { amount: Number(reduce[1]), per: reduce[2].toLowerCase() };
       continue;
     }
+    // Von der obersten Bibliothekskarte spielen: „You may play lands (and cast <Typ> spells) from the top of your library“
+    if (/^play with the top card of your library revealed\.?$/i.test(line)) {
+      result.topRevealed = true;
+      continue;
+    }
+    if (/^you may look at the top card of your library (?:any time|at any time)\.?$/i.test(line)) {
+      result.topLook = true;
+      continue;
+    }
+    const topPlay = line.match(/^(?:as long as ~ is attached to a creature, )?you may (play lands|cast (.+?)|play lands and cast (.+?)) from the top of your library\.?$/i);
+    if (topPlay) {
+      const castText = (topPlay[2] ?? topPlay[3] ?? "").toLowerCase();
+      let cast = null;
+      if (castText) {
+        const chosen = /^creature spells of the chosen type$/.test(castText);
+        const power = castText.match(/^creature spells with power (\d+) or greater$/);
+        const words = castText.replace(/ spells/g, "").split(/,\s*(?:and |or )?|\s+(?:and|or)\s+/).map(word => singular(word.trim())).filter(Boolean);
+        if (chosen) cast = { chosenType: true, words: ["creature"] };
+        else if (power) cast = { minPower: Number(power[1]), words: ["creature"] };
+        else if (/ spells$/.test(castText) && words.every(word => /^[a-z]+$/.test(word))) cast = { words };
+      }
+      if (!castText || cast) {
+        result.topPlay = { lands: /play lands/i.test(topPlay[1]), cast, ...(/^as long as ~ is attached/i.test(line) ? { whileAttached: true } : {}) };
+        continue;
+      }
+    }
     const flashFor = line.match(/^you may cast (.+?) spells as though they had flash\.?$/i);
     if (flashFor) {
       const words = flashFor[1].toLowerCase().replace(/ spells/g, "").split(/,\s*(?:and |or )?|\s+(?:and|or)\s+/).map(word => singular(word.trim())).filter(Boolean);

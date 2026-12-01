@@ -177,7 +177,7 @@ export default function Battlefield({
     for (const zone of ["hand", "battlefield", "graveyard", "exile", "command"] as const) {
       if (me[zone].some(item => item.id === card.id)) return zone;
     }
-    return me.looking?.some(item => item.id === card.id) ? "library" : null;
+    return me.looking?.some(item => item.id === card.id) || me.libraryTop?.id === card.id ? "library" : null;
   };
   const moveCard = (card: GameCard, to: GameZone, extra: { position?: "top" | "bottom"; faceDown?: boolean } = {}) =>
     act({ type: "move", id: card.id, to, ...extra });
@@ -509,7 +509,7 @@ export default function Battlefield({
       }
       return;
     }
-    if ((zone === "hand" || zone === "command" || zone === "graveyard" || zone === "exile") && canAct && card.play?.ok) {
+    if ((zone === "hand" || zone === "command" || zone === "graveyard" || zone === "exile" || (zone === "library" && me.libraryTop?.id === card.id)) && canAct && card.play?.ok) {
       startCast(card);
     }
   };

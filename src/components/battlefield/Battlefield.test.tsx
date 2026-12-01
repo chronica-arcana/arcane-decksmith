@@ -136,6 +136,13 @@ describe("Spielraum", () => {
     expect(send).toHaveBeenCalledWith({ type: "cast", id: "z2", targets: ["", "", ""] });
   });
 
+  it("Oberste Bibliothekskarte: sichtbar und spielbar, wenn eine Erlaubnis greift", () => {
+    const top = card("lt", "Gipfelwald", { play: { kind: "land", ok: true } });
+    const { send } = setup(view({}, { libraryTop: top }));
+    fireEvent.click(screen.getByRole("button", { name: "Gipfelwald" }));
+    expect(send).toHaveBeenCalledWith({ type: "playLand", id: "lt" });
+  });
+
   it("X-Zauber fragt nach X", () => {
     const hand = [card("z2", "Welle", { play: { kind: "spell", ok: true, targets: [] }, manaCost: "{X}{U}" })];
     const { send } = setup(view({}, { hand }));

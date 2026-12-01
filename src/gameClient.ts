@@ -133,6 +133,8 @@ export type GamePlayer = {
   command: GameCard[];
   /** Nur für den Besitzer: gerade angesehene Bibliothekskarten (oberste zuerst). */
   looking: GameCard[] | null;
+  /** Oberste Bibliothekskarte, wenn sie sichtbar ist (offen gespielt oder eigene Erlaubnis „from the top of your library“). */
+  libraryTop?: GameCard | null;
   cmdDamage: Record<string, number>;
   cmdCasts: Record<string, number>;
 };

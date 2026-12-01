@@ -269,6 +269,8 @@ const LIB = [
   ["bearflash", "Bärenruf", "Enchantment", "{G}", 2, {}, "You may cast Bear spells as though they had flash."],
   ["gravecrawl", "Grabkriecher", "Creature — Zombie", "{G}", 2, { power: "2", toughness: "1" }, "You may cast Grabkriecher from your graveyard as long as you control a Bear."],
   ["randomspell", "Würfelwurf", "Sorcery", "{G}", 2, {}, "Choose one at random —\n• You gain 3 life.\n• You gain 5 life."],
+  ["toplands", "Gipfelorakel", "Creature — Elf", "{G}", 2, { power: "1", toughness: "1" }, "Play with the top card of your library revealed.\nYou may play lands from the top of your library."],
+  ["topbears", "Bärenvorschau", "Enchantment", "{G}", 2, {}, "You may look at the top card of your library any time.\nYou may cast Bear spells from the top of your library."],
 ];
 const facts = new Map();
 
@@ -1684,6 +1686,28 @@ describe("Bedingungen, Modi, X und Cycling", () => {
     expect(act(game, "u0", { type: "cast", id }, random).ok).toBe(true);
     for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
     expect([life + 3, life + 5]).toContain(game.players.u0.life);
+  });
+
+  it("Von der obersten Bibliothekskarte spielen: Länder (offen für alle) und Bären (nur für sich sichtbar)", () => {
+    const { game, random } = started();
+    forest(game, "u0", 2);
+    put(game, "u0", "Gipfelorakel", "battlefield");
+    const top = put(game, "u0", "Forest", "library");
+    game.players.u0.library.splice(game.players.u0.library.indexOf(top), 1);
+    game.players.u0.library.push(top);
+    expect(view(game, "u1").players.find(p => p.userId === "u0").libraryTop.id).toBe(top); // offen für alle
+    expect(view(game, "u0").players[0].libraryTop.play.ok).toBe(true);
+    expect(act(game, "u0", { type: "playLand", id: top }, random).ok).toBe(true);
+    expect(game.players.u0.battlefield).toContain(top);
+    put(game, "u0", "Bärenvorschau", "battlefield");
+    const bear = put(game, "u0", "Bär", "library");
+    game.players.u0.library.splice(game.players.u0.library.indexOf(bear), 1);
+    game.players.u0.library.push(bear);
+    expect(view(game, "u1").players.find(p => p.userId === "u0").libraryTop?.id).toBe(bear); // Gipfelorakel zeigt sie allen
+    expect(act(game, "u0", { type: "cast", id: bear }, random).ok).toBe(true);
+    // nicht oberste Karte: nicht spielbar
+    const deep = game.players.u0.library.find(id => view(game, "u0").players[0].libraryTop?.id !== id && game.cards[id].def.endsWith("bear"));
+    if (deep) expect(act(game, "u0", { type: "cast", id: deep }, random).ok).toBe(false);
   });
 
   it("„For each opponent, create …“", () => {
@@ -3150,6 +3174,11 @@ describe("Neue Mechaniken aus den Commander-Decks", () => {
     const { game, random } = started();
     forest(game, "u0", 2);
     const land = put(game, "u0", "Versteckland", "hand");
+    // feste oberste Karten (sonst hinge das Ergebnis vom Mischen ab)
+    for (const id of game.players.u0.library.filter(id => game.cards[id].def.endsWith("-bear")).slice(0, 2)) {
+      game.players.u0.library.splice(game.players.u0.library.indexOf(id), 1);
+      game.players.u0.library.push(id);
+    }
     const libBefore = game.players.u0.library.length;
     expect(act(game, "u0", { type: "playLand", id: land }, random).ok).toBe(true);
     go(game, random);
