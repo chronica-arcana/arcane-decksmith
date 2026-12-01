@@ -336,6 +336,13 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Creature — X", "~ enters with a number of +1/+1 counters on it equal to the number of land cards in your graveyard.").entersWithCounters).toEqual({ n: "Q", kind: "+1/+1", q: { kind: "zone", zone: "graveyard", type: "land" } });
   });
 
+  it("„Activate only if“, „Mill a card“ als Kosten, Kostenreduktion je Menge, „where X is“ mitten im Satz", () => {
+    expect(parse("Land", "{T}, Pay 1 life: Add one mana of any color. Activate only if you control an artifact.").activated[0]).toMatchObject({ activateIf: { kind: "controls" }, effects: [{ type: "manaAny", n: 1 }], unparsed: [] });
+    expect(parse("Artifact", "{T}, Mill a card: Add {C}.").activated[0].cost).toMatchObject({ tap: true, mill: 1 });
+    expect(parse("Creature — X", "This spell costs {1} less to cast for each creature card in your graveyard.").costReductionQ).toEqual({ amount: 1, q: { kind: "zone", zone: "graveyard", type: "creature" } });
+    expect(parse("Sorcery", "Search your library for up to X basic land cards, where X is the number of opponents you have, put them onto the battlefield, then shuffle.").spell.effects[0]).toMatchObject({ type: "search", count: "X", xRef: { kind: "opponents" } });
+  });
+
   it("Goad-Sätze", () => {
     expect(parse("Instant", "Goad target creature.").spell.effects).toEqual([{ type: "goad", t: 0 }]);
     expect(parse("Sorcery", "Goad all creatures you don't control.").spell.effects).toEqual([{ type: "goad", all: true }]);

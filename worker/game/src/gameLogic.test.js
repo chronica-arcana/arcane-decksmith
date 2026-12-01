@@ -259,6 +259,10 @@ const LIB = [
   ["xtap", "Lähmungswelle", "Sorcery", "{G}", 2, {}, "Tap up to X target creatures, where X is the number of opponents you have."],
   ["perOpp", "Rundumschlag", "Sorcery", "{G}", 2, {}, "For each opponent, destroy up to one target artifact that player controls."],
   ["countentry", "Massenwesen", "Creature — Ooze", "{G}", 2, { power: "0", toughness: "0" }, "Massenwesen enters with X +1/+1 counters on it, where X is the number of other creatures on the battlefield."],
+  ["onlyif", "Bedingungsturm", "Artifact", "{G}", 2, {}, "{T}: You gain 2 life. Activate only if you control a creature with power 4 or greater."],
+  ["gydiscount", "Grabrabatt", "Creature — Samurai", "{4}{G}", 2, { power: "3", toughness: "3" }, "This spell costs {1} less to cast for each creature card in your graveyard."],
+  ["millstone", "Mahlstein", "Artifact", "{G}", 2, {}, "{T}, Mill a card: You gain 1 life."],
+  ["collective", "Sammelmarke", "Sorcery", "{G}", 2, {}, "Put a +1/+1 counter on each creature target player controls."],
 ];
 const facts = new Map();
 
@@ -1566,6 +1570,45 @@ describe("Bedingungen, Modi, X und Cycling", () => {
     put(game, "u1", "Schleier", "battlefield");
     const ooze = castAndResolve(game, "u0", "Massenwesen", random);
     expect(game.cards[ooze].counters["+1/+1"]).toBe(2);
+  });
+
+  it("„Activate only if …“, Kosten „Mill a card“, Kostenreduktion „for each creature card in your graveyard“, Marker auf Kreaturen eines Spielers", () => {
+    const { game, random } = started();
+    const tower = put(game, "u0", "Bedingungsturm", "battlefield");
+    const ability = () => view(game, "u0").players[0].battlefield.find(c => c.id === tower).abilities[0];
+    expect(ability().ok).toBe(false);
+    expect(act(game, "u0", { type: "activate", id: tower, index: 0 }, random).error).toMatch(/Bedingung/);
+    put(game, "u0", "Oger", "battlefield"); // Stärke 3: reicht nicht
+    expect(ability().ok).toBe(false);
+    const ogre = game.players.u0.battlefield.find(id => view(game, "u0").players[0].battlefield.find(c => c.id === id)?.name === "Oger");
+    game.cards[ogre].counters["+1/+1"] = 1;
+    expect(ability().ok).toBe(true);
+    expect(act(game, "u0", { type: "activate", id: tower, index: 0 }, random).ok).toBe(true);
+
+    const stone = put(game, "u0", "Mahlstein", "battlefield");
+    const library = game.players.u0.library.length;
+    const yard = game.players.u0.graveyard.length;
+    expect(act(game, "u0", { type: "activate", id: stone, index: 0 }, random).ok).toBe(true);
+    expect(game.players.u0.library.length).toBe(library - 1);
+    expect(game.players.u0.graveyard.length).toBe(yard + 1);
+
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    game.players.u0.graveyard = [];
+    forest(game, "u0", 3);
+    const samurai = put(game, "u0", "Grabrabatt", "hand", { only: "library" });
+    const playable = () => view(game, "u0").players[0].hand.find(c => c.id === samurai).play.ok;
+    expect(playable()).toBe(false); // {4}{G} mit drei Wäldern
+    put(game, "u0", "Bär", "graveyard");
+    put(game, "u0", "Falke", "graveyard");
+    expect(playable()).toBe(true);
+
+    const foe1 = put(game, "u1", "Bär", "battlefield");
+    const mine = put(game, "u0", "Bär", "battlefield");
+    forest(game, "u0", 1);
+    castAndResolve(game, "u0", "Sammelmarke", random, ["u1"]);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.cards[foe1].counters["+1/+1"]).toBe(1);
+    expect(game.cards[mine].counters["+1/+1"] ?? 0).toBe(0);
   });
 
   it("„For each opponent, create …“", () => {
@@ -3052,7 +3095,7 @@ describe("Neue Mechaniken aus den Commander-Decks", () => {
     expect(act(game, "u0", { type: "activate", id: land, index: 0 }, random).ok).toBe(true);
     go(game, random);
     expect(host.hidden ?? null).toBeNull();
-    const hiddenTypes = game.defs[game.cards[hidden].def].types;
+    const hiddenTypes = (game.defs[game.cards[hidden].def] ?? game.xdefs[game.cards[hidden].def]).types; // Klone verweisen auf eine Kopie-Definition
     if (hiddenTypes.instant || hiddenTypes.sorcery) expect(game.manual).toBeTruthy(); // Zauber: manuelles Fenster
     else expect(game.players.u0.battlefield).toContain(hidden);
   });

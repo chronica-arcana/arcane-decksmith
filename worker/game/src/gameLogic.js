@@ -1037,6 +1037,7 @@ function costReduction(game, def, userId) {
     const count = owners.reduce((sum, id) => sum + game.players[id].battlefield.filter(matches).length, 0);
     total += rule.amount * count;
   }
+  if (def.rules?.costReductionQ && userId) total += def.rules.costReductionQ.amount * evalQuantity(game, { controller: userId, source: null, targets: [] }, def.rules.costReductionQ.q);
   if (def.rules?.condCost && userId && evalCondition(game, { controller: userId, source: null, targets: [] }, def.rules.condCost.cond)) total += def.rules.condCost.amount;
   // Dauerhafte Kostenverringerung anderer Permanents („Artifact spells you cast cost {1} less“)
   if (userId) {
@@ -2981,7 +2982,7 @@ function runEffect(game, rawEffect, ctx, rest) {
       return false;
     }
     case "countersEach": {
-      const holders = game.seats.map(id => game.players[id]);
+      const holders = effect.ofTarget !== undefined ? [game.players[ctx.targets[effect.ofTarget]]].filter(Boolean) : game.seats.map(id => game.players[id]);
       const hits = holders.flatMap(holder => [...holder.battlefield]).filter(id => {
         const c = game.cards[id];
         if (effect.spec.kind === "myCreature" && c.owner !== ctx.controller) return false;
@@ -4454,6 +4455,8 @@ export function abilityOptions(game, userId, card) {
       okNow = card.loyaltyTurn !== game.turn.number && (card.counters.loyalty ?? 0) + ability.cost.loyalty >= 0;
     }
     if (okNow && ability.cost.extra && !canPayExtras(game, userId, ability.cost.extra, card.id)) okNow = false;
+    if (okNow && ability.activateIf && !evalCondition(game, { controller: userId, source: card.id, targets: [] }, ability.activateIf)) okNow = false;
+    if (okNow && ability.cost.mill && player.library.length < ability.cost.mill) okNow = false;
     if (okNow && ability.cost.crew && !pickCrew(game, userId, card.id, ability.cost.crew)) okNow = false;
     if (okNow && ability.cost.mana) {
       const sources = manaSources(game, userId).filter(source => source.id !== card.id);
@@ -5359,6 +5362,8 @@ function activateAction(game, userId, action) {
     if ((card.counters.loyalty ?? 0) + ability.cost.loyalty < 0) return fail("Nicht genug Loyalität.");
   }
   if (ability.specs.length > 0 && !targetsLegal(game, ability.specs, action.targets, userId, srcOfDef(def, card.id))) return fail("Wähle gültige Ziele für diese Fähigkeit.");
+  if (ability.activateIf && !evalCondition(game, { controller: userId, source: card.id, targets: [] }, ability.activateIf)) return fail("Die Bedingung dieser Fähigkeit ist nicht erfüllt („Activate only if …“).");
+  if (ability.cost.mill && player.library.length < ability.cost.mill) return fail("Deine Bibliothek hat nicht genug Karten zum Millen.");
 
   const extraPay = resolvePay(game, userId, ability.cost.extra, action.pay, card.id);
   if (extraPay.error) return fail(extraPay.error);
@@ -5388,6 +5393,11 @@ function activateAction(game, userId, action) {
   }
   if (crewed.length > 0) addLog(game, `${player.name} tappt zur Besatzung: ${crewed.map(id => nameOf(game, id)).join(", ")}.`);
   applyPay(game, userId, extraPay.picks, def.name, card.id);
+  if (ability.cost.mill) {
+    const milled = player.library.splice(-ability.cost.mill, ability.cost.mill).reverse();
+    player.graveyard.push(...milled);
+    addLog(game, `${player.name} millt ${milled.length} Karte(n) (${def.name}).`);
+  }
   if (ability.cost.sacrifice) {
     addLog(game, `${player.name} opfert ${def.name}.`);
     noteSacrifice(game, card);

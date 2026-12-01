@@ -40,6 +40,7 @@ Startpunkt der autonomen Phase (PR #69): Star Trek/FF 278/545 (51,0 %), alle Dec
 | 21 | Ersetzungseffekte: Marker „twice that many“/„that many plus one“ für beliebige Markerarten und Filter, Lebensgewinn verdoppeln, Spielsteine verdoppeln (auch Kopien) bzw. durch Engel ersetzen, Schaden verdoppeln (alle Quellen oder gefiltert) | 329 (60,4 %) | 909 (45,3 %) |
 | 22 | „up to X target …, where X is …“ (höchstens X Ziele, auch „each of up to X“), Auslöser „one or more (creature) cards leave your graveyard“; Client: optionale Ziele überspringbar („Kein weiteres Ziel“), keine Doppelziele innerhalb einer „up to“-Gruppe (auch serverseitig geprüft), Auslöser mit mehr als drei optionalen Zielen | 332 (60,9 %) | 913 (45,5 %) |
 | 23 | „For each opponent, … up to one target … that player controls“ (je Gegner ein Ziel, Sitzreihenfolge), „enters with X/a number of counters, where X is/equal to …“, „other creatures“ als Zählfilter; Korrektur: Zählen übersah Hexproof-Permanents | 332 (60,9 %) | 916 (45,7 %) |
+| 24 | „Activate only if <Bedingung>“ (auch für Manafähigkeiten), Kosten „Mill a card“, Kostenreduktion „costs {N} less for each <Menge>“, Marker auf „each creature target player controls“, „where X is …“ mitten im Satz (z. B. Landsuche) | 338 (62,0 %) | 922 (46,0 %) |
 
 ## Implementierte Bausteine (Auswahl)
 

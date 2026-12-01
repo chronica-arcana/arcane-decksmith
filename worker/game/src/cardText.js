@@ -273,6 +273,17 @@ function parseSentence(raw, specs) {
       specs.length = mark;
     }
   }
+  // „A, where X is <Menge>, B“: Mengenangabe mitten im Satz – ans Satzende verschieben
+  if ((m = s.match(/^(.+?), where x is (.+)$/i)) && !/where x is .*where x is/i.test(s)) {
+    const parts = m[2].split(", ");
+    for (let i = 1; i < parts.length; i += 1) {
+      const quantityText = parts.slice(0, i).join(", ");
+      if (!parseQuantity(quantityText, phrase => parseTargetSpec(phrase))) continue;
+      const inner = parseSentence(`${m[1]}, ${parts.slice(i).join(", ")}, where X is ${quantityText}`, specs);
+      if (inner) return inner;
+      break;
+    }
+  }
   // Mengenangaben: „…, where X is …“ und „… equal to …“ werden in die X-Form gebracht und berechenbar gemacht.
   if ((m = s.match(/^(.+?),? where x is (.+)$/i)) && !/where x is .*where x is/i.test(s)) {
     const quantity = parseQuantity(m[2], phrase => parseTargetSpec(phrase));
@@ -493,6 +504,12 @@ function parseSentence(raw, specs) {
       effects.push({ type: "goad", t });
     }
     return effects;
+  }
+  if ((m = lower.match(new RegExp(`^put ${N} ([+-]1/[+-]1|[a-z]+) counters? on each (.+?) (target (?:player|opponent)) controls$`)))) {
+    const n = num(m[1]);
+    const spec = groupSpec(m[3]);
+    const t = n !== null && spec && !spec.ctrl ? addTarget(specs, m[4]) : null;
+    if (t !== null) return [{ type: "countersEach", n, kind: m[2], spec, ofTarget: t }];
   }
   // Allgemein: „put a +1/+1 counter on each <Filter>“ (Filter wie eine Zielangabe, z. B. „artifact creature you control“, „creature you control that entered this turn“)
   if ((m = lower.match(new RegExp(`^put ${N} ([+-]1/[+-]1|[a-z]+) counters? on each (other )?(.+)$`))) && !/\b(target|of)\b/.test(m[4])) {
@@ -1209,6 +1226,7 @@ function parseAbilityCost(text) {
     else if (/^(\{[^}]+\})+$/.test(part)) cost.mana += part;
     else if (part === "Sacrifice ~") cost.sacrifice = true;
     else if (part === "Exile ~") cost.exileSelf = true;
+    else if ((m = part.match(/^Mill (a|one|two|three) cards?$/i))) cost.mill = COUNT_WORD[m[1].toLowerCase()] ?? 1;
     else if (part === "Discard ~") cost.discardSelf = true;
     else if ((m = part.match(/^Remove a counter from an? (nonland )?permanent you control$/i))) cost.extra = [...(cost.extra ?? []), { kind: "removeAnyCounter", n: 1, nonland: Boolean(m[1]) }];
     else if ((m = part.match(/^Sacrifice (a|an|another) (artifact creature|nontoken creature|nonland permanent)$/i))) cost.extra = [...(cost.extra ?? []), { kind: "sacrifice", what: m[2].toLowerCase() === "nonland permanent" ? "nonland" : m[2].toLowerCase().replace("nontoken ", ""), n: 1, other: m[1].toLowerCase() === "another", ...(/artifact creature/i.test(m[2]) ? { artifactCreature: true } : {}), ...(/nontoken/i.test(m[2]) ? { nontoken: true } : {}) }];
@@ -2281,6 +2299,12 @@ export function parseCardText({ name, typeLine, oracleText }) {
       result.costReduction = { amount: Number(reduce[1]), per: reduce[2].toLowerCase() };
       continue;
     }
+    const reduceQ = line.match(/^(?:~|this spell) costs \{(\d+)\} less to cast for each (.+?)\.?$/i);
+    const reduceQuantity = reduceQ ? parseForEach(reduceQ[2], phrase => parseTargetSpec(phrase)) : null;
+    if (reduceQuantity) {
+      result.costReductionQ = { amount: Number(reduceQ[1]), q: reduceQuantity };
+      continue;
+    }
     // Ausrüsten: „Equip {2}“ (nur Manakosten) hängt die Karte an eine eigene Kreatur (nur als Zauberspruch).
     const equip = line.match(/^equip (\{[^}]+\}(?:\{[^}]+\})*)$/i);
     if (equip) {
@@ -2383,10 +2407,13 @@ export function parseCardText({ name, typeLine, oracleText }) {
       const cost = parseAbilityCost(line.slice(0, colon));
       const effectText = line.slice(colon + 2);
       if (cost) {
-        const plainTap = cost.tap && !cost.mana && !cost.sacrifice && !cost.extra;
+        const plainTap = cost.tap && !cost.mana && !cost.sacrifice && !cost.extra && !cost.mill && !/activate only/i.test(effectText);
         if (/^add\b/i.test(effectText) && plainTap) continue; // einfaches Mana: wird als Manaquelle behandelt
-        const parsed = parseEffectText(effectText);
-        result.activated.push({ index: result.activated.length, text: line, cost, sorcery: /activate (this ability )?only as a sorcery/i.test(line), ...(cost.discardSelf ? { zone: "hand" } : {}), ...parsed });
+        // „Activate only if <Bedingung>.“ wird zur Aktivierungsbedingung
+        const onlyIf = effectText.match(/^(.*?)\s*activate only if (.+?)\.?$/i);
+        const activateIf = onlyIf ? parseCondition(onlyIf[2], phrase => parseTargetSpec(phrase)) : null;
+        const parsed = parseEffectText(activateIf ? onlyIf[1] : effectText);
+        result.activated.push({ index: result.activated.length, text: line, cost, sorcery: /activate (this ability )?only as a sorcery/i.test(line), ...(cost.discardSelf ? { zone: "hand" } : {}), ...(activateIf ? { activateIf } : {}), ...parsed });
         continue;
       }
       if (/^(\{|sacrifice|discard|pay|exile|remove|tap|untap|return)/i.test(line)) {
