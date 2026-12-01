@@ -2088,6 +2088,36 @@ export function parseCardText({ name, typeLine, oracleText }) {
       result.counterBonus = 1;
       continue;
     }
+    // Ersetzungseffekte: Marker, Lebensgewinn, Spielsteine, Schaden
+    const counterRepl = line.match(/^if one or more ([+-]1\/[+-]1|[a-z]+) counters would be put on (?:a|an|another) (.+?) you control, (twice that many|that many plus one) (?:\1 |of those )?counters are put on (?:it|that [a-z]+) instead\.?$/i);
+    if (counterRepl && groupSpec(`${counterRepl[2].toLowerCase()} you control`)) {
+      const spec = groupSpec(`${counterRepl[2].toLowerCase()} you control`);
+      result.counterMods = [...(result.counterMods ?? []), { kind: counterRepl[1].toLowerCase(), spec: /^another/i.test(line.split(" would be put on ")[1]) ? { ...spec, another: true } : spec, ...(/twice/i.test(counterRepl[3]) ? { mult: 2 } : { plus: 1 }) }];
+      continue;
+    }
+    if (/^if you would gain life, you gain twice that much life instead\.?$/i.test(line)) {
+      result.lifeDouble = true;
+      continue;
+    }
+    if (/^if (?:one or more tokens|a token) would be created under your control, twice that many of those tokens are created instead\.?$/i.test(line)) {
+      result.tokenDouble = true;
+      continue;
+    }
+    const angelRepl = line.match(/^if one or more creature tokens would be created under your control, that many (\d+)\/(\d+) ([a-z ]+?) creature tokens(?: with ([a-z ,]+?))? are created instead\.?$/i);
+    if (angelRepl) {
+      const name = angelRepl[3].split(" ").filter(word => !["white", "blue", "black", "red", "green", "colorless", "and"].includes(word.toLowerCase())).join(" ");
+      result.creatureTokenReplace = { name, p: Number(angelRepl[1]), th: Number(angelRepl[2]), keywords: (angelRepl[4] ?? "").split(/,\s*(?:and )?|\s+and\s+/).map(word => word.trim().toLowerCase()).filter(word => KEYWORDS.includes(word)) };
+      continue;
+    }
+    if (/^if a source you control would deal damage to a permanent or player, it deals double that damage to that permanent or player instead\.?$/i.test(line)) {
+      result.damageDouble = {};
+      continue;
+    }
+    const doubleAll = line.match(/^double all damage that (.+?) you control(?: (with .+?))? would deal\.?$/i);
+    if (doubleAll && groupSpec(`${doubleAll[1].toLowerCase()}${doubleAll[2] ? ` ${doubleAll[2].toLowerCase().replace(/with counters on them/, "with a counter on it")}` : ""}`)) {
+      result.damageDouble = { spec: groupSpec(`${doubleAll[1].toLowerCase()}${doubleAll[2] ? ` ${doubleAll[2].toLowerCase().replace(/with counters on them/, "with a counter on it")}` : ""}`) };
+      continue;
+    }
     const etbBonus = line.match(/^each other (nontoken )?creature you control enters with an additional ([+-]1\/[+-]1|[a-z ]+) counter on it\.?$/i);
     if (etbBonus) {
       result.etbBonus = { kind: etbBonus[2].toLowerCase(), nontoken: Boolean(etbBonus[1]) };

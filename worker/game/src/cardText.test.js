@@ -313,6 +313,14 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Creature — X", "Whenever ~ deals combat damage to an opponent, it deals that much damage to each other opponent.").triggers[0].effects[0]).toMatchObject({ nFromDamage: true, to: { k: "eachOtherOpp" } });
   });
 
+  it("Ersetzungseffekte (Marker, Leben, Spielsteine, Schaden)", () => {
+    expect(parse("Enchantment", "If one or more +1/+1 counters would be put on a creature you control, twice that many +1/+1 counters are put on that creature instead.").counterMods).toEqual([{ kind: "+1/+1", spec: { kind: "creature", ctrl: "you" }, mult: 2 }]);
+    expect(parse("Artifact", "If one or more charge counters would be put on an artifact you control, that many plus one charge counters are put on it instead.").counterMods[0]).toMatchObject({ kind: "charge", plus: 1, spec: { kind: "artifact" } });
+    expect(parse("Artifact", "If you would gain life, you gain twice that much life instead.").lifeDouble).toBe(true);
+    expect(parse("Enchantment", "If one or more tokens would be created under your control, twice that many of those tokens are created instead.").tokenDouble).toBe(true);
+    expect(parse("Enchantment", "Double all damage that creatures you control with counters on them would deal.").damageDouble).toEqual({ spec: { kind: "creature", counter: "any" } });
+  });
+
   it("Goad-Sätze", () => {
     expect(parse("Instant", "Goad target creature.").spell.effects).toEqual([{ type: "goad", t: 0 }]);
     expect(parse("Sorcery", "Goad all creatures you don't control.").spell.effects).toEqual([{ type: "goad", all: true }]);

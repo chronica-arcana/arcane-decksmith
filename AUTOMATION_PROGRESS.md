@@ -37,6 +37,7 @@ Startpunkt der autonomen Phase (PR #69): Star Trek/FF 278/545 (51,0 %), alle Dec
 | 18 | Spielsteine „tapped (and attacking)“ (greifen das Ziel der Quelle an), vorangestelltes „For each <Menge>, …“, verliehenes Melee („Creatures you control have melee“), „it deals that much damage to each other opponent“ mit Kampfschaden-Menge, Auslöser „deals combat damage to an opponent“ | 325 (59,6 %) | 894 (44,6 %) |
 | 19 | Zusatzkosten „pay N life“/„pay X life“ (X wählbar, Leben bis 0 zahlbar – Regelkorrektur), Tap-Kosten mit beliebigem Filter („Tap an untapped legendary creature/Cleric you control“), „put a creature card with mana value N or less from your hand onto the battlefield“ | 328 (60,2 %) | 900 (44,9 %) |
 | 20 | Auslöser „When ~ leaves the battlefield“ (Exil, Hand, Bibliothek, Friedhof) | 328 (60,2 %) | 903 (45,0 %) |
+| 21 | Ersetzungseffekte: Marker „twice that many“/„that many plus one“ für beliebige Markerarten und Filter, Lebensgewinn verdoppeln, Spielsteine verdoppeln (auch Kopien) bzw. durch Engel ersetzen, Schaden verdoppeln (alle Quellen oder gefiltert) | 329 (60,4 %) | 909 (45,3 %) |
 
 ## Implementierte Bausteine (Auswahl)
 

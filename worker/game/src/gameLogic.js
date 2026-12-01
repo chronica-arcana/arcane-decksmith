@@ -267,10 +267,46 @@ function fireCountersPut(game, card, kind) {
 
 /** Ersatzeffekte wie Hardened Scales: „that many plus one +1/+1 counters“ für Kreaturen des Kontrolleurs. */
 function counterAmount(game, card, kind, n) {
-  if (kind !== "+1/+1" || n <= 0) return n;
+  if (n <= 0) return n;
   let bonus = 0;
-  for (const id of game.players[card.owner]?.battlefield ?? []) bonus += defOf(game, game.cards[id]).rules?.counterBonus ?? 0;
-  return n + bonus;
+  let mult = 1;
+  for (const id of game.players[card.owner]?.battlefield ?? []) {
+    const rules = defOf(game, game.cards[id]).rules;
+    if (kind === "+1/+1") bonus += rules?.counterBonus ?? 0;
+    for (const mod of rules?.counterMods ?? []) {
+      // „If one or more <kind> counters would be put on a <Filter> you control, twice that many / that many plus one …“
+      if (mod.kind !== kind) continue;
+      const types = defOf(game, card).types;
+      const kindOk = mod.spec.kind === "permanent" || types[mod.spec.kind === "myCreature" ? "creature" : mod.spec.kind];
+      if (!kindOk || !passesSpecFilter(game, card.id, mod.spec, game.cards[id].owner, game.cards[id])) continue;
+      if (mod.mult) mult *= mod.mult;
+      if (mod.plus) bonus += mod.plus;
+    }
+  }
+  return Math.min(MAX_COUNTERS, (n + bonus) * mult);
+}
+
+/** Ersetzungseffekte „If you would gain life, you gain twice that much life instead“. */
+function lifeGainAmount(game, userId, n) {
+  if (n <= 0) return n;
+  let mult = 1;
+  for (const id of game.players[userId]?.battlefield ?? []) if (defOf(game, game.cards[id]).rules?.lifeDouble) mult *= 2;
+  return n * mult;
+}
+
+/** Ersetzungseffekte, die Schaden einer Quelle verdoppeln („deals double that damage instead“). */
+function damageAmount(game, source, amount) {
+  if (!source || amount <= 0) return amount;
+  let mult = 1;
+  for (const id of game.players[source.owner]?.battlefield ?? []) {
+    const rule = defOf(game, game.cards[id]).rules?.damageDouble;
+    if (!rule) continue;
+    if (rule.spec) {
+      if (!onBattlefield(game, source.id) || !defOf(game, source).types[rule.spec.kind === "myCreature" ? "creature" : rule.spec.kind] || !passesSpecFilter(game, source.id, rule.spec, game.cards[id].owner, game.cards[id])) continue;
+    }
+    mult *= 2;
+  }
+  return amount * mult;
 }
 
 const counterOf = (card, kind) => card.counters[kind] ?? 0;
@@ -1776,7 +1812,21 @@ function copyDef(base, mods = {}) {
   };
 }
 
+/** Ersetzungseffekte „twice that many tokens“: wie viele zusätzliche Spielsteine entstehen je Spielstein? */
+function tokenExtras(game, userId) {
+  if (game.phase !== "playing") return 0;
+  let factor = 1;
+  for (const id of game.players[userId]?.battlefield ?? []) if (defOf(game, game.cards[id]).rules?.tokenDouble) factor *= 2;
+  return Math.min(factor, 8) - 1;
+}
+
 function createCopyToken(game, userId, base, mode, opp, mods) {
+  const id = createCopyTokenOnce(game, userId, base, mode, opp, mods);
+  if (id) for (let i = tokenExtras(game, userId); i > 0; i -= 1) createCopyTokenOnce(game, userId, base, mode, opp, mods);
+  return id;
+}
+
+function createCopyTokenOnce(game, userId, base, mode, opp, mods) {
   if (mods) {
     const tokens = Object.values(game.cards).filter(card => card.token && card.owner === userId).length;
     if (tokens >= MAX_TOKENS) return null;
@@ -1814,7 +1864,16 @@ function createCopyToken(game, userId, base, mode, opp, mods) {
   return id;
 }
 
-function createToken(game, userId, { name, power, toughness, artifact = false, typeLine, oracleText, mana = null, keywords = [] }) {
+function createToken(game, userId, spec, { manual = false } = {}) {
+  // „If one or more creature tokens would be created …, that many 4/4 … Angel tokens … are created instead“
+  const replace = manual || spec.power === null || spec.power === undefined ? null : (game.players[userId]?.battlefield ?? []).map(id => defOf(game, game.cards[id]).rules?.creatureTokenReplace).find(Boolean);
+  const actual = replace ? { name: replace.name, power: replace.p, toughness: replace.th, keywords: replace.keywords, typeLine: `Token Creature — ${replace.name}` } : spec;
+  const id = createTokenOnce(game, userId, actual);
+  if (id && !manual) for (let i = tokenExtras(game, userId); i > 0; i -= 1) createTokenOnce(game, userId, actual);
+  return id;
+}
+
+function createTokenOnce(game, userId, { name, power, toughness, artifact = false, typeLine, oracleText, mana = null, keywords = [] }) {
   const tokens = Object.values(game.cards).filter(card => card.token && card.owner === userId).length;
   if (tokens >= MAX_TOKENS) return null;
   const id = newId(game, "t");
@@ -1893,6 +1952,7 @@ function playersOf(game, who, ctx) {
  */
 function inflictDamage(game, source, targetId, amount, { combat = false } = {}) {
   if (amount <= 0) return 0;
+  amount = damageAmount(game, source, amount);
   const sourceName = source ? defOf(game, source).name : "Effekt";
   const sourceColors = source ? colorsOfCard(game, source) : [];
   const infect = source && hasKeyword(game, source, "infect");
@@ -1963,9 +2023,10 @@ function inflictDamage(game, source, targetId, amount, { combat = false } = {}) 
     addLog(game, `${game.players[targetId].name} erhält ${defOf(game, source).rules.toxic} Giftmarke(n) (Toxic).`);
   }
   if (dealt > 0 && source && hasKeyword(game, source, "lifelink")) {
-    game.players[source.owner].life += dealt;
-    pushFx(game, { type: "heal", player: source.owner, amount: dealt });
-    noteLifeGain(game, source.owner, dealt);
+    const healed = lifeGainAmount(game, source.owner, dealt);
+    game.players[source.owner].life += healed;
+    pushFx(game, { type: "heal", player: source.owner, amount: healed });
+    noteLifeGain(game, source.owner, healed);
     fireGlobal(game, "youGainLife", source.owner);
   }
   return dealt;
@@ -2524,14 +2585,15 @@ function runEffect(game, rawEffect, ctx, rest) {
     case "life":
       if (effect.onlyFromExile && !ctx.castInfo?.fromExile) return false;
       for (const id of playersOf(game, effect.who, ctx)) {
-        game.players[id].life += effect.n;
-        if (effect.n < 0) ctx.lifeLost = (ctx.lifeLost ?? 0) - effect.n;
-        if (effect.n > 0) {
-          noteLifeGain(game, id, effect.n);
+        const delta = lifeGainAmount(game, id, effect.n);
+        game.players[id].life += delta;
+        if (delta < 0) ctx.lifeLost = (ctx.lifeLost ?? 0) - delta;
+        if (delta > 0) {
+          noteLifeGain(game, id, delta);
           fireGlobal(game, "youGainLife", id);
         }
-        pushFx(game, { type: effect.n >= 0 ? "heal" : "damage", player: id, amount: Math.abs(effect.n) });
-        addLog(game, `${game.players[id].name}: Leben ${effect.n > 0 ? "+" : ""}${effect.n} (jetzt ${game.players[id].life}, ${name}).`);
+        pushFx(game, { type: delta >= 0 ? "heal" : "damage", player: id, amount: Math.abs(delta) });
+        addLog(game, `${game.players[id].name}: Leben ${delta > 0 ? "+" : ""}${delta} (jetzt ${game.players[id].life}, ${name}).`);
       }
       return false;
     case "mill":
@@ -4939,7 +5001,7 @@ function tokenAction(game, userId, action) {
   const name = typeof action.name === "string" ? action.name.replace(/[^\p{L}\p{N} /+*'.,:-]/gu, "").trim().slice(0, 40) : "";
   if (!name) return fail("Name des Spielsteins fehlt.");
   const stats = name.match(/(\d+)\/(\d+)/);
-  const id = createToken(game, userId, { name, power: stats ? Number(stats[1]) : null, toughness: stats ? Number(stats[2]) : null });
+  const id = createToken(game, userId, { name, power: stats ? Number(stats[1]) : null, toughness: stats ? Number(stats[2]) : null }, { manual: true });
   if (!id) return fail(`Höchstens ${MAX_TOKENS} Spielsteine je Spieler.`);
   addLog(game, `${player.name} erzeugt einen Spielstein: ${name}.`);
   return ok();

@@ -1,9 +1,9 @@
 {
-  "measuredAt": "2026-11-19T11:41:33.140Z",
+  "measuredAt": "2026-12-01T10:27:11.478Z",
   "focus": {
     "cards": 545,
-    "automated": 328,
-    "rate": 60.2,
+    "automated": 329,
+    "rate": 60.4,
     "decks": [
       {
         "name": "FIC Counter Blitz (FINAL FANTASY X)",
@@ -35,13 +35,13 @@
       },
       {
         "name": "TRC We Are the Borg",
-        "rate": 67
+        "rate": 68
       }
     ]
   },
   "all": {
     "cards": 2006,
-    "automated": 903,
-    "rate": 45
+    "automated": 909,
+    "rate": 45.3
   }
 }

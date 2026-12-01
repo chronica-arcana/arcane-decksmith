@@ -248,6 +248,13 @@ const LIB = [
   ["deluge", "Giftflut", "Sorcery", "{G}", 2, {}, "As an additional cost to cast this spell, pay X life.\nAll creatures get -X/-X until end of turn."],
   ["relic", "Ahnenrelikt", "Artifact", "{G}", 2, {}, "Tap an untapped Bear you control: You gain 1 life."],
   ["leaver", "Abschiedsgeist", "Creature — Spirit", "{G}", 2, { power: "1", toughness: "1" }, "When Abschiedsgeist leaves the battlefield, you gain 4 life."],
+  ["lifedouble", "Lebensquell", "Enchantment", "{G}", 2, {}, "If you would gain life, you gain twice that much life instead."],
+  ["tokendouble", "Doppelsaat", "Enchantment", "{G}", 2, {}, "If one or more tokens would be created under your control, twice that many of those tokens are created instead."],
+  ["angels", "Engelsbesuch", "Enchantment", "{G}", 2, {}, "If one or more creature tokens would be created under your control, that many 4/4 white Angel creature tokens with flying and vigilance are created instead."],
+  ["counterdouble", "Verzweigung", "Enchantment", "{G}", 2, {}, "If one or more +1/+1 counters would be put on a creature you control, twice that many +1/+1 counters are put on it instead."],
+  ["dmgdouble", "Wutverdoppler", "Enchantment", "{G}", 2, {}, "If a source you control would deal damage to a permanent or player, it deals double that damage to that permanent or player instead."],
+  ["oneplus", "Marke drauf", "Sorcery", "{G}", 2, {}, "Put a +1/+1 counter on target creature."],
+  ["zap", "Funke", "Instant", "{G}", 2, {}, "Funke deals 2 damage to any target."],
 ];
 const facts = new Map();
 
@@ -1472,6 +1479,31 @@ describe("Bedingungen, Modi, X und Cycling", () => {
     for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
     expect(game.players.u0.graveyard).toContain(second);
     expect(game.players.u0.life).toBe(life + 1 + 4 + 4);
+  });
+
+  it("Ersetzungseffekte: Leben, Spielsteine (verdoppeln und Engel), Marker und Schaden verdoppeln", () => {
+    const { game, random } = started();
+    forest(game, "u0", 6);
+    put(game, "u0", "Lebensquell", "battlefield");
+    const life = game.players.u0.life;
+    castAndResolve(game, "u0", "Heilung", random);
+    expect(game.players.u0.life).toBe(life + 8);
+    put(game, "u0", "Doppelsaat", "battlefield");
+    castAndResolve(game, "u0", "Volksheer", random);
+    expect(game.players.u0.battlefield.filter(id => game.cards[id].token).length).toBe(2); // ein Gegner → 1 Token, verdoppelt
+    put(game, "u0", "Engelsbesuch", "battlefield");
+    castAndResolve(game, "u0", "Volksheer", random);
+    const angels = game.players.u0.battlefield.filter(id => game.cards[id].token && view(game, "u0").players[0].battlefield.find(c => c.id === id)?.name === "Angel");
+    expect(angels).toHaveLength(2);
+    expect(view(game, "u0").players[0].battlefield.find(c => c.id === angels[0]).keywords).toEqual(expect.arrayContaining(["flying", "vigilance"]));
+    put(game, "u0", "Verzweigung", "battlefield");
+    const bear = put(game, "u0", "Bär", "battlefield");
+    castAndResolve(game, "u0", "Marke drauf", random, [bear]);
+    expect(game.cards[bear].counters["+1/+1"]).toBe(2);
+    put(game, "u0", "Wutverdoppler", "battlefield");
+    const foe = game.players.u1.life;
+    castAndResolve(game, "u0", "Funke", random, ["u1"]);
+    expect(game.players.u1.life).toBe(foe - 4);
   });
 
   it("„For each opponent, create …“", () => {
