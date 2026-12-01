@@ -4407,6 +4407,22 @@ function chooseAction(game, userId, action, random, now) {
 // Sicht pro Spieler
 // ---------------------------------------------------------------------------
 
+/** Darf der Spieler diesen Zauber wie mit Aufblitzen wirken (eigenes Flash oder „You may cast <Typ> spells as though they had flash“)? */
+function hasFlashFor(game, userId, def) {
+  if (def.keywords.includes("flash")) return true;
+  return (game.players[userId]?.battlefield ?? []).some(id => {
+    const rule = defOf(game, game.cards[id]).rules?.flashFor;
+    return rule && (rule.all || rule.words.some(word => (word in def.types ? def.types[word] : hasSubtype(def, word))));
+  });
+}
+
+/** „You may cast ~ from your graveyard (as long as / if …)“. */
+function gyCastOk(game, userId, card, zone) {
+  if (zone !== "graveyard") return false;
+  const rule = defOf(game, card).rules?.gyCast;
+  return Boolean(rule) && (!rule.cond || evalCondition(game, { controller: userId, source: card.id, targets: [] }, rule.cond));
+}
+
 /** Was kann dieser Spieler mit der Karte aus der Hand (bzw. Kommandozone) jetzt tun? */
 export function playOptions(game, userId, id) {
   const found = locate(game, userId, id);
@@ -4415,7 +4431,8 @@ export function playOptions(game, userId, id) {
   const impulse = Boolean(found && impulseOk(game, userId, found.card, found.zone));
   const free = Boolean(found && freeCastOk(game, userId, found.card, found.zone));
   const gyLand = Boolean(found && found.zone === "graveyard" && defOf(game, found.card).types.land && landsFromGraveyard(game, userId));
-  if (!found || (found.zone !== "hand" && found.zone !== "command" && !flashbackOk && !foretoldOk && !impulse && !gyLand && !free)) return null;
+  const gyCast = Boolean(found && gyCastOk(game, userId, found.card, found.zone));
+  if (!found || (found.zone !== "hand" && found.zone !== "command" && !flashbackOk && !foretoldOk && !impulse && !gyLand && !free && !gyCast)) return null;
   const def = defOf(game, found.card);
   const player = game.players[userId];
   const playing = game.phase === "playing" && !player.eliminated && !game.pendingDiscard && !game.choice && !game.manual;
@@ -4425,7 +4442,7 @@ export function playOptions(game, userId, id) {
     const okNow = playing && (found.zone === "hand" || impulse || gyLand) && game.priority === userId && mainPhase && game.turn.landsPlayed < 1 + (game.turn.extraLands ?? 0) + player.battlefield.reduce((sum, id) => sum + (defOf(game, game.cards[id]).rules?.extraLand ?? 0), 0);
     return { kind: "land", ok: okNow };
   }
-  const instantSpeed = def.types.instant || def.keywords.includes("flash");
+  const instantSpeed = def.types.instant || hasFlashFor(game, userId, def);
   const timingOk = playing && hasWindow(game, userId) && (instantSpeed || mainPhase || free) && !castLocked(game, userId);
   let affordable = false;
   if (timingOk) {
@@ -5123,12 +5140,13 @@ function castAction(game, userId, action) {
   if (foretold && found.card.foretoldTurn >= game.turn.number) return fail("Vorhergesagte Karten kannst du erst in einem späteren Zug wirken.");
   const impulse = Boolean(found && impulseOk(game, userId, found.card, found.zone));
   const free = Boolean(found && freeCastOk(game, userId, found.card, found.zone));
+  const gyCast = Boolean(found && gyCastOk(game, userId, found.card, found.zone));
   if (castLocked(game, userId)) return fail("Während des Zuges dieses Gegners darfst du keine Zauber wirken.");
-  if (!found || !def || (found.zone !== "hand" && found.zone !== "command" && !flashback && !foretold && !impulse && !free)) {
+  if (!found || !def || (found.zone !== "hand" && found.zone !== "command" && !flashback && !foretold && !impulse && !free && !gyCast)) {
     return fail("Zaubern kannst du nur aus der Hand, der Kommandozone, (mit Rückblende) aus dem Friedhof oder (vorhergesagt) aus dem Exil.");
   }
   if (def.types.land) return fail("Länder werden mit „Land spielen“ gelegt.");
-  const instantSpeed = def.types.instant || def.keywords.includes("flash");
+  const instantSpeed = def.types.instant || hasFlashFor(game, userId, def);
   const mainPhase = game.turn.active === userId && (game.turn.phase === "main1" || game.turn.phase === "main2") && game.stack.length === 0;
   if (!instantSpeed && !mainPhase && !free) {
     return fail("Dieser Zauber geht nur in deiner Hauptphase bei leerem Stapel (Sofortzauber und Blitz jederzeit).");

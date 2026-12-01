@@ -362,6 +362,13 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Enchantment", "Whenever an opponent cycles a card, draw a card.").triggers[0]).toMatchObject({ event: "youCycle", scope: { owner: "opp" } });
   });
 
+  it("Flash-Erlaubnis für Typen und Wirken aus dem Friedhof mit Bedingung", () => {
+    expect(parse("Creature — Merfolk", "You may cast Merfolk spells as though they had flash.").flashFor).toEqual({ words: ["merfolk"] });
+    expect(parse("Creature — Dragon", "You may cast sorcery spells and Dragon spells as though they had flash.").flashFor).toEqual({ words: ["sorcery", "dragon"] });
+    expect(parse("Creature — Zombie", "You may cast ~ from your graveyard as long as you control a Zombie.").gyCast.cond).toMatchObject({ kind: "controls", spec: { subtypes: ["zombie"] } });
+    expect(parse("Creature — Vampire", "You may cast ~ from your graveyard if you gained life this turn.").gyCast).toEqual({ cond: { kind: "gainedLife", n: 1 } });
+  });
+
   it("Goad-Sätze", () => {
     expect(parse("Instant", "Goad target creature.").spell.effects).toEqual([{ type: "goad", t: 0 }]);
     expect(parse("Sorcery", "Goad all creatures you don't control.").spell.effects).toEqual([{ type: "goad", all: true }]);

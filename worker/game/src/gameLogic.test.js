@@ -266,6 +266,8 @@ const LIB = [
   ["dispatch", "Abfertigung", "Instant", "{G}", 2, {}, "Tap target creature. Metalcraft — If you control three or more artifacts, exile that creature."],
   ["vandal", "Zerstörwut", "Sorcery", "{G}", 2, {}, "Destroy target artifact you don't control.\nOverload {1}{G}"],
   ["devil", "Opferteufel", "Creature — Devil", "{G}", 2, { power: "1", toughness: "1" }, "Whenever a player sacrifices a permanent, you gain 1 life."],
+  ["bearflash", "Bärenruf", "Enchantment", "{G}", 2, {}, "You may cast Bear spells as though they had flash."],
+  ["gravecrawl", "Grabkriecher", "Creature — Zombie", "{G}", 2, { power: "2", toughness: "1" }, "You may cast Grabkriecher from your graveyard as long as you control a Bear."],
 ];
 const facts = new Map();
 
@@ -1648,6 +1650,28 @@ describe("Bedingungen, Modi, X und Cycling", () => {
     expect(act(game, "u0", { type: "activate", id: altar, index: 0, pay: [bear] }, random).ok).toBe(true);
     for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
     expect(game.players.u0.life).toBe(life + 1);
+  });
+
+  it("„as though they had flash“ für einen Kreaturtyp; „cast ~ from your graveyard as long as …“", () => {
+    const { game, random } = started();
+    forest(game, "u0", 4);
+    const bear = put(game, "u0", "Bär", "hand", { only: "library" });
+    game.turn.phase = "end"; // nicht in der Hauptphase
+    game.priority = "u0";
+    const playable = id => view(game, "u0").players[0].hand.find(c => c.id === id)?.play?.ok;
+    expect(playable(bear)).toBe(false);
+    put(game, "u0", "Bärenruf", "battlefield");
+    expect(playable(bear)).toBe(true);
+    game.turn.phase = "main1";
+    const crawler = put(game, "u0", "Grabkriecher", "graveyard");
+    const fromYard = () => view(game, "u0").players[0].graveyard.find(c => c.id === crawler)?.play?.ok;
+    expect(act(game, "u0", { type: "cast", id: crawler }, random).ok).toBe(false);
+    expect(fromYard()).toBeFalsy();
+    put(game, "u0", "Bär", "battlefield");
+    expect(fromYard()).toBe(true);
+    expect(act(game, "u0", { type: "cast", id: crawler }, random).ok).toBe(true);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.battlefield).toContain(crawler);
   });
 
   it("„For each opponent, create …“", () => {

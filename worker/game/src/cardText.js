@@ -2322,6 +2322,20 @@ export function parseCardText({ name, typeLine, oracleText }) {
       result.costReduction = { amount: Number(reduce[1]), per: reduce[2].toLowerCase() };
       continue;
     }
+    const flashFor = line.match(/^you may cast (.+?) spells as though they had flash\.?$/i);
+    if (flashFor) {
+      const words = flashFor[1].toLowerCase().replace(/ spells/g, "").split(/,\s*(?:and |or )?|\s+(?:and|or)\s+/).map(word => singular(word.trim())).filter(Boolean);
+      if (words.every(word => /^[a-z]+$/.test(word))) {
+        result.flashFor = { words };
+        continue;
+      }
+    }
+    const gyCast = line.match(/^you may cast ~ from your graveyard(?: (?:as long as|if) (.+?))?\.?$/i);
+    const gyCond = gyCast?.[1] ? parseCondition(gyCast[1], phrase => parseTargetSpec(phrase)) : null;
+    if (gyCast && (!gyCast[1] || gyCond)) {
+      result.gyCast = gyCond ? { cond: gyCond } : {};
+      continue;
+    }
     const reduceQ = line.match(/^(?:~|this spell) costs \{(\d+)\} less to cast for each (.+?)\.?$/i);
     const reduceQuantity = reduceQ ? parseForEach(reduceQ[2], phrase => parseTargetSpec(phrase)) : null;
     if (reduceQuantity) {
