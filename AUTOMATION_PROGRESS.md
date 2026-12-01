@@ -46,6 +46,7 @@ Startpunkt der autonomen Phase (PR #69): Star Trek/FF 278/545 (51,0 %), alle Dec
 | 27 | „You may cast <Typen> spells as though they had flash“ (Kartentypen und Kreaturtypen), „You may cast ~ from your graveyard (as long as/if …)“ mit Bedingung | 341 (62,6 %) | 935 (46,6 %) |
 | 28 | Zufallsmodi („choose one at random“) für Zauber ohne Ziele und Auslöser, Opfern „nontoken … of their choice“, Wirk-Auslöser nach Farbe, Menge „colors among permanents you control“ | 342 (62,8 %) | 937 (46,7 %) |
 | 29 | Von der obersten Bibliothekskarte spielen/wirken (Länder, Kartentypen, Kreaturtypen, gewählter Typ, „with power N or greater“, nur solange ausgerüstet), oberste Karte sichtbar (offen für alle bei „revealed“, sonst nur für sich) und im Client anklickbar | 342 (62,8 %) | 939 (46,8 %) |
+| 30 | Lebensverlust als Ereignis: „Whenever an opponent/a player/you lose(s) life“ (mit „that much“), Bedingung „if a player/an opponent lost N or more life this turn“, Menge „players who lost life this turn“, „you gain that much life“ | 344 (63,1 %) | 942 (47,0 %) |
 
 ## Implementierte Bausteine (Auswahl)
 

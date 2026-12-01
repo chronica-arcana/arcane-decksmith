@@ -2333,8 +2333,48 @@ function checkGraveyardLeaves(game) {
   }
 }
 
+/** Lebensverlust seit dem letzten Abgleich: pro Zug mitzählen und „Whenever an opponent loses life“ auslösen. */
+function checkLifeLoss(game) {
+  if (game.phase !== "playing") return;
+  game.lifeSnap = game.lifeSnap ?? {};
+  for (const userId of game.seats) {
+    const player = game.players[userId];
+    const before = game.lifeSnap[userId];
+    game.lifeSnap[userId] = player.life;
+    if (before === undefined || player.life >= before) continue;
+    const lost = before - player.life;
+    if (player.lifeLossTurn !== game.turn.number) {
+      player.lifeLossTurn = game.turn.number;
+      player.lifeLostThisTurn = 0;
+    }
+    player.lifeLostThisTurn += lost;
+    for (const seat of game.seats) {
+      for (const id of [...game.players[seat].battlefield]) {
+        const source = game.cards[id];
+        for (const trigger of defOf(game, source).rules?.triggers ?? []) {
+          if (trigger.event !== "lifeLoss") continue;
+          const owner = trigger.scope?.owner ?? "opp";
+          if ((owner === "opp" && userId === source.owner) || (owner === "you" && userId !== source.owner)) continue;
+          if (!onceAllowed(game, source, trigger)) continue;
+          game.triggerQueue.push({ controller: source.owner, source: source.id, sourceName: defOf(game, source).name, trigger, subject: userId, damage: lost });
+        }
+      }
+    }
+  }
+}
+
+/** Wie viel Leben hat ein Spieler in diesem Zug verloren? */
+function lifeLostThisTurn(game, userId) {
+  const player = game.players[userId];
+  if (!player) return 0;
+  const recorded = player.lifeLossTurn === game.turn.number ? player.lifeLostThisTurn ?? 0 : 0;
+  const pending = Math.max(0, (game.lifeSnap?.[userId] ?? player.life) - player.life); // noch nicht abgeglichener Verlust
+  return recorded + pending;
+}
+
 function flushTriggers(game) {
   checkGraveyardLeaves(game);
+  checkLifeLoss(game);
   while (game.triggerQueue.length > 0 && !game.choice) {
     const next = game.triggerQueue.shift();
     if (next.kind === "entry") {
@@ -2520,6 +2560,7 @@ function evalCondition(game, ctx, cond) {
   return Boolean(
     (cond.kind === "creaturePower" && mine.some(card => defOf(game, card).types.creature && powerOf(game, card) >= cond.n)) ||
     (cond.kind === "commander" && mine.some(card => card.cmd)) ||
+    (cond.kind === "playerLostLife" && alive(game).some(id => (cond.who !== "opp" || id !== ctx.controller) && lifeLostThisTurn(game, id) >= cond.n)) ||
     (cond.kind === "controls" && (validTargets(game, { ...cond.spec, ctrl: "you" }, ctx.controller, { colors: [], id: ctx.source }).filter(id => !(cond.other && id === ctx.source)).length >= cond.n) !== Boolean(cond.negate)) ||
     (cond.kind === "attacked" && (game.turn.attackedOpponents?.[ctx.controller]?.length ?? 0) > 0) ||
     (cond.kind === "gainedLife" && controller.lifeGainTurn === game.turn.number && (controller.lifeGained ?? 0) >= cond.n) ||
@@ -2562,6 +2603,7 @@ function evalQuantity(game, ctx, q) {
     }
     case "opponents": value = alive(game).filter(id => id !== ctx.controller).length; break;
     case "lifeLost": value = ctx.lifeLost ?? 0; break;
+    case "playersLostLife": value = alive(game).filter(id => lifeLostThisTurn(game, id) > 0 && (q.who !== "opp" || id !== ctx.controller)).length; break;
     case "oppAttacked": value = game.turn.attackedOpponents?.[ctx.controller]?.length ?? 0; break;
     case "zone": value = (q.zone === "hand" ? me.hand : me.graveyard).filter(id => !q.type || (q.type === "instant and sorcery" ? defOf(game, game.cards[id]).types.instant || defOf(game, game.cards[id]).types.sorcery : typeMatches(defOf(game, game.cards[id]), q.type))).length; break;
     case "counters": {
@@ -2658,6 +2700,7 @@ function runEffect(game, rawEffect, ctx, rest) {
       return false;
     case "life":
       if (effect.onlyFromExile && !ctx.castInfo?.fromExile) return false;
+      if (effect.nFromDamage) effect = { ...effect, n: Math.max(0, ctx.damage ?? 0) }; // „you gain that much life“
       for (const id of playersOf(game, effect.who, ctx)) {
         const delta = lifeGainAmount(game, id, effect.n);
         game.players[id].life += delta;

@@ -907,6 +907,7 @@ function parseSentence(raw, specs) {
   if ((m = lower.match(new RegExp(`^(?:you )?scry ${N}$`)))) return num(m[1]) !== null ? [{ type: "scry", n: num(m[1]) }] : null;
   if ((m = lower.match(new RegExp(`^surveil ${N}$`)))) return num(m[1]) !== null ? [{ type: "surveil", n: num(m[1]) }] : null;
 
+  if (lower === "you gain that much life") return [{ type: "life", who: { k: "you" }, n: 0, nFromDamage: true }];
   if (/^(?:it|~) deals that much damage to each other opponent$/.test(lower)) return [{ type: "damage", n: 0, nFromDamage: true, to: { k: "eachOtherOpp" } }];
   if ((m = lower.match(/^~ deals ([0-9]+) damage to each creature with flying and each player$/))) return [{ type: "damage", n: Number(m[1]), to: { k: "flyingAndPlayers" } }];
   if (lower === "~ deals x damage to each creature, where x is the number of creatures on the battlefield") return [{ type: "damage", n: 1, per: "creature", to: { k: "eachCreature" } }];
@@ -1583,6 +1584,7 @@ function triggerEvent(word, condition) {
   if (/^~ mutates$/.test(condition)) return { event: "mutates" };
   if (/^~ dies$/.test(condition) || /^~ is put into a graveyard from the battlefield$/.test(condition)) return { event: "dies" };
   if (/^~ leaves the battlefield$/.test(condition)) return { event: "leaves" };
+  if ((m = condition.match(/^(an opponent loses|one or more opponents lose|a player loses|you lose) life$/))) return { event: "lifeLoss", scope: { owner: /opponent/.test(m[1]) ? "opp" : m[1] === "you lose" ? "you" : "any", another: false } };
   if ((m = condition.match(/^one or more (creature )?cards leave your graveyard$/))) return { event: "gyLeave", ...(m[1] ? { creatureOnly: true } : {}) };
   if ((m = condition.match(/^~ or another (nontoken )?creature you control dies$/))) return { event: "creatureDies", scope: { owner: "you", another: false, ...(m[1] ? { nontoken: true } : {}) } };
   if ((m = condition.match(/^~ or another (nontoken )?([a-z]+) (?:creature )?you control dies$/)) && !["creature"].includes(m[2])) return { event: "creatureDies", scope: { owner: "you", another: false, subtype: m[2], ...(m[1] ? { nontoken: true } : {}) } };

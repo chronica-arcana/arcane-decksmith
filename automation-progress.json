@@ -1,9 +1,9 @@
 {
-  "measuredAt": "2026-12-01T10:59:42.509Z",
+  "measuredAt": "2026-12-01T11:02:50.066Z",
   "focus": {
     "cards": 545,
-    "automated": 342,
-    "rate": 62.8,
+    "automated": 344,
+    "rate": 63.1,
     "decks": [
       {
         "name": "FIC Counter Blitz (FINAL FANTASY X)",
@@ -19,7 +19,7 @@
       },
       {
         "name": "FIC Scions & Spellcraft (FINAL FANTASY XIV)",
-        "rate": 67
+        "rate": 70
       },
       {
         "name": "TRC Federation Fleet",
@@ -41,7 +41,7 @@
   },
   "all": {
     "cards": 2006,
-    "automated": 939,
-    "rate": 46.8
+    "automated": 942,
+    "rate": 47
   }
 }

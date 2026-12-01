@@ -271,6 +271,8 @@ const LIB = [
   ["randomspell", "Würfelwurf", "Sorcery", "{G}", 2, {}, "Choose one at random —\n• You gain 3 life.\n• You gain 5 life."],
   ["toplands", "Gipfelorakel", "Creature — Elf", "{G}", 2, { power: "1", toughness: "1" }, "Play with the top card of your library revealed.\nYou may play lands from the top of your library."],
   ["topbears", "Bärenvorschau", "Enchantment", "{G}", 2, {}, "You may look at the top card of your library any time.\nYou may cast Bear spells from the top of your library."],
+  ["bloodsip", "Blutkelch", "Enchantment", "{G}", 2, {}, "Whenever an opponent loses life, you gain that much life."],
+  ["lostcheck", "Verlustwächter", "Enchantment", "{G}", 2, {}, "At the beginning of your end step, if a player lost 4 or more life this turn, you gain 10 life."],
 ];
 const facts = new Map();
 
@@ -1710,6 +1712,27 @@ describe("Bedingungen, Modi, X und Cycling", () => {
     if (deep) expect(act(game, "u0", { type: "cast", id: deep }, random).ok).toBe(false);
   });
 
+  it("Lebensverlust: „Whenever an opponent loses life, you gain that much life“ und „if a player lost 4 or more life this turn“", () => {
+    const { game, random } = started();
+    forest(game, "u0", 2);
+    put(game, "u0", "Blutkelch", "battlefield");
+    put(game, "u0", "Verlustwächter", "battlefield");
+    const life = game.players.u0.life;
+    castAndResolve(game, "u0", "Funke", random, ["u1"]);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.life).toBe(life + 2);
+    castAndResolve(game, "u0", "Funke", random, ["u1"]);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.life).toBe(life + 4);
+    // Endschritt: u1 hat 4 Leben verloren → +10
+    for (let i = 0; i < 20 && !(game.turn.phase === "end" && game.stack.length === 0 && game.log.some(entry => /Verlustwächter/.test(entry.text))); i += 1) {
+      if (game.turn.phase === "attackers" && game.priority === "u0" && !game.combat) act(game, "u0", { type: "declareAttackers", attackers: [] }, random);
+      else act(game, game.priority, { type: "pass" }, random);
+      if (game.turn.active !== "u0") break;
+    }
+    expect(game.players.u0.life).toBe(life + 4 + 10);
+  });
+
   it("„For each opponent, create …“", () => {
     const { game, random } = started("standard", 3);
     forest(game, "u0", 1);
@@ -2916,6 +2939,7 @@ describe("Neue Mechaniken aus den Commander-Decks", () => {
     const { game, random } = started();
     forest(game, "u0", 6);
     put(game, "u0", "Zauberspiegel", "battlefield");
+    game.players.u0.hand = []; // unabhängig vom Mischen
     const hand = game.players.u0.hand.length;
     const id = put(game, "u0", "Einberufer", "hand");
     expect(act(game, "u0", { type: "cast", id }, random).ok).toBe(true);
@@ -3580,6 +3604,7 @@ describe("Neue Mechaniken aus den Commander-Decks", () => {
     put(game, "u0", "Bär", "battlefield");
     put(game, "u0", "Bär", "battlefield");
     put(game, "u0", "Bär", "battlefield");
+    game.players.u0.hand = []; // unabhängig vom Mischen
     const hand = game.players.u0.hand.length;
     cast(game, random, "u0", "Einberufer");
     expect(game.players.u0.hand.length).toBe(hand + 1); // gezogen (Karte wurde nur hineingelegt und gewirkt)

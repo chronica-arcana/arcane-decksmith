@@ -377,6 +377,12 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Creature — X", "~ gets +1/+1 for each color among permanents you control.").statics[0].perQ.q).toEqual({ kind: "colorsAmong" });
   });
 
+  it("Lebensverlust-Auslöser, -Bedingungen und -Mengen", () => {
+    expect(parse("Enchantment", "Whenever an opponent loses life, you gain that much life.").triggers[0]).toMatchObject({ event: "lifeLoss", scope: { owner: "opp" }, effects: [{ type: "life", nFromDamage: true }] });
+    expect(parse("Enchantment", "Whenever one or more opponents lose life, draw a card.").triggers[0].event).toBe("lifeLoss");
+    expect(parse("Artifact", "{T}: Put a soul counter on ~ for each player who lost life this turn.").activated[0].effects[0].perQ).toEqual({ kind: "playersLostLife", who: "any" });
+  });
+
   it("Goad-Sätze", () => {
     expect(parse("Instant", "Goad target creature.").spell.effects).toEqual([{ type: "goad", t: 0 }]);
     expect(parse("Sorcery", "Goad all creatures you don't control.").spell.effects).toEqual([{ type: "goad", all: true }]);

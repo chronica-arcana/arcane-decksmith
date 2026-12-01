@@ -47,6 +47,7 @@ export function parseQuantity(text, parseSpec) {
     return done({ kind: "greatest", stat: m[1] === "mana value" ? "mv" : m[1], what: m[2].replace(/^other /, "").replace(/s$/, ""), other: m[2].startsWith("other") });
   }
   if (/^the number of differently named lands you control$/.test(t)) return done({ kind: "distinctLands" });
+  if ((m = t.match(/^the number of (players?|opponents?) who lost life this turn$/))) return done({ kind: "playersLostLife", who: m[1].startsWith("opponent") ? "opp" : "any" });
   if (/^the number of colors? among permanents you control$/.test(t)) return done({ kind: "colorsAmong" });
   if (/^the number of attacking creatures(?: you control)?$/.test(t)) return done({ kind: "attacking" });
   if ((m = t.match(/^the number of (.+?) (you control|your opponents control|on the battlefield|that player controls|target player controls)$/))) {
@@ -126,6 +127,7 @@ export function parseCondition(text, parseSpec) {
   }
   if (/^you attacked (?:with a creature )?this turn$/.test(t)) return { kind: "attacked" };
   if ((m = t.match(/^you gained (?:(\d+) or more )?life this turn$/))) return { kind: "gainedLife", n: m[1] ? Number(m[1]) : 1 };
+  if ((m = t.match(/^(a player|an opponent) lost (?:(\d+) or more )?life this turn$/))) return { kind: "playerLostLife", who: m[1] === "an opponent" ? "opp" : "any", n: m[2] ? Number(m[2]) : 1 };
   if (/^you're the monarch$/.test(t)) return { kind: "monarch" };
   if (/^~ is tapped$/.test(t)) return { kind: "selfTapped" };
   if (/^~ is untapped$/.test(t)) return { kind: "selfUntapped" };
