@@ -26,7 +26,8 @@ export type ActionBarProps = {
   discardPick: string[];
   clearDiscardPick: () => void;
   canAttack: boolean;
-  targeting: { name: string; specs: { kind: string }[]; picked: string[] } | null;
+  targeting: { name: string; specs: { kind: string; optional?: boolean }[]; picked: string[] } | null;
+  skipTarget?: () => void;
   cancelTargeting: () => void;
   onRematch: () => void;
   onLeave: () => void;
@@ -85,7 +86,10 @@ export default function ActionBar(props: ActionBarProps) {
     const spec = props.targeting.specs[props.targeting.picked.length];
     return (
       <div className="action-bar" role="status">
-        <strong>{props.targeting.name}: Wähle {TARGET_LABELS[spec?.kind ?? ""] ?? "ein Ziel"} (leuchtet auf).</strong>
+        <strong>{props.targeting.name}: Wähle {TARGET_LABELS[spec?.kind ?? ""] ?? "ein Ziel"}{spec?.optional ? " (optional)" : ""} (leuchtet auf).</strong>
+        {spec?.optional && props.skipTarget && (
+          <button type="button" className="secondary" onClick={props.skipTarget}>Kein weiteres Ziel</button>
+        )}
         <button type="button" className="secondary" onClick={props.cancelTargeting}>Abbrechen</button>
       </div>
     );

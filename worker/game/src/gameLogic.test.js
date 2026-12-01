@@ -255,6 +255,8 @@ const LIB = [
   ["dmgdouble", "Wutverdoppler", "Enchantment", "{G}", 2, {}, "If a source you control would deal damage to a permanent or player, it deals double that damage to that permanent or player instead."],
   ["oneplus", "Marke drauf", "Sorcery", "{G}", 2, {}, "Put a +1/+1 counter on target creature."],
   ["zap", "Funke", "Instant", "{G}", 2, {}, "Funke deals 2 damage to any target."],
+  ["gyleave", "Grabwächter", "Creature — Zombie", "{G}", 2, { power: "1", toughness: "1" }, "Whenever one or more creature cards leave your graveyard, put a +1/+1 counter on Grabwächter."],
+  ["xtap", "Lähmungswelle", "Sorcery", "{G}", 2, {}, "Tap up to X target creatures, where X is the number of opponents you have."],
 ];
 const facts = new Map();
 
@@ -1504,6 +1506,36 @@ describe("Bedingungen, Modi, X und Cycling", () => {
     const foe = game.players.u1.life;
     castAndResolve(game, "u0", "Funke", random, ["u1"]);
     expect(game.players.u1.life).toBe(foe - 4);
+  });
+
+  it("„Whenever one or more creature cards leave your graveyard“: einmal je Ereignis, nur für Kreaturenkarten", () => {
+    const { game, random } = started();
+    forest(game, "u0", 4);
+    const keeper = put(game, "u0", "Grabwächter", "battlefield");
+    const bear = put(game, "u0", "Bär", "graveyard");
+    put(game, "u0", "Forest", "graveyard");
+    castAndResolve(game, "u0", "Landrückkehr", random);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.cards[keeper].counters["+1/+1"] ?? 0).toBe(0); // nur ein Land hat den Friedhof verlassen
+    castAndResolve(game, "u0", "Wiederkehr", random, [bear]);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.battlefield).toContain(bear);
+    expect(game.cards[keeper].counters["+1/+1"]).toBe(1);
+  });
+
+  it("„up to X target creatures, where X is …“: höchstens X Ziele", () => {
+    const { game, random } = started();
+    forest(game, "u0", 1);
+    const a = put(game, "u1", "Bär", "battlefield");
+    const b = put(game, "u1", "Bär", "battlefield");
+    const id = put(game, "u0", "Lähmungswelle", "hand", { only: "library" });
+    const play = view(game, "u0").players[0].hand.find(c => c.id === id).play;
+    expect(play.targets).toHaveLength(5);
+    expect(act(game, "u0", { type: "cast", id, targets: [a, b, "", "", ""] }, random).error).toMatch(/Ziele/); // ein Gegner → X = 1
+    expect(act(game, "u0", { type: "cast", id, targets: [a, "", "", "", ""] }, random).ok).toBe(true);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.cards[a].tapped).toBe(true);
+    expect(game.cards[b].tapped).toBe(false);
   });
 
   it("„For each opponent, create …“", () => {

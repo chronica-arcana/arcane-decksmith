@@ -1303,7 +1303,7 @@ function resolveTop(game) {
   const controller = game.players[item.controller];
   if (item.kind === "ability") {
     const ctx = { controller: item.controller, source: item.source, sourceName: item.sourceName, targets: item.targets ?? [], unparsed: item.unparsed ?? [], subject: item.subject, subjectCard: item.subjectCard, paidPower: item.paidPower, damage: item.damage, snap: snapshotTargets(game, item.targets) };
-    if ((item.specs?.length ?? 0) > 0 && !targetsLegal(game, item.specs, ctx.targets, item.controller, item.source && game.cards[item.source] ? { ...srcOfCard(game, game.cards[item.source]), subject: item.subject } : undefined)) {
+    if ((item.specs?.length ?? 0) > 0 && !targetsLegal(game, item.specs, ctx.targets, item.controller, item.source && game.cards[item.source] ? { ...srcOfCard(game, game.cards[item.source]), subject: item.subject } : undefined, { checkLimit: false })) {
       addLog(game, `${item.sourceName}: Fähigkeit verpufft (Ziel nicht mehr gültig).`);
       return;
     }
@@ -1318,7 +1318,7 @@ function resolveTop(game) {
   if (def.types.instant || def.types.sorcery) {
     const base = def.rules?.spell ?? { effects: [], specs: [], unparsed: [] };
     const spell = base.modes ? (Array.isArray(item.modeList) ? combineModes(base.modes, item.modeList) : base.modes[item.mode] ?? { effects: [], specs: [], unparsed: [] }) : base;
-    if (spell.specs.length > 0 && !targetsLegal(game, spell.specs, item.targets ?? [], item.controller, srcOfDef(def, card.id))) {
+    if (spell.specs.length > 0 && !targetsLegal(game, spell.specs, item.targets ?? [], item.controller, srcOfDef(def, card.id), { checkLimit: false })) {
       addLog(game, `${def.name} verpufft (Ziel nicht mehr gültig).`);
     } else {
       addLog(game, `${def.name} löst sich auf.`);
@@ -1327,7 +1327,7 @@ function resolveTop(game) {
     if (!item.copy) (item.flashback || item.exileAfter ? owner.exile : owner.graveyard).push(card.id);
   } else if (def.rules?.aura) {
     const specs = def.rules.spell?.specs ?? [];
-    if (specs.length > 0 && !targetsLegal(game, specs, item.targets ?? [], item.controller, srcOfDef(def, card.id))) {
+    if (specs.length > 0 && !targetsLegal(game, specs, item.targets ?? [], item.controller, srcOfDef(def, card.id), { checkLimit: false })) {
       addLog(game, `${def.name} verpufft (Ziel nicht mehr gültig).`);
       toGraveyard(game, card, "stack");
       return;
@@ -1789,10 +1789,23 @@ function validTargets(game, spec, controller, src = { colors: [], id: null }) {
   }
 }
 
-const targetOptions = (game, specs, controller, src) => specs.map(spec => ({ kind: spec.kind, options: validTargets(game, spec, controller, src) }));
+const targetOptions = (game, specs, controller, src) => specs.map(spec => ({ kind: spec.kind, options: validTargets(game, spec, controller, src), ...(spec.optional ? { optional: true } : {}), ...(spec.limitGroup !== undefined ? { group: spec.limitGroup, max: Math.min(MAX_TARGET_VIEW, targetLimit(game, spec, controller, src)) } : {}) }));
+const MAX_TARGET_VIEW = 99;
 
-function targetsLegal(game, specs, targets, controller, src) {
+/** „up to X target …“: Wie viele Ziele der Gruppe dürfen höchstens gewählt werden? */
+function targetLimit(game, spec, controller, src) {
+  return spec.limitQ ? evalQuantity(game, { controller, source: src?.id ?? null, targets: [] }, spec.limitQ) : Infinity;
+}
+
+function targetsLegal(game, specs, targets, controller, src, { checkLimit = true } = {}) {
   if (!Array.isArray(targets) || targets.length !== specs.length) return false;
+  if (checkLimit) {
+    for (const group of new Set(specs.filter(spec => spec.limitGroup !== undefined).map(spec => spec.limitGroup))) {
+      const indexes = specs.map((spec, index) => (spec.limitGroup === group ? index : -1)).filter(index => index !== -1);
+      const chosen = indexes.map(index => targets[index]).filter(id => id !== "");
+      if (chosen.length > targetLimit(game, specs[indexes[0]], controller, src) || new Set(chosen).size !== chosen.length) return false; // je Ziel-Wort verschiedene Ziele
+    }
+  }
   return specs.every((spec, index) => (spec.optional && targets[index] === "") || validTargets(game, spec, controller, src).includes(targets[index]));
 }
 
@@ -2276,7 +2289,35 @@ function openEntryChoice(game, entry) {
 }
 
 /** Wartende Auslöser auf den Stapel legen; bei Auslösern mit Ziel wählt der Besitzer das Ziel. */
+/** „Whenever one or more (creature) cards leave your graveyard“: Abgleich mit dem letzten Stand des Friedhofs. */
+function checkGraveyardLeaves(game) {
+  if (game.phase !== "playing") return;
+  game.gySnap = game.gySnap ?? {};
+  for (const userId of game.seats) {
+    const now = game.players[userId].graveyard;
+    const before = game.gySnap[userId];
+    game.gySnap[userId] = [...now];
+    if (!before) continue;
+    const current = new Set(now);
+    const left = before.filter(id => !current.has(id));
+    if (left.length === 0) continue;
+    const creatureLeft = left.some(id => game.cards[id] && defOf(game, game.cards[id]).types.creature);
+    for (const seat of game.seats) {
+      for (const id of [...game.players[seat].battlefield]) {
+        const source = game.cards[id];
+        for (const trigger of defOf(game, source).rules?.triggers ?? []) {
+          if (trigger.event !== "gyLeave" || source.owner !== userId) continue;
+          if (trigger.creatureOnly && !creatureLeft) continue;
+          if (!onceAllowed(game, source, trigger)) continue;
+          game.triggerQueue.push({ controller: source.owner, source: source.id, sourceName: defOf(game, source).name, trigger, subject: userId });
+        }
+      }
+    }
+  }
+}
+
 function flushTriggers(game) {
+  checkGraveyardLeaves(game);
   while (game.triggerQueue.length > 0 && !game.choice) {
     const next = game.triggerQueue.shift();
     if (next.kind === "entry") {
@@ -2351,7 +2392,10 @@ function flushTriggers(game) {
 function openTriggerTarget(game, controller, base, picked, sourceName, text) {
   const spec = base.specs[picked.length];
   const src = base.source && game.cards[base.source] ? { ...srcOfCard(game, game.cards[base.source]), subject: base.subject } : undefined;
-  const options = validTargets(game, spec, controller, src);
+  const groupUsed = spec.limitGroup === undefined ? 0 : picked.filter((id, index) => id !== "" && base.specs[index].limitGroup === spec.limitGroup).length;
+  const full = spec.limitGroup !== undefined && groupUsed >= targetLimit(game, spec, controller, src);
+  const taken = spec.limitGroup === undefined ? [] : picked.filter((id, index) => id !== "" && base.specs[index].limitGroup === spec.limitGroup);
+  const options = full ? [] : validTargets(game, spec, controller, src).filter(id => !taken.includes(id));
   if (options.length === 0) {
     if (spec.optional) {
       // kein Ziel vorhanden: der Auslöser läuft ohne dieses Ziel weiter

@@ -51,7 +51,8 @@ export type GameZone = "library" | "hand" | "battlefield" | "graveyard" | "exile
 export type PlayerCounterKind = "poison" | "energy" | "experience";
 
 /** Gültige Ziele für eine Zielangabe eines Zaubers oder einer Fähigkeit (Karten-, Spieler- oder Stapel-IDs). */
-export type TargetOption = { kind: string; options: string[] };
+/** Ziel einer Fähigkeit; `optional` („up to …“) darf übersprungen werden, `group`/`max` begrenzen „up to X target …“. */
+export type TargetOption = { kind: string; options: string[]; optional?: boolean; group?: number; max?: number };
 
 export type PayRequirement = { kind: "sacrifice" | "discard" | "life" | "tap" | "removeCounter" | "energy" | "removeAnyCounter"; what?: string; n: number | "X"; options: string[] };
 export type CardAbility = { index: number; text: string; costLabel?: string; ok: boolean; pays?: PayRequirement[]; targets: TargetOption[]; manual: boolean };

@@ -321,6 +321,14 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Enchantment", "Double all damage that creatures you control with counters on them would deal.").damageDouble).toEqual({ spec: { kind: "creature", counter: "any" } });
   });
 
+  it("„up to X target …, where X is …“ und „each of up to X“; Friedhof verlassen", () => {
+    const goad = parse("Creature — X", "When ~ enters, goad up to X target creatures, where X is the number of opponents you attacked this turn.").triggers[0];
+    expect(goad.specs).toHaveLength(5);
+    expect(goad.specs[0]).toMatchObject({ optional: true, limitGroup: 0, limitQ: { kind: "oppAttacked" } });
+    expect(parse("Creature — X", "When ~ enters, put a +1/+1 counter on each of up to X target creatures you control, where X is the number of opponents you attacked this turn.").triggers[0].effects).toHaveLength(5);
+    expect(parse("Creature — X", "Whenever one or more creature cards leave your graveyard, draw a card.").triggers[0]).toMatchObject({ event: "gyLeave", creatureOnly: true });
+  });
+
   it("Goad-Sätze", () => {
     expect(parse("Instant", "Goad target creature.").spell.effects).toEqual([{ type: "goad", t: 0 }]);
     expect(parse("Sorcery", "Goad all creatures you don't control.").spell.effects).toEqual([{ type: "goad", all: true }]);

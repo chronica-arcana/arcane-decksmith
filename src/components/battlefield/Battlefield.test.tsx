@@ -118,6 +118,24 @@ describe("Spielraum", () => {
     expect(send).toHaveBeenCalledWith({ type: "cast", id: "z1", targets: ["e1"] });
   });
 
+  it("Optionale Ziele („up to two/X target …“): überspringen, kein Ziel doppelt, volle Gruppe wird übersprungen", () => {
+    const wave = card("z2", "Welle", {
+      play: { kind: "spell", ok: true, targets: [0, 1, 2].map(() => ({ kind: "creature", options: ["e1", "e2"], optional: true, group: 0, max: 2 })) }
+    });
+    const { send } = setup(view({}, { hand: [wave] }, { battlefield: [creature("e1", "Ork", "they"), creature("e2", "Troll", "they")] }));
+    fireEvent.click(within(handArea()).getByRole("button", { name: "Welle" }));
+    expect(screen.getByText(/\(optional\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Ork/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Ork/ })); // schon gewählt: kein zweites Mal
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Troll/ }));
+    expect(send).toHaveBeenCalledWith({ type: "cast", id: "z2", targets: ["e1", "e2", ""] }); // Gruppe voll (max 2)
+    send.mockClear();
+    fireEvent.click(within(handArea()).getByRole("button", { name: "Welle" }));
+    fireEvent.click(screen.getByRole("button", { name: "Kein weiteres Ziel" }));
+    expect(send).toHaveBeenCalledWith({ type: "cast", id: "z2", targets: ["", "", ""] });
+  });
+
   it("X-Zauber fragt nach X", () => {
     const hand = [card("z2", "Welle", { play: { kind: "spell", ok: true, targets: [] }, manaCost: "{X}{U}" })];
     const { send } = setup(view({}, { hand }));

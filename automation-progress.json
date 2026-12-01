@@ -1,9 +1,9 @@
 {
-  "measuredAt": "2026-12-01T10:27:11.478Z",
+  "measuredAt": "2026-12-01T10:34:22.249Z",
   "focus": {
     "cards": 545,
-    "automated": 329,
-    "rate": 60.4,
+    "automated": 332,
+    "rate": 60.9,
     "decks": [
       {
         "name": "FIC Counter Blitz (FINAL FANTASY X)",
@@ -27,11 +27,11 @@
       },
       {
         "name": "TRC Klingon Fury",
-        "rate": 69
+        "rate": 72
       },
       {
         "name": "TRC Landing Party",
-        "rate": 74
+        "rate": 75
       },
       {
         "name": "TRC We Are the Borg",
@@ -41,7 +41,7 @@
   },
   "all": {
     "cards": 2006,
-    "automated": 909,
-    "rate": 45.3
+    "automated": 913,
+    "rate": 45.5
   }
 }

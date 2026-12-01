@@ -184,19 +184,46 @@ export default function Battlefield({
 
   // ---------- Zielwahl ----------
   const currentSpec = targeting ? targeting.specs[targeting.picked.length] : undefined;
-  const isTarget = (id: string) => Boolean(currentSpec?.options.includes(id)) && !(currentSpec?.kind.startsWith("pay") && targeting?.picked.includes(id));
-  const pickTarget = (id: string) => {
-    if (!targeting || !isTarget(id)) return;
-    const picked = [...targeting.picked, id];
-    if (picked.length >= targeting.specs.length) {
-      payOrAct(targeting.run(picked));
+  /** Schon in derselben „up to …“-Gruppe gewählte Ziele sind nicht noch einmal wählbar. */
+  const takenInGroup = (state: Targeting, spec: TargetOption | undefined) =>
+    spec?.group === undefined ? [] : state.picked.filter((picked, index) => picked !== "" && state.specs[index]?.group === spec.group);
+  const isTarget = (id: string) =>
+    Boolean(currentSpec?.options.includes(id)) && !(currentSpec?.kind.startsWith("pay") && targeting?.picked.includes(id)) && !(targeting && takenInGroup(targeting, currentSpec).includes(id));
+  /** Optionale Ziele ohne Auswahl oder mit voller Gruppe werden automatisch übersprungen. */
+  const autoSkip = (state: Targeting): string[] => {
+    const picked = [...state.picked];
+    while (picked.length < state.specs.length) {
+      const spec = state.specs[picked.length];
+      if (!spec.optional) break;
+      const taken = takenInGroup({ ...state, picked }, spec);
+      const full = spec.max !== undefined && taken.length >= spec.max;
+      if (!full && spec.options.some(id => !taken.includes(id))) break;
+      picked.push("");
+    }
+    return picked;
+  };
+  const continueTargeting = (state: Targeting) => {
+    const picked = autoSkip(state);
+    if (picked.length >= state.specs.length) {
+      payOrAct(state.run(picked));
       setTargeting(null);
       setZoneView(current => (current?.zone === "graveyard" ? null : current));
-    } else setTargeting({ ...targeting, picked });
+    } else setTargeting({ ...state, picked });
+  };
+  /** „Kein (weiteres) Ziel“: das aktuelle optionale Ziel – bei „up to X“ die ganze Gruppe – bleibt leer. */
+  const skipTarget = () => {
+    if (!targeting || !currentSpec?.optional) return;
+    const picked = [...targeting.picked, ""];
+    while (currentSpec.group !== undefined && picked.length < targeting.specs.length && targeting.specs[picked.length].group === currentSpec.group) picked.push("");
+    continueTargeting({ ...targeting, picked });
+  };
+  const pickTarget = (id: string) => {
+    if (!targeting || !isTarget(id)) return;
+    continueTargeting({ ...targeting, picked: [...targeting.picked, id] });
   };
   const startTargeting = (name: string, specs: TargetOption[], run: (targets: string[]) => GameAction) => {
     if (specs.length === 0) return payOrAct(run([]));
-    setTargeting({ name, specs, picked: [], run });
+    continueTargeting({ name, specs, picked: [], run });
     // Ziele im eigenen Friedhof: gleich öffnen, damit man die Karte anklicken kann
     if (specs.some(spec => spec.kind.startsWith("gy"))) setZoneView({ owner: game.you, zone: "graveyard" });
   };
@@ -596,6 +623,7 @@ export default function Battlefield({
     clearDiscardPick: () => setDiscardPick([]),
     canAttack,
     targeting,
+    skipTarget,
     cancelTargeting: () => setTargeting(null),
     onRematch,
     onLeave

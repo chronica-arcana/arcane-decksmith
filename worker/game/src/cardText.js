@@ -195,6 +195,9 @@ function parseTargetSpec(phrase) {
   return { kind: BASE_NOUNS[words.join(" ")], ...spec };
 }
 
+let variableTargets = 0;
+const MAX_X_TARGETS = 5; // „up to X target …“: so viele optionale Ziele werden angeboten, gültig sind höchstens X
+
 /** Zielangabe aus einer Mehrzahl-Gruppe („lands you control“, „creatures your opponents control“, „nonland permanents“). */
 function groupSpec(phrase) {
   const m = phrase.trim().match(/^(.+?)((?: that entered this turn| with .+| without .+)?(?: (?:you control|your opponents control|an opponent controls|you don't control))?(?: that entered this turn)?)$/);
@@ -246,18 +249,19 @@ function parseSentence(raw, specs) {
     if (inner) return inner;
   }
   // „up to N target creatures …“: Satz für ein Ziel lesen und die Effekte für jedes (optionale) Ziel wiederholen
-  if ((m = s.match(/^(.*?)\bup to (two|three|four|five|six|seven|eight|nine|ten) (other )?target (.+)$/i)) && !/\bup to (?:two|three|four|five|six|seven|eight|nine|ten) /i.test(m[1])) {
-    const count = COUNT_WORDS[m[2].toLowerCase()];
+  if ((m = s.match(/^(.*?)\bup to (two|three|four|five|six|seven|eight|nine|ten|x) (other )?target (.+)$/i)) && !/\bup to (?:two|three|four|five|six|seven|eight|nine|ten|x) /i.test(m[1])) {
+    const variable = /^x$/i.test(m[2]);
+    const count = variable ? (variableTargets > 0 ? MAX_X_TARGETS : 0) : COUNT_WORDS[m[2].toLowerCase()];
     const words = m[4].split(" ");
     const nounAt = words.findIndex(word => /[a-z]s$/i.test(word) && !/^(?:its|this|gains?|gets?|has)$/i.test(word));
     if (count && nounAt !== -1) {
       words[nounAt] = singular(words[nounAt]);
       const tail = words.join(" ").replace(/\b(gain|get|have|deal|become)\b/i, verb => `${verb}s`).replace(/\beach (gains|gets)\b/i, "$1");
       const mark = specs.length;
-      const inner = parseSentence(`${m[1]}${m[3] ? "another " : ""}target ${tail}`, specs);
+      const inner = parseSentence(`${m[1].replace(/\beach of $/i, "")}${m[3] ? "another " : ""}target ${tail}`, specs);
       const onlyT = effect => typeof effect.from !== "number" && typeof effect.to !== "number" && effect.to?.t === undefined && effect.source?.t === undefined && effect.forTargetController === undefined && !Array.isArray(effect.effects);
       if (inner && specs.length === mark + 1 && inner.every(onlyT)) {
-        specs[mark] = { ...specs[mark], optional: true };
+        specs[mark] = { ...specs[mark], optional: true, limitGroup: mark, ...(variable ? { limitQ: "X" } : {}) };
         const out = [...inner];
         for (let i = 1; i < count; i += 1) {
           specs.push({ ...specs[mark] });
@@ -272,8 +276,19 @@ function parseSentence(raw, specs) {
   if ((m = s.match(/^(.+?),? where x is (.+)$/i)) && !/where x is .*where x is/i.test(s)) {
     const quantity = parseQuantity(m[2], phrase => parseTargetSpec(phrase));
     const mark = specs.length;
-    const inner = quantity ? parseSentence(m[1], specs) : null;
+    variableTargets += 1; // „up to X target …“ ist nur mit einer Mengenangabe erlaubt
+    let inner;
+    try {
+      inner = quantity ? parseSentence(m[1], specs) : null;
+    } finally {
+      variableTargets -= 1;
+    }
     if (inner && usesX(inner)) return attachQuantity(inner, quantity);
+    // „up to X target …“: die Höchstzahl der Ziele hängt von der Menge ab
+    if (inner && specs.slice(mark).some(spec => spec.limitGroup !== undefined && spec.limitQ === "X")) {
+      for (let i = mark; i < specs.length; i += 1) if (specs[i].limitQ === "X") specs[i] = { ...specs[i], limitQ: quantity };
+      return inner;
+    }
     specs.length = mark; // sonst: die bestehenden Satzregeln versuchen es weiter
   }
   if (/equal to /i.test(s) && !/\bx\b/i.test(s)) {
@@ -1523,6 +1538,7 @@ function triggerEvent(word, condition) {
   if (/^~ mutates$/.test(condition)) return { event: "mutates" };
   if (/^~ dies$/.test(condition) || /^~ is put into a graveyard from the battlefield$/.test(condition)) return { event: "dies" };
   if (/^~ leaves the battlefield$/.test(condition)) return { event: "leaves" };
+  if ((m = condition.match(/^one or more (creature )?cards leave your graveyard$/))) return { event: "gyLeave", ...(m[1] ? { creatureOnly: true } : {}) };
   if ((m = condition.match(/^~ or another (nontoken )?creature you control dies$/))) return { event: "creatureDies", scope: { owner: "you", another: false, ...(m[1] ? { nontoken: true } : {}) } };
   if ((m = condition.match(/^~ or another (nontoken )?([a-z]+) (?:creature )?you control dies$/)) && !["creature"].includes(m[2])) return { event: "creatureDies", scope: { owner: "you", another: false, subtype: m[2], ...(m[1] ? { nontoken: true } : {}) } };
   if ((m = condition.match(/^one or more (?:other )?creatures you control attack$/))) return { event: "youAttack", scope: { owner: "you", another: false } };
@@ -2443,7 +2459,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
         const selfEvent = events.every(event => ["etb", "attacks", "blocks", "dealsCombatDamage", "dies", "leaves", "dealtDamage", "selfCounter"].includes(event.event));
         const effectText = selfEvent ? trigger[3].replace(/\b(on|it deals|returns?|gets?) it\b/g, match => match.replace(/\bit\b/, "~")) : trigger[3];
         const parsed = parseEffectText(effectText);
-        if (parsed.specs.length <= 3) {
+        if (parsed.specs.filter(spec => spec.limitGroup === undefined).length <= 3) {
           for (const event of events) result.triggers.push({ ...event, text: line, ...parsed });
           continue;
         }
