@@ -1680,6 +1680,7 @@ function castFilterOk(def, filter) {
   if (filter.historic && !(def.types.legendary || def.types.artifact || /\bSaga\b/.test(def.typeLine ?? ""))) return false;
   const colors = colorsOfDef(def);
   if (filter.multicolored && colors.length < 2) return false;
+  if (filter.colors && !filter.colors.some(color => colors.includes(color))) return false;
   if (filter.colorless && colors.length > 0) return false;
   if (filter.mvMin !== undefined && (def.manaValue ?? 0) < filter.mvMin) return false;
   if (filter.mvMax !== undefined && (def.manaValue ?? 0) > filter.mvMax) return false;
@@ -2366,7 +2367,14 @@ function flushTriggers(game) {
       });
       continue;
     }
-    const { trigger } = next;
+    let { trigger } = next;
+    if (trigger.modes && trigger.random) {
+      // „choose one at random —“: der Modus wird zufällig bestimmt, danach wie ein normaler Auslöser
+      const index = Math.floor(Math.random() * trigger.modes.length);
+      const chosen = trigger.modes[index];
+      addLog(game, `${next.sourceName}: Zufallsmodus „${chosen.label}“.`);
+      trigger = { ...trigger, modes: undefined, effects: chosen.effects, specs: chosen.specs, unparsed: chosen.unparsed, summary: chosen.label };
+    }
     const base = {
       controller: next.controller,
       source: next.source,
@@ -2568,6 +2576,12 @@ function evalQuantity(game, ctx, q) {
     }
     case "distinctLands": value = new Set(me.battlefield.filter(id => defOf(game, game.cards[id]).types.land).map(id => defOf(game, game.cards[id]).name)).size; break;
     case "attacking": value = (game.combat?.attackers ?? []).filter(attacker => game.cards[attacker.id]?.owner === ctx.controller).length; break;
+    case "colorsAmong": {
+      const colors = new Set();
+      for (const id of game.players[ctx.controller]?.battlefield ?? []) for (const color of colorsOfCard(game, game.cards[id])) colors.add(color);
+      value = colors.size;
+      break;
+    }
     case "count": {
       const owners = q.who === "you" ? [ctx.controller] : q.who === "opp" ? game.seats.filter(id => id !== ctx.controller) : q.who === "subject" ? [ctx.subject ?? game.cards[ctx.targets?.[0]]?.owner ?? ctx.targets?.[0]].filter(Boolean) : game.seats;
       value = validTargets(game, { ...q.spec, ctrl: undefined }, ctx.controller, { colors: [], id: ctx.source }, { counting: true }).filter(id => game.cards[id] && owners.includes(game.cards[id].owner)).length;
@@ -2769,6 +2783,7 @@ function runEffect(game, rawEffect, ctx, rest) {
     case "sacrifice": {
       const ids = playersOf(game, effect.who, ctx);
       const matches = userId => game.players[userId].battlefield.filter(id => {
+        if (effect.nontoken && game.cards[id].token) return false;
         const types = defOf(game, game.cards[id]).types;
         return effect.what === "permanent" ? true : effect.what === "nonland" ? !types.land : types[effect.what];
       });
@@ -4457,7 +4472,7 @@ export function playOptions(game, userId, id) {
     timingOk,
     pays: def.rules?.additionalCost ? payRequirements(game, userId, def.rules.additionalCost, id) : [],
     targets: spell && !spell.modes && spell.specs.length > 0 ? targetOptions(game, spell.specs, userId, srcOfDef(def, id)) : [],
-    modes: spell?.modes?.map(mode => ({ label: mode.label, summary: mode.summary, targets: targetOptions(game, mode.specs, userId, srcOfDef(def, id)), manual: mode.unparsed.length > 0 })),
+    modes: spell?.randomMode ? undefined : spell?.modes?.map(mode => ({ label: mode.label, summary: mode.summary, targets: targetOptions(game, mode.specs, userId, srcOfDef(def, id)), manual: mode.unparsed.length > 0 })),
     ...(spell?.modes && (spell.modeCount || false) ? { modeCount: modeLimits(game, userId, spell) } : {}),
     manual: Boolean(spell && !spell.modes && spell.unparsed.length > 0)
   };
@@ -5163,6 +5178,10 @@ function castAction(game, userId, action) {
     modeList = [...new Set(action.modes.filter(index => Number.isInteger(index) && spellRules.modes[index]))];
     if (modeList.length < limits.min || modeList.length > limits.max) return fail(limits.min === limits.max ? `Wähle genau ${limits.min} Modi.` : `Wähle ${limits.min} bis ${limits.max} Modi.`);
     activeRules = combineModes(spellRules.modes, modeList);
+  } else if (spellRules?.modes && spellRules.randomMode) {
+    mode = Math.floor(Math.random() * spellRules.modes.length); // „Choose one at random“ (Modi ohne Ziele)
+    activeRules = spellRules.modes[mode];
+    addLog(game, `${def.name}: Zufallsmodus „${activeRules.label}“.`);
   } else if (spellRules?.modes) {
     mode = action.mode;
     if (!Number.isInteger(mode) || !spellRules.modes[mode]) return fail("Wähle zuerst einen Modus für diesen Zauber.");

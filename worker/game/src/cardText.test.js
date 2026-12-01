@@ -289,7 +289,7 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Instant", "Destroy target nontoken creature.").spell.specs[0]).toMatchObject({ kind: "creature", token: false });
     expect(parse("Enchantment", "Whenever you cast a noncreature spell with mana value 3 or greater, draw a card.").triggers[0]).toMatchObject({ event: "castSpell", castFilter: { nonTypes: ["creature"], mvMin: 3 } });
     expect(parse("Enchantment", "Whenever you cast a spell with {X} in its mana cost, draw a card.").triggers[0].castFilter).toEqual({ hasX: true });
-    expect(parse("Enchantment", "Whenever a player casts a blue spell, draw a card.").triggers).toEqual([]); // Farben (noch) nicht
+    expect(parse("Enchantment", "Whenever a player casts a blue spell, draw a card.").triggers[0]).toMatchObject({ event: "castSpell", castFilter: { colors: ["U"] }, scope: { owner: "any" } });
     expect(parse("Sorcery", "Return up to two target creature cards from your graveyard to the battlefield.").spell.effects).toHaveLength(2);
   });
 
@@ -367,6 +367,14 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Creature — Dragon", "You may cast sorcery spells and Dragon spells as though they had flash.").flashFor).toEqual({ words: ["sorcery", "dragon"] });
     expect(parse("Creature — Zombie", "You may cast ~ from your graveyard as long as you control a Zombie.").gyCast.cond).toMatchObject({ kind: "controls", spec: { subtypes: ["zombie"] } });
     expect(parse("Creature — Vampire", "You may cast ~ from your graveyard if you gained life this turn.").gyCast).toEqual({ cond: { kind: "gainedLife", n: 1 } });
+  });
+
+  it("Zufallsmodi, Opfern „nontoken … of their choice“, Menge „colors among permanents you control“", () => {
+    expect(parse("Sorcery", "Choose one at random —\n• Draw a card.\n• You gain 3 life.").spell).toMatchObject({ randomMode: true, unparsed: [] });
+    expect(parse("Sorcery", "Choose one at random —\n• Destroy target creature.\n• You gain 3 life.").spell.unparsed).toHaveLength(1); // Ziele nach Zufall: (noch) nicht
+    expect(parse("Creature — X", "When ~ enters, choose one at random —\n• Draw a card.\n• You gain 3 life.").triggers[0]).toMatchObject({ random: true });
+    expect(parse("Sorcery", "Each opponent sacrifices a nontoken creature of their choice.").spell.effects[0]).toMatchObject({ type: "sacrifice", nontoken: true });
+    expect(parse("Creature — X", "~ gets +1/+1 for each color among permanents you control.").statics[0].perQ.q).toEqual({ kind: "colorsAmong" });
   });
 
   it("Goad-Sätze", () => {

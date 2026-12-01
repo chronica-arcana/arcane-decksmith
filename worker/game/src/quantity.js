@@ -47,6 +47,7 @@ export function parseQuantity(text, parseSpec) {
     return done({ kind: "greatest", stat: m[1] === "mana value" ? "mv" : m[1], what: m[2].replace(/^other /, "").replace(/s$/, ""), other: m[2].startsWith("other") });
   }
   if (/^the number of differently named lands you control$/.test(t)) return done({ kind: "distinctLands" });
+  if (/^the number of colors? among permanents you control$/.test(t)) return done({ kind: "colorsAmong" });
   if (/^the number of attacking creatures(?: you control)?$/.test(t)) return done({ kind: "attacking" });
   if ((m = t.match(/^the number of (.+?) (you control|your opponents control|on the battlefield|that player controls|target player controls)$/))) {
     const other = /^other /.test(m[1]);

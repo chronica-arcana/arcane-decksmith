@@ -268,6 +268,7 @@ const LIB = [
   ["devil", "Opferteufel", "Creature — Devil", "{G}", 2, { power: "1", toughness: "1" }, "Whenever a player sacrifices a permanent, you gain 1 life."],
   ["bearflash", "Bärenruf", "Enchantment", "{G}", 2, {}, "You may cast Bear spells as though they had flash."],
   ["gravecrawl", "Grabkriecher", "Creature — Zombie", "{G}", 2, { power: "2", toughness: "1" }, "You may cast Grabkriecher from your graveyard as long as you control a Bear."],
+  ["randomspell", "Würfelwurf", "Sorcery", "{G}", 2, {}, "Choose one at random —\n• You gain 3 life.\n• You gain 5 life."],
 ];
 const facts = new Map();
 
@@ -1672,6 +1673,17 @@ describe("Bedingungen, Modi, X und Cycling", () => {
     expect(act(game, "u0", { type: "cast", id: crawler }, random).ok).toBe(true);
     for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
     expect(game.players.u0.battlefield).toContain(crawler);
+  });
+
+  it("Zufallsmodus: kein Modus wählbar, einer wird ausgeführt", () => {
+    const { game, random } = started();
+    forest(game, "u0", 1);
+    const id = put(game, "u0", "Würfelwurf", "hand", { only: "library" });
+    expect(view(game, "u0").players[0].hand.find(c => c.id === id).play.modes).toBeUndefined();
+    const life = game.players.u0.life;
+    expect(act(game, "u0", { type: "cast", id }, random).ok).toBe(true);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect([life + 3, life + 5]).toContain(game.players.u0.life);
   });
 
   it("„For each opponent, create …“", () => {

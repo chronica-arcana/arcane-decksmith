@@ -878,9 +878,9 @@ function parseSentence(raw, specs) {
     const t = addTarget(specs, m[1]);
     return t === null ? null : [{ type: "grantKw", kws, t }];
   }
-  if ((m = lower.match(new RegExp(`^${WHO} sacrifices? (?:a|an|one) (creature|artifact|enchantment|land|permanent|nonland permanent)(?: of (?:their|that player's) choice)?$`)))) {
+  if ((m = lower.match(new RegExp(`^${WHO} sacrifices? (?:a|an|one) (nontoken )?(creature|artifact|enchantment|land|permanent|nonland permanent)(?: of (?:their|that player's) choice)?$`)))) {
     const who = parseWho(m[1], specs);
-    return who ? [{ type: "sacrifice", who, what: m[2] === "nonland permanent" ? "nonland" : m[2] }] : null;
+    return who ? [{ type: "sacrifice", who, what: m[3] === "nonland permanent" ? "nonland" : m[3], ...(m[2] ? { nontoken: true } : {}) }] : null;
   }
 
   if ((m = lower.match(new RegExp(`^(?:${WHO} )?draws? ${N} cards?$`)))) {
@@ -1678,6 +1678,7 @@ function genericCastEvent(condition) {
     if (["creature", "artifact", "enchantment", "instant", "sorcery", "planeswalker", "land", "battle"].includes(word)) anyTypes.push(word);
     else if (/^non(creature|artifact|enchantment|land)$/.test(word)) filter.nonTypes = [...(filter.nonTypes ?? []), word.slice(3)];
     else if (word === "multicolored") filter.multicolored = true;
+    else if (COLOR_LETTERS[word]) filter.colors = [...(filter.colors ?? []), COLOR_LETTERS[word]];
     else if (word === "colorless") filter.colorless = true;
     else if (word === "legendary") filter.legendary = true;
     else if (word === "historic") filter.historic = true;
@@ -1779,12 +1780,12 @@ export function parseCardText({ name, typeLine, oracleText }) {
         }
         i -= modeLines.length;
       }
-      const header = rawLines[i].match(/^(When|Whenever|At) (.+), choose (one|two)\s*[\u2014-]\s*$/i);
+      const header = rawLines[i].match(/^(When|Whenever|At) (.+), choose (one|two)( at random)?\s*[\u2014-]\s*$/i);
       if (header) {
         const modes = [];
         while (i + 1 < rawLines.length && /^[•*]\s*/.test(rawLines[i + 1])) modes.push(rawLines[(i += 1)].replace(/^[•*]\s*/, ""));
         if (modes.length >= 2) {
-          modalTriggers.push({ word: header[1], condition: header[2].toLowerCase(), modes, line: rawLines[i - modes.length], pick: header[3].toLowerCase() === "two" ? 2 : 1 });
+          modalTriggers.push({ word: header[1], condition: header[2].toLowerCase(), modes, line: rawLines[i - modes.length], pick: header[3].toLowerCase() === "two" ? 2 : 1, ...(header[4] ? { random: true } : {}) });
           continue;
         }
         i -= modes.length;
@@ -1805,12 +1806,18 @@ export function parseCardText({ name, typeLine, oracleText }) {
   if (types.instant || types.sorcery) {
     // Modale Zauber: „Choose one —“ mit Aufzählung; der Spieler wählt beim Wirken einen Modus.
     const modeLines = rawLines.filter(line => /^[•*]\s*/.test(line)).map(line => line.replace(/^[•*]\s*/, ""));
-    const header = rawLines.find(line => /^choose (one|two|three|one or more|any number)(?:\s*[—-]|\.)/i.test(line));
+    const header = rawLines.find(line => /^choose (one|two|three|one or more|any number)(?: at random)?(?:\s*[—-]|\.)/i.test(line));
     if (header && modeLines.length >= 2) {
       const modes = modeLines.map(text => ({ label: text, ...parseEffectText(text) }));
       const word = header.toLowerCase().match(/^choose (one or more|any number|one|two|three)/)[1];
       const count = { one: [1, 1], two: [2, 2], three: [3, 3], "one or more": [1, modes.length], "any number": [0, modes.length] }[word];
       const commanderBoth = /if you control a commander[^.]*, you may choose both instead/i.test(header);
+      if (/^choose one at random/i.test(header)) {
+        // Zufallsmodus: nur ohne Ziele automatisiert (Ziele würden erst nach dem Zufall gewählt)
+        if (modes.some(mode => mode.specs.length > 0)) result.spell = { effects: [], specs: [], unparsed: [rawLines.join(" ")] };
+        else result.spell = { effects: [], specs: [], unparsed: [], modes, randomMode: true };
+        return checkOverload(result);
+      }
       result.spell = { effects: [], specs: [], unparsed: [], modes, ...(count[1] > 1 || commanderBoth ? { modeCount: { min: count[0], max: count[1], ...(commanderBoth ? { commanderMax: 2 } : {}) } } : {}) };
       return checkOverload(result);
     }
@@ -2569,7 +2576,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
   for (const modal of modalTriggers) {
     const events = modal.condition === "~ attacks or blocks" ? [triggerEvent(modal.word, "~ attacks"), triggerEvent(modal.word, "~ blocks")] : modal.condition === "~ enters or attacks" ? [triggerEvent(modal.word, "~ enters"), triggerEvent(modal.word, "~ attacks")] : [triggerEvent(modal.word, modal.condition)];
     const modes = modal.modes.map(text => ({ label: text, ...parseEffectText(text) }));
-    if (events.every(Boolean) && modes.every(mode => mode.specs.length <= 2)) for (const event of events) result.triggers.push({ ...event, text: modal.line, modes, ...(modal.pick > 1 ? { pick: modal.pick } : {}), effects: [], specs: [], unparsed: modes.flatMap(mode => mode.unparsed) });
+    if (events.every(Boolean) && modes.every(mode => mode.specs.length <= 2)) for (const event of events) result.triggers.push({ ...event, text: modal.line, modes, ...(modal.pick > 1 ? { pick: modal.pick } : {}), ...(modal.random ? { random: true } : {}), effects: [], specs: [], unparsed: modes.flatMap(mode => mode.unparsed) });
     else result.notes.push(`${modal.word} ${modal.condition}, choose one — ${modal.modes.join(" • ")}`);
   }
   for (const tier of tiers) {
