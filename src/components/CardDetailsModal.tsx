@@ -14,6 +14,7 @@ import type {
   CardFinish,
   CardRecord
 } from "../types";
+import { describeUsage, type DeckUsage } from "../deckUsage";
 
 const EUR_FORMATTER = new Intl.NumberFormat("de-DE", {
   style: "currency",
@@ -165,13 +166,16 @@ type CardDetailsModalProps = {
   onClose: () => void;
   onChange?: (card: CardRecord) => Promise<void>;
   onDelete?: (id: string) => Promise<void>;
+  /** Decks, in denen die Karte aktuell verwendet wird (nur in der Sammlung gesetzt). */
+  deckUsage?: DeckUsage[];
 };
 
 export default function CardDetailsModal({
   card,
   onClose,
   onChange,
-  onDelete
+  onDelete,
+  deckUsage
 }: CardDetailsModalProps) {
   const dialogRef = useRef<HTMLElement>(null);
   const [details, setDetails] = useState<ScryfallCard | null>(null);
@@ -456,6 +460,21 @@ export default function CardDetailsModal({
               </button>
             )}
           </section>
+
+          {deckUsage && (
+            <section className="card-modal-side-section card-modal-deck-usage">
+              <h3>In Decks</h3>
+              {deckUsage.length === 0 ? (
+                <p className="muted">In keinem Deck verwendet.</p>
+              ) : (
+                <ul>
+                  {deckUsage.map(usage => (
+                    <li key={usage.deckId}>{describeUsage(usage)}</li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
 
           <section className="card-modal-side-section">
             <h3>Drucke</h3>

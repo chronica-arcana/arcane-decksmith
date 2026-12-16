@@ -8,9 +8,11 @@ import {
 } from "../cardFilters";
 import { getSets, type ScryfallSet } from "../scryfall";
 import { download, toCsv } from "../importExport";
+import { deckUsageIndex, describeUsage, type DeckUsage } from "../deckUsage";
 import type {
   CardFinish,
   CardRecord,
+  DeckRecord,
   GroupBy,
   ViewMode
 } from "../types";
@@ -139,13 +141,18 @@ type CollectionPageProps = {
   onChange: (card: CardRecord) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onImportCards: (cards: CardRecord[]) => Promise<void>;
+  /** Decks des Nutzers: zeigt an, welche Sammlungskarten aktuell in Decks verwendet werden. */
+  decks?: DeckRecord[];
 };
+
+type DeckUsageFilter = "all" | "used" | "unused";
 
 export default function CollectionPage({
   cards,
   onChange,
   onDelete,
-  onImportCards
+  onImportCards,
+  decks = []
 }: CollectionPageProps) {
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState<GroupBy>("none");
@@ -161,6 +168,9 @@ export default function CollectionPage({
   const [typeFilters, setTypeFilters] = useState<Set<string>>(new Set());
   const [setFilters, setSetFilters] = useState<Set<string>>(new Set());
   const [manaFilters, setManaFilters] = useState<Set<string>>(new Set());
+  const [usageFilter, setUsageFilter] = useState<DeckUsageFilter>("all");
+  const usageIndex = useMemo(() => deckUsageIndex(cards, decks), [cards, decks]);
+  const usageOf = (card: CardRecord): DeckUsage[] => usageIndex.get(card.id) ?? [];
 
   useEffect(() => {
     let active = true;
@@ -257,6 +267,11 @@ export default function CollectionPage({
           if (!manaFilters.has(bucket)) return false;
         }
 
+        if (usageFilter !== "all") {
+          const used = (usageIndex.get(card.id)?.length ?? 0) > 0;
+          if (usageFilter === "used" ? !used : used) return false;
+        }
+
         return true;
       })
       .sort((a, b) =>
@@ -269,7 +284,7 @@ export default function CollectionPage({
                 a.name.localeCompare(b.name)
               : a.name.localeCompare(b.name)
       );
-  }, [cards, colorFilters, manaFilters, query, setFilters, sort, typeFilters]);
+  }, [cards, colorFilters, manaFilters, query, setFilters, sort, typeFilters, usageFilter, usageIndex]);
 
   const total = cards.reduce((sum, card) => sum + card.count, 0);
   const visibleTotal = filtered.reduce((sum, card) => sum + card.count, 0);
@@ -423,13 +438,14 @@ export default function CollectionPage({
   }, [filtered, group]);
 
   const activeFilterCount =
-    colorFilters.size + typeFilters.size + setFilters.size + manaFilters.size;
+    colorFilters.size + typeFilters.size + setFilters.size + manaFilters.size + (usageFilter === "all" ? 0 : 1);
 
   const resetFilters = () => {
     setColorFilters(new Set());
     setTypeFilters(new Set());
     setSetFilters(new Set());
     setManaFilters(new Set());
+    setUsageFilter("all");
   };
 
   return (
@@ -741,6 +757,19 @@ export default function CollectionPage({
             </div>
           </details>
 
+          {decks.length > 0 && (
+            <select
+              className="collection-usage-filter"
+              value={usageFilter}
+              onChange={event => setUsageFilter(event.target.value as DeckUsageFilter)}
+              aria-label="Deck-Nutzung"
+            >
+              <option value="all">Alle Karten</option>
+              <option value="used">In Decks verwendet</option>
+              <option value="unused">In keinem Deck</option>
+            </select>
+          )}
+
           {activeFilterCount > 0 && (
             <button className="ghost" type="button" onClick={resetFilters}>
               Filter zurücksetzen ({activeFilterCount})
@@ -808,6 +837,18 @@ export default function CollectionPage({
                       {card.setName ?? card.set.toUpperCase()} · #{card.collectorNumber} · MV {card.manaValue}
                     </div>
                     <p>{card.typeLine}</p>
+                    {usageOf(card).length > 0 && (
+                      <div
+                        className="collection-deck-usage"
+                        title={usageOf(card).map(describeUsage).join("\n")}
+                        aria-label={`In Decks: ${usageOf(card).map(describeUsage).join("; ")}`}
+                      >
+                        <span className="collection-deck-usage-label">
+                          {usageOf(card).length === 1 ? "In Deck:" : `In ${usageOf(card).length} Decks:`}
+                        </span>{" "}
+                        {usageOf(card).map(usage => usage.deckName).join(", ")}
+                      </div>
+                    )}
                   </div>
                 </article>
               ))}
@@ -858,6 +899,7 @@ export default function CollectionPage({
       {selectedCard && (
         <CardDetailsModal
           card={selectedCard}
+          deckUsage={usageOf(selectedCard)}
           onChange={onChange}
           onDelete={onDelete}
           onClose={() => setSelectedCardId(null)}
