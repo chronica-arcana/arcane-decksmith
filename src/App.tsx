@@ -1082,6 +1082,7 @@ function Main({
               ? (
               <CollectionPage
                 cards={collection}
+                decks={decks}
                 onChange={persistCard}
                 onDelete={delCard}
                 onImportCards={async importedCards => {

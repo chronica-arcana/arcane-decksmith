@@ -2738,6 +2738,30 @@ footer {
   font-size: 0.84rem;
 }
 
+/* Deck-Nutzung einer Sammlungskarte */
+.collection-deck-usage {
+  margin-top: 6px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--gold-dark);
+  background: #d6ad5814;
+  color: var(--gold-bright);
+  font-size: 0.76rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.collection-deck-usage-label {
+  font-weight: 700;
+}
+
+.card-modal-deck-usage ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}
+
 .collection-card-footer {
   display: flex;
   justify-content: space-between;
