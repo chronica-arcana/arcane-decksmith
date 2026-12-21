@@ -284,6 +284,9 @@ const LIB = [
   ["tribute", "Tributforderung", "Sorcery", "{G}", 2, {}, "Each opponent may sacrifice a nontoken creature of their choice. Each opponent who doesn't loses 2 life."],
   ["gydiscount2", "Grabgunst", "Enchantment", "{G}", 2, {}, "Spells you cast from your graveyard cost {2} less to cast."],
   ["nbwalk", "Pfadstiefel", "Artifact — Equipment", "{1}", 2, {}, "Equipped creature has nonbasic landwalk.\nEquip legendary creature {1}"],
+  ["snuff", "Lebensschnitt", "Instant", "{3}{G}", 2, {}, "If you control a Forest, you may pay 4 life rather than pay this spell's mana cost.\nDestroy target creature."],
+  ["dualcast", "Doppelwirker", "Creature — Wizard", "{G}", 2, { power: "1", toughness: "1" }, "Dualcast — The second spell you cast each turn costs {2} less to cast."],
+  ["mainexile", "Hauptschlag", "Instant", "{G}", 2, {}, "Destroy target artifact. If you cast this spell during your main phase, you may destroy up to one other target artifact."],
 ];
 const facts = new Map();
 
@@ -1887,6 +1890,32 @@ describe("Bedingungen, Modi, X und Cycling", () => {
     expect(cannotBlockReason(game, game.cards[legend], game.cards[blocker])).toBeNull();
     put(game, "u1", "Rücklauf", "battlefield"); // Nichtstandardland
     expect(cannotBlockReason(game, game.cards[legend], game.cards[blocker])).toMatch(/Landwandern/);
+  });
+
+  it("Fokus-Paket B: Leben statt Mana, Rabatt für den zweiten Zauber, „during your main phase“", () => {
+    const { game, random } = started();
+    const foe = put(game, "u1", "Bär", "battlefield");
+    const snuff = put(game, "u0", "Lebensschnitt", "hand", { only: "library" });
+    const card = () => view(game, "u0").players[0].hand.find(c => c.id === snuff);
+    expect(card().altLife).toEqual({ life: 4, ok: false }); // kein Wald
+    forest(game, "u0", 1);
+    expect(card().altLife.ok).toBe(true);
+    const life = game.players.u0.life;
+    expect(act(game, "u0", { type: "cast", id: snuff, altLife: true, targets: [foe] }, random).ok).toBe(true);
+    expect(game.players.u0.life).toBe(life - 4);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u1.graveyard).toContain(foe);
+
+    put(game, "u0", "Doppelwirker", "battlefield");
+    const a1 = put(game, "u1", "Altar", "battlefield");
+    const a2 = put(game, "u1", "Altar", "battlefield");
+    const spell = put(game, "u0", "Hauptschlag", "hand", { only: "library" });
+    expect(act(game, "u0", { type: "cast", id: spell, targets: [a1, a2] }, random).error ?? "ok").toBe("ok"); // zweiter Zauber: {G} − 2 → gratis; Wald war getappt
+    for (let i = 0; i < 6 && (game.stack.length > 0 || game.choice); i += 1) {
+      if (game.choice) act(game, "u0", { type: "choose", ids: ["yes"] }, random);
+      else act(game, game.priority, { type: "pass" }, random);
+    }
+    expect(game.players.u1.graveyard).toEqual(expect.arrayContaining([a1, a2]));
   });
 
   it("„For each opponent, create …“", () => {

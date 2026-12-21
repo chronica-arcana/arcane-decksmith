@@ -433,6 +433,18 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Artifact — Equipment", "Equip legendary creature {3}").activated[0].specs[0]).toMatchObject({ kind: "myCreature", legendary: true });
   });
 
+  it("Fokus-Paket B", () => {
+    expect(parse("Sorcery", "Each opponent may sacrifice a nontoken creature of their choice. Each opponent who doesn't loses 2 life for each instant and sorcery card in your graveyard.").spell.effects[1].effects[0]).toMatchObject({ type: "life", n: -2, perQ: { kind: "zone", zone: "graveyard" } });
+    expect(parse("Enchantment", "Unlock Ability — Creatures you control with +1/+1 counters on them have reach and trample.").statics[0]).toMatchObject({ spec: { counter: "+1/+1" }, grants: ["reach", "trample"] });
+    expect(parse("Instant", "Put a +1/+1 counter on target creature. Until end of turn, that creature can't be blocked by creatures your opponents control.").spell.effects[1]).toEqual({ type: "grantKw", kws: ["unblockable"], t: 0 });
+    expect(parse("Creature — Elf", "Dualcast — The second spell you cast each turn costs {2} less to cast.").costMods).toEqual([{ amount: 2, nthSpell: 2 }]);
+    expect(parse("Instant", "Another target legendary permanent you control gains indestructible for as long as you control ~.").spell.effects[0]).toMatchObject({ type: "grantWhileControl", kws: ["indestructible"] });
+    expect(parse("Instant", "If you control a Swamp, you may pay 4 life rather than pay this spell's mana cost.\nDestroy target nonblack creature.").altLife).toMatchObject({ life: 4, cond: { kind: "controls" } });
+    expect(parse("Artifact", "{3}, {T}: Exile any number of target players' graveyards.").activated[0].effects).toHaveLength(6);
+    expect(parse("Instant", "Exile target artifact. If you cast this spell during your main phase, you may exile up to one other target artifact.").spell.effects[1]).toMatchObject({ type: "ifCond", cond: { kind: "castInMain" } });
+    expect(parse("Instant", "Draw a card. If this spell was cast from exile, prevent all damage that would be dealt to you this turn.").spell.effects[1].effects).toEqual([{ type: "preventAllToYou" }]);
+  });
+
   it("Goad-Sätze", () => {
     expect(parse("Instant", "Goad target creature.").spell.effects).toEqual([{ type: "goad", t: 0 }]);
     expect(parse("Sorcery", "Goad all creatures you don't control.").spell.effects).toEqual([{ type: "goad", all: true }]);
