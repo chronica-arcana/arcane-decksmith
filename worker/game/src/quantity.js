@@ -144,6 +144,7 @@ export function parseCondition(text, parseSpec) {
   if ((m = t.match(/^there are (\w+) or more cards in your graveyard$/))) return countOf(m[1]) ? { kind: "graveyard", n: countOf(m[1]) } : null;
   if ((m = t.match(/^(?:~|it|this spell) was cast from exile$/))) return { kind: "castFromExile" };
   if ((m = t.match(/^you cast (?:~|it|this spell) during your main phase$/))) return { kind: "castInMain" };
+  if (/^(?:~|it|this spell) was kicked$/.test(t)) return { kind: "kicked" };
   if (/^a card left your graveyard this turn$/.test(t)) return { kind: "gyLeftThisTurn" };
   if ((m = t.match(/^an? (non)?([a-z]+) card was (discarded|milled) this way$/))) return { kind: m[3] === "discarded" ? "discardedType" : "milledType", type: m[2], ...(m[1] ? { non: true } : {}) };
   if (/^its power is less than ~'s power$/.test(t)) return { kind: "subjectPower", op: "lt" };

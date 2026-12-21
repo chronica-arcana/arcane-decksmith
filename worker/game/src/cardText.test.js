@@ -708,3 +708,22 @@ describe("cardText: Kurznamen legendärer Karten und weitere Satzformen", () => 
     expect(parse("Artifact", "At the beginning of your end step, you may sacrifice it.").triggers[0].effects[0]).toMatchObject({ type: "may" });
   });
 });
+
+describe("cardText: Fokus-Paket I", () => {
+  const parse = (typeLine, oracleText) => parseCardText({ name: "Karte", typeLine, oracleText });
+  it("Kicker, Fähigkeiten neutralisieren, Archfiend, Anger, Archiv", () => {
+    const rite = parse("Sorcery", "Kicker {5} (You may pay an additional {5} as you cast this spell.)\nCreate a token that's a copy of target creature. If this spell was kicked, create five of those tokens instead.");
+    expect(rite.kicker).toBe("{5}");
+    expect(rite.spell.effects[0]).toMatchObject({ type: "ifCond", cond: { kind: "kicked" }, effects: [{ type: "copyOf", n: 5 }] });
+    expect(rite.spell.unparsed).toEqual([]);
+    const champ = parse("Creature — Klingon Warrior", "Kicker {2} (You may pay an additional {2} as you cast this spell.)\nDeathtouch\nWhen this creature enters, if it was kicked, other creatures you control gain deathtouch until end of turn.");
+    expect(champ.kicker).toBe("{2}");
+    expect(champ.triggers[0].unparsed).toEqual([]);
+    expect(parse("Instant", "Counter target spell, activated ability, or triggered ability. (Mana abilities can't be targeted.)").spell.specs[0].kind).toBe("spellOrAbility");
+    expect(parse("Creature — Demon", "Flying\nAt the beginning of each opponent's end step, that player chooses up to two creatures they control, then sacrifices the rest.").triggers[0].effects[0]).toMatchObject({ type: "keepN", n: 2 });
+    expect(parse("Creature — Incarnation", "Haste\nAs long as this card is in your graveyard and you control a Mountain, creatures you control have haste.").gyStatic).toMatchObject({ grants: ["haste"] });
+    expect(parse("Legendary Artifact", "If you would draw a card except the first one you draw in each of your draw steps, draw two cards instead.").drawDouble).toBe(true);
+    expect(parse("Sorcery", "Exile target nonland permanent an opponent controls and all tokens that player controls with the same name as that permanent.").spell.effects.map(e => e.type)).toEqual(["exile", "exileSameNameTokens"]);
+  });
+});
+

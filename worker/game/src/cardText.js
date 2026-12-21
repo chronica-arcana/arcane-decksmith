@@ -917,6 +917,17 @@ function parseSentence(raw, specs) {
     const t = addTarget(specs, m[1]);
     if (t !== null) return [{ type: "gyPermit", t }];
   }
+  if ((m = lower.match(/^that player chooses up to (two|three) (creatures|permanents|lands) they control, then sacrifices the rest$/))) return [{ type: "keepN", who: { k: "subject" }, n: COUNT_WORDS[m[1]], what: m[2].replace(/s$/, "") }];
+  if ((m = lower.match(/^(exile target nonland permanent an opponent controls) and all tokens that player controls with the same name as that permanent$/))) {
+    const t = addTarget(specs, "target nonland permanent an opponent controls");
+    if (t !== null) return [{ type: "exile", t }, { type: "exileSameNameTokens", t }];
+  }
+  if ((m = lower.match(/^(?:counter target activated or triggered ability|counter target spell, activated ability, or triggered ability)$/))) {
+    specs.push({ kind: /spell/.test(lower) ? "spellOrAbility" : "ability" });
+    return [{ type: "counterSpell", t: specs.length - 1 }];
+  }
+  if (/^you may put a creature card and\/or a land card from your hand onto the battlefield$/.test(lower)) return [{ type: "may", effects: [{ type: "handToField", what: "creature", tapped: false }] }, { type: "may", effects: [{ type: "handToField", what: "land", tapped: false }] }];
+  if ((m = lower.match(/^create (two|three|four|five|six|seven|eight|nine|ten) of those tokens$/))) return [{ type: "thoseTokens", n: COUNT_WORDS[m[1]] }];
   if (lower === "draw an additional card") return [{ type: "draw", who: { k: "you" }, n: 1 }];
   // „you draw a card and target opponent may draw a card“
   if ((m = lower.match(/^you draw a card and (target opponent|target player) may draw a card$/))) {
@@ -1751,6 +1762,8 @@ function describeBase(effect) {
     case "chosenAct": return effect.act === "bounce" ? "Die gewählten Karten kehren auf die Hand zurück." : "Die gewählten Permanents werden zerstört.";
     case "attachToSelf": return "Hängt die Ausrüstung an diese Kreatur.";
     case "discardAny": return "Wirf beliebig viele Karten ab.";
+    case "keepN": return `Der Spieler behält bis zu ${effect.n} und opfert den Rest.`;
+    case "exileSameNameTokens": return "Auch alle Spielsteine gleichen Namens werden exiliert.";
     case "becomeCopy": return `Wird ${effect.until === "eot" ? "bis zum Zugende " : ""}zur Kopie${effect.mods?.keepName ? " (Name bleibt)" : ""}.`;
     case "eachMay": return `${effect.who.k === "each" ? "Jeder Spieler" : "Jeder Gegner"} darf: ${effect.effects.map(describeBase).filter(Boolean).join(" ")}`;
     case "forEachMay": return `Wer ${effect.did ? "zugestimmt" : "abgelehnt"} hat: ${effect.effects.map(describeBase).filter(Boolean).join(" ")}`;
@@ -1914,6 +1927,15 @@ function parseEffectText(text) {
       return out;
     };
     const whole = tryParts([sentence]);
+    if (whole?.length === 1 && whole[0].type === "insteadIf" && whole[0].effects.length === 1 && whole[0].effects[0].type === "thoseTokens") {
+      // „If this spell was kicked, create five of those tokens instead.“: wiederholt die vorige Spielstein-Erzeugung mit anderer Anzahl
+      const last = lastSentence.length === 1 && ["copyOf", "token"].includes(lastSentence[0].type) ? lastSentence[0] : null;
+      if (last) whole[0].effects = [{ ...last, n: whole[0].effects[0].n }];
+      else {
+        unparsed.push(sentence);
+        continue;
+      }
+    }
     if (whole && whole.length === 1 && whole[0].type === "insteadIf" && lastSentence.length > 0) {
       // „… instead“: der vorige Satz gilt nur, wenn die Bedingung nicht erfüllt ist
       effects.splice(effects.length - lastSentence.length, lastSentence.length);
@@ -2306,6 +2328,11 @@ export function parseCardText({ name, typeLine, oracleText }) {
     }
     const body = [];
     for (const line of lines) {
+      const kickerLine = line.match(/^kicker (\{[^}]+\}(?:\{[^}]+\})*)$/i);
+      if (kickerLine) {
+        result.kicker = kickerLine[1];
+        continue;
+      }
       if (isKeywordLine(line)) continue;
       const condCostSpell = line.match(/^~ costs \{(\d+)\} less to cast if (.+?)\.?$/i);
       if (condCostSpell) {
@@ -2355,6 +2382,11 @@ export function parseCardText({ name, typeLine, oracleText }) {
       const altLifeCond = altLifeSpell ? parseCondition(altLifeSpell[1], phrase => parseTargetSpec(phrase)) : null;
       if (altLifeCond) {
         result.altLife = { life: Number(altLifeSpell[2]), cond: altLifeCond };
+        continue;
+      }
+      const kicker = line.match(/^kicker (\{[^}]+\}(?:\{[^}]+\})*)$/i);
+      if (kicker) {
+        result.kicker = kicker[1];
         continue;
       }
       const overload = line.match(/^overload (\{[^}]+\}(?:\{[^}]+\})*)$/i);
@@ -2573,6 +2605,25 @@ export function parseCardText({ name, typeLine, oracleText }) {
     }
     if (/^persist$/i.test(line)) {
       result.triggers.push({ event: "dies", text: "Persist", effects: [{ type: "undying", kind: "-1/-1" }], specs: [], unparsed: [], summary: "Kam ohne −1/−1-Marker ins Grab: kehrt mit einem −1/−1-Marker zurück." });
+      continue;
+    }
+    const kickerPerm = line.match(/^kicker (\{[^}]+\}(?:\{[^}]+\})*)$/i);
+    if (kickerPerm) {
+      result.kicker = kickerPerm[1];
+      continue;
+    }
+    // „As long as ~ is in your graveyard and you control a Mountain, creatures you control have haste.“
+    const gyStatic = line.match(/^as long as ~ is in your graveyard(?: and (.+?))?, creatures you control have ([a-z, ]+?)\.?$/i);
+    const gyStaticCond = gyStatic?.[1] ? parseCondition(gyStatic[1], phrase => parseTargetSpec(phrase)) : null;
+    if (gyStatic && (!gyStatic[1] || gyStaticCond)) {
+      const grants = gyStatic[2].split(/,\s*(?:and )?| and /).map(word => word.trim().toLowerCase());
+      if (grants.every(word => KEYWORDS.includes(word))) {
+        result.gyStatic = { grants, ...(gyStaticCond ? { cond: gyStaticCond } : {}) };
+        continue;
+      }
+    }
+    if (/^if you would draw a card except the first one you draw in each of your draw steps, draw two cards instead\.?$/i.test(line)) {
+      result.drawDouble = true;
       continue;
     }
     if (/^battle cry$/i.test(line)) {

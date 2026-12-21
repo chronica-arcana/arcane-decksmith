@@ -244,7 +244,7 @@ export default function Battlefield({
     const card = allCards.get(action.id);
     if (!card) return act(action);
     let cost = "";
-    if (action.type === "cast") cost = (action.altLife ? "" : action.evoke ? card.evoke?.cost ?? "" : action.overload ? card.overload?.cost ?? "" : action.mutate ? card.mutate?.cost ?? "" : card.manaCost ?? "").replace(/\{X\}/gi, () => `{${action.x ?? 0}}`);
+    if (action.type === "cast") cost = (action.altLife ? "" : action.kicked ? `${card.manaCost ?? ""}${card.kicker?.cost ?? ""}` : action.evoke ? card.evoke?.cost ?? "" : action.overload ? card.overload?.cost ?? "" : action.mutate ? card.mutate?.cost ?? "" : card.manaCost ?? "").replace(/\{X\}/gi, () => `{${action.x ?? 0}}`);
     else if (action.type === "cycle") cost = card.cycle?.cost ?? "";
     else if (action.type === "foretell") cost = "{2}";
     else cost = (card.abilities?.find(ability => ability.index === action.index)?.costLabel ?? "").replace(/\{T\}/g, "");
@@ -332,6 +332,17 @@ export default function Battlefield({
           items.push({ label: `Mutate ${card.mutate.cost} → über ${target.name}`, disabled: !card.mutate.ok, onClick: () => payOrAct({ type: "cast", id: card.id, mutate: target.id, over: true }) });
           items.push({ label: `Mutate ${card.mutate.cost} → unter ${target.name}`, disabled: !card.mutate.ok, onClick: () => payOrAct({ type: "cast", id: card.id, mutate: target.id, over: false }) });
         }
+      }
+      if (zone === "hand" && card.kicker) {
+        const kickCard = card;
+        items.push({
+          label: `Mit Kicker ${card.kicker.cost} wirken`,
+          disabled: !card.kicker.ok,
+          onClick: () => {
+            const flow = withPays(kickCard.play?.targets ?? [], kickCard.play?.pays, (targets, pay) => ({ type: "cast", id: kickCard.id, kicked: true, ...(targets.length ? { targets } : {}), ...(pay.length ? { pay } : {}) }));
+            startTargeting(kickCard.name ?? "", flow.specs, flow.run);
+          }
+        });
       }
       if (zone === "hand" && card.altLife) {
         const altCard = card;

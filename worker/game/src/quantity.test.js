@@ -51,7 +51,8 @@ describe("quantity: Mengenangaben", () => {
     expect(parseCondition("you control three or more artifacts", spec)).toEqual({ kind: "controls", n: 3, spec: { phrase: "target artifact" }, other: false });
     expect(parseCondition("you gained 7 or more life this turn", spec)).toEqual({ kind: "gainedLife", n: 7 });
     expect(parseCondition("you're the monarch", spec)).toEqual({ kind: "monarch" });
-    expect(parseCondition("it was kicked", spec)).toBeNull();
+    expect(parseCondition("it was kicked", spec)).toEqual({ kind: "kicked" });
+    expect(parseCondition("it was blessed by a wizard", spec)).toBeNull();
     const parse = (typeLine, oracleText) => parseCardText({ name: "Karte", typeLine, oracleText });
     expect(parse("Creature — X", "At the beginning of your end step, if you gained life this turn, draw a card.").triggers[0].effects[0]).toMatchObject({ type: "ifCond", cond: { kind: "gainedLife" } });
   });

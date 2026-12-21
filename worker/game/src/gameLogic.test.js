@@ -299,6 +299,11 @@ const LIB = [
   ["edgar", "Schrottmeister", "Creature — Artificer", "{G}", 2, { power: "1", toughness: "1" }, "Once during each of your turns, you may cast an artifact spell from your graveyard. If you cast a spell this way, that artifact enters tapped."],
   ["stitch", "Nahtwerk", "Sorcery", "{G}", 2, {}, "Return target creature card from your graveyard to your hand.\nThreshold — Return that card from your graveyard to the battlefield instead if there are seven or more cards in your graveyard."],
   ["arex", "Landvermesser", "Creature — Officer", "{G}", 2, { power: "0", toughness: "0" }, "Strange new worlds — Landvermesser's power and toughness are each equal to the number of differently named lands you control."],
+  ["rite", "Ritus der Kopie", "Sorcery", "{G}", 2, {}, "Kicker {1} (You may pay an additional {1} as you cast this spell.)\nCreate a token that's a copy of target creature. If this spell was kicked, create five of those tokens instead."],
+  ["anger", "Grimmgeist", "Creature — Incarnation", "{G}", 2, { power: "2", toughness: "2" }, "Haste\nAs long as this card is in your graveyard and you control a Forest, creatures you control have haste."],
+  ["archive", "Doppelarchiv", "Legendary Artifact", "{G}", 2, {}, "If you would draw a card except the first one you draw in each of your draw steps, draw two cards instead."],
+  ["drawone", "Einzelzug", "Sorcery", "{G}", 2, {}, "Draw a card."],
+  ["legions", "Aschenlegion", "Sorcery", "{G}", 2, {}, "Exile target nonland permanent an opponent controls and all tokens that player controls with the same name as that permanent."],
 ];
 const facts = new Map();
 
@@ -4192,5 +4197,60 @@ describe("Mechaniken aus den Set-Decks (Toxic, Undying, Adapt, Evoke, Typ-Auslö
       expect(act(g, uid, { type: "cast", id }, r).error ?? "ok").toBe("ok");
       go(g, r);
     }
+  });
+});
+
+describe("Fokus-Paket I", () => {
+  it("Kicker: Menüpunkt mit Kosten, fünf Kopien statt einer", () => {
+    const { game, random } = started();
+    const bear = put(game, "u0", "Bär", "battlefield");
+    const rite = put(game, "u0", "Ritus der Kopie", "hand", { only: "library" });
+    forest(game, "u0", 1);
+    const card = () => view(game, "u0").players[0].hand.find(c => c.id === rite);
+    expect(card().kicker).toEqual({ cost: "{1}", ok: false });
+    forest(game, "u0", 1);
+    expect(card().kicker.ok).toBe(true);
+    const before = game.players.u0.battlefield.length;
+    expect(act(game, "u0", { type: "cast", id: rite, kicked: true, targets: [bear] }, random).error ?? "ok").toBe("ok");
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.battlefield.length).toBe(before + 5);
+  });
+
+  it("Anger wirkt aus dem Friedhof, Archiv verdoppelt Ziehen außerhalb des Ziehschritts", () => {
+    const { game, random } = started();
+    const bear = put(game, "u0", "Bär", "battlefield", { sick: true });
+    expect(_internals.hasKeyword(game, game.cards[bear], "haste")).toBe(false);
+    put(game, "u0", "Grimmgeist", "graveyard", { only: "library" });
+    expect(_internals.hasKeyword(game, game.cards[bear], "haste")).toBe(false); // noch kein Wald
+    forest(game, "u0", 1);
+    expect(_internals.hasKeyword(game, game.cards[bear], "haste")).toBe(true);
+
+    put(game, "u0", "Doppelarchiv", "battlefield");
+    const draw = put(game, "u0", "Einzelzug", "hand", { only: "library" });
+    const hand = game.players.u0.hand.length;
+    expect(act(game, "u0", { type: "cast", id: draw }, random).error ?? "ok").toBe("ok");
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.hand.length).toBe(hand - 1 + 2);
+  });
+
+  it("Legions to Ashes exiliert auch gleichnamige Spielsteine", () => {
+    const { game, random } = started();
+    const foe = put(game, "u1", "Bär", "battlefield");
+    const copier = put(game, "u1", "Ritus der Kopie", "hand", { only: "library" });
+    forest(game, "u1", 1);
+    game.cards[copier].owner = "u1";
+    const legion = put(game, "u0", "Aschenlegion", "hand", { only: "library" });
+    // Spielstein-Kopie des Bären für u1 anlegen
+    game.turn.active = "u1"; game.priority = "u1";
+    expect(act(game, "u1", { type: "cast", id: copier, targets: [foe] }, random).error ?? "ok").toBe("ok");
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    const token = game.players.u1.battlefield.find(id => game.cards[id].token);
+    expect(token).toBeTruthy();
+    game.turn.active = "u0"; game.priority = "u0";
+    forest(game, "u0", 1);
+    expect(act(game, "u0", { type: "cast", id: legion, targets: [foe] }, random).error ?? "ok").toBe("ok");
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u1.exile).toEqual(expect.arrayContaining([foe]));
+    expect(game.players.u1.battlefield).not.toContain(token);
   });
 });
