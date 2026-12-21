@@ -493,6 +493,19 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Artifact", "Whenever ~ attacks, each player mills a card. If a land card was milled this way, create a Treasure token.").triggers[0].effects[1].cond).toEqual({ kind: "milledType", type: "land" });
   });
 
+  it("Fokus-Paket F", () => {
+    expect(parse("Sorcery", "Search your library for up to two basic land cards, reveal those cards, put one onto the battlefield tapped and the other into your hand, then shuffle.").spell.unparsed).toEqual([]); // Cultivate bleibt verstanden
+    expect(parse("Creature — X", "{2}, Remove two +1/+1 counters from among creatures you control: Draw a card.").activated[0].cost.extra).toEqual([{ kind: "removeAnyCounter", n: 2, counter: "+1/+1", among: "creature" }]);
+    const grilka = parse("Creature — Klingon", "Whenever ~ attacks, until end of turn, it gains trample, haste, and \"Whenever this creature deals combat damage to a player, create that many tapped Treasure tokens.\"").triggers[0];
+    expect(grilka.unparsed).toEqual([]);
+    expect(grilka.effects[1].triggers[0].effects[0]).toMatchObject({ type: "namedToken", nFromDamage: true, tapped: true, name: "Treasure" });
+    expect(parse("Artifact", "Whenever a land enters under an opponent's control, if that player controls more lands than you, you may put a land card from your hand onto the battlefield.").triggers[0].effects[0]).toMatchObject({ type: "ifCond", cond: { kind: "subjectMoreLands" } });
+    expect(parse("Artifact — Equipment", "As long as ~ is attached to a creature, your opponents can't cast spells during your turn.").noOppCastOnMyTurn).toBe("attached");
+    expect(parse("Creature — X", "Whenever you draw your third card each turn, draw a card.").triggers[0]).toMatchObject({ event: "youDrawNth", nth: 3 });
+    expect(parse("Enchantment", "Whenever a creature you control attacks, it gets +1/+0 until end of turn for each other attacking creature that shares a creature type with it.").triggers[0].effects[0]).toMatchObject({ type: "pumpLast", perQ: { kind: "sharesTypeAttacking" } });
+    expect(parse("Artifact", "At the beginning of your upkeep, look at the top card of your library. If it's a creature card of the chosen type, you may reveal it and put it into your hand.").triggers[0].unparsed).toEqual([]);
+  });
+
   it("Goad-Sätze", () => {
     expect(parse("Instant", "Goad target creature.").spell.effects).toEqual([{ type: "goad", t: 0 }]);
     expect(parse("Sorcery", "Goad all creatures you don't control.").spell.effects).toEqual([{ type: "goad", all: true }]);

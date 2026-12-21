@@ -294,6 +294,7 @@ const LIB = [
   ["looter", "Datensichter", "Creature — Borg", "{G}", 2, { power: "1", toughness: "1" }, "{T}: Draw a card, then discard a card. When you discard a nonland card this way, you gain 3 life."],
   ["shelinda", "Wachsende Priesterin", "Creature — Cleric", "{G}", 2, { power: "3", toughness: "3" }, "Whenever another creature you control enters, put a +1/+1 counter on that creature if its power is less than Wachsende Priesterin's power. Otherwise, put a +1/+1 counter on Wachsende Priesterin."],
   ["tyrant", "Artefaktschlund", "Creature — Dragon", "{G}", 2, { power: "1", toughness: "1" }, "At the beginning of your upkeep, if you control two or more artifacts, you win the game."],
+  ["counterdraw", "Markenzieher", "Creature — Officer", "{G}", 2, { power: "1", toughness: "1" }, "{G}, Remove two +1/+1 counters from among creatures you control: Draw a card."],
 ];
 const facts = new Map();
 
@@ -2011,6 +2012,22 @@ describe("Bedingungen, Modi, X und Cycling", () => {
     }
     expect(game.phase).toBe("ended");
     expect(game.players.u1.eliminated).toBeTruthy();
+  });
+
+  it("Fokus-Paket F: zwei Marker „from among creatures“ entfernen (auch von derselben Kreatur)", () => {
+    const { game, random } = started();
+    forest(game, "u0", 1);
+    const kim = put(game, "u0", "Markenzieher", "battlefield");
+    const bear = put(game, "u0", "Bär", "battlefield");
+    const ability = () => view(game, "u0").players[0].battlefield.find(c => c.id === kim).abilities[0];
+    expect(ability().ok).toBe(false);
+    game.cards[bear].counters["+1/+1"] = 2;
+    expect(ability().ok).toBe(true);
+    const hand = game.players.u0.hand.length;
+    expect(act(game, "u0", { type: "activate", id: kim, index: 0, pay: [bear, bear] }, random).ok).toBe(true);
+    expect(game.cards[bear].counters["+1/+1"] ?? 0).toBe(0);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.hand.length).toBe(hand + 1);
   });
 
   it("„For each opponent, create …“", () => {

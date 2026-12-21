@@ -188,7 +188,9 @@ export default function Battlefield({
   const takenInGroup = (state: Targeting, spec: TargetOption | undefined) =>
     spec?.group === undefined ? [] : state.picked.filter((picked, index) => picked !== "" && state.specs[index]?.group === spec.group);
   const isTarget = (id: string) =>
-    Boolean(currentSpec?.options.includes(id)) && !(currentSpec?.kind.startsWith("pay") && targeting?.picked.includes(id)) && !(targeting && takenInGroup(targeting, currentSpec).includes(id));
+    Boolean(currentSpec?.options.includes(id)) &&
+    !(currentSpec?.kind.startsWith("pay") && currentSpec.kind !== "payCounter" && targeting?.picked.includes(id)) &&
+    !(targeting && takenInGroup(targeting, currentSpec).includes(id));
   /** Optionale Ziele ohne Auswahl oder mit voller Gruppe werden automatisch übersprungen. */
   const autoSkip = (state: Targeting): string[] => {
     const picked = [...state.picked];

@@ -309,7 +309,7 @@ const TYPE_WORDS = "(creature|land|artifact|enchantment|planeswalker|instant|sor
 function parseSentence(raw, specs) {
   // Fähigkeitswort vor einer Bedingung („Metalcraft — If you control …“, „Threshold — …“) trägt keine Regel
   // „her“/„him“ meint in Kartentexten immer die (benannte) Karte selbst
-  const s = raw.trim().replace(/\.$/, "").replace(/^(search your library .+?), reveal (?:it|them|that card|those cards)(?=,)/i, "$1").replace(/^[A-Z][A-Za-z' ]{2,30} — (?=if |as long as )/i, "").replace(/\b(on|from|to) (?:her|him)\b/gi, "$1 ~");
+  const s = raw.trim().replace(/\.$/, "").replace(/^(search your library .+?), reveal (?:it|them)(?=,)/i, "$1").replace(/^[A-Z][A-Za-z' ]{2,30} — (?=if |as long as )/i, "").replace(/\b(on|from|to) (?:her|him)\b/gi, "$1 ~");
   const lower = s.toLowerCase().replace(/^it deals/, "~ deals");
   let m;
 
@@ -680,7 +680,7 @@ function parseSentence(raw, specs) {
     if (quantity) {
       const mark = specs.length;
       const inner = parseSentence(m[2], specs);
-      if (inner && inner.length > 0 && inner.every(effect => typeof effect.n === "number" && effect.n !== 0)) return inner.map(effect => ({ ...effect, perQ: quantity }));
+      if (inner && inner.length > 0 && inner.every(effect => (typeof effect.n === "number" && effect.n !== 0) || (typeof effect.p === "number" && typeof effect.th === "number" && effect.n === undefined))) return inner.map(effect => ({ ...effect, perQ: quantity }));
       specs.length = mark;
     }
   }
@@ -690,7 +690,7 @@ function parseSentence(raw, specs) {
     if (quantity) {
       const mark = specs.length;
       const inner = parseSentence(m[1], specs);
-      if (inner && inner.length > 0 && inner.every(effect => typeof effect.n === "number" && effect.n !== 0)) return inner.map(effect => ({ ...effect, perQ: quantity }));
+      if (inner && inner.length > 0 && inner.every(effect => (typeof effect.n === "number" && effect.n !== 0) || (typeof effect.p === "number" && typeof effect.th === "number" && effect.n === undefined))) return inner.map(effect => ({ ...effect, perQ: quantity }));
       specs.length = mark;
     }
   }
@@ -778,6 +778,23 @@ function parseSentence(raw, specs) {
     const kws = m[2].split(/,| and /).map(word => word.trim()).filter(word => KEYWORDS.includes(word));
     return kws.length > 0 ? [{ type: "grantAll", what: m[1] === "artifacts" ? "artifact" : m[1] === "permanents" ? "permanent" : "creature", kws }] : null;
   }
+  if ((m = lower.match(/^create that many (tapped )?(treasure|food|clue|gold) tokens?$/))) return [{ type: "namedToken", n: 0, nFromDamage: true, name: m[2][0].toUpperCase() + m[2].slice(1), ...(m[1] ? { tapped: true } : {}) }];
+  if ((m = lower.match(new RegExp(`^put ${N} ([+-]1/[+-]1|[a-z]+) counters? on it$`))) && specs.length === 0) {
+    const n = num(m[1]);
+    if (n !== null && n !== "X") return [{ type: "countersLast", n, kind: m[2] }];
+  }
+  // „Until end of turn, it gains trample, haste, and "Whenever ~ deals combat damage …"“
+  if ((m = s.match(/^until end of turn, (it|target creature(?: you control)?) gains ([a-z, ]+?),? and "(.+?)"$/i))) {
+    const kws = m[2].split(/,\s*(?:and )?| and /).map(word => word.trim().toLowerCase()).filter(Boolean);
+    const ability = parseCardText({ name: "~", typeLine: "Creature", oracleText: m[3].replace(/\bthis creature\b/gi, "~") });
+    if (kws.every(word => KEYWORDS.includes(word)) && ability.triggers.length > 0 && ability.notes.length === 0 && ability.triggers.every(trigger => trigger.unparsed.length === 0)) {
+      if (m[1].toLowerCase() === "it") return [{ type: "grantLast", kws }, { type: "grantTriggersLast", triggers: ability.triggers }];
+      const t = addTarget(specs, m[1]);
+      if (t !== null) return [{ type: "grantKw", kws, t }, { type: "grantTriggersLast", triggers: ability.triggers, t }];
+    }
+  }
+  // „look at the top card of your library. If it's a creature card of the chosen type, you may reveal it and put it into your hand“
+  if (/^if it's a creature card of the chosen type, you may reveal it and put it into your hand$/.test(lower)) return [{ type: "topToHandIf", chosenCreature: true }];
   if ((m = lower.match(new RegExp(`^create ${N} tapped (treasure|food|clue|gold) tokens?$`)))) return [{ type: "namedToken", n: num(m[1]), name: m[2][0].toUpperCase() + m[2].slice(1), tapped: true }];
   if (lower === "destroy all creatures with no counters on them") return [{ type: "destroyAll", what: "creature", mode: "destroy", noCounters: true }];
   if ((m = lower.match(/^destroy all nonland permanents with mana value (\d+) or less$/))) return [{ type: "destroyAll", what: "permanent", nonTypes: ["land"], mode: "destroy", filter: { of: "mv", op: "lte", n: Number(m[1]) } }];
@@ -1531,6 +1548,7 @@ function parseAbilityCost(text) {
     else if ((m = part.match(/^Mill (a|one|two|three) cards?$/i))) cost.mill = COUNT_WORD[m[1].toLowerCase()] ?? 1;
     else if (part === "Discard ~") cost.discardSelf = true;
     else if ((m = part.match(/^Remove a counter from an? (nonland )?permanent you control$/i))) cost.extra = [...(cost.extra ?? []), { kind: "removeAnyCounter", n: 1, nonland: Boolean(m[1]) }];
+    else if ((m = part.match(/^Remove (two|three|four|five) ([+-]1\/[+-]1|[a-z]+) counters from among (creatures|permanents|artifacts) you control$/i))) cost.extra = [...(cost.extra ?? []), { kind: "removeAnyCounter", n: COUNT_WORDS[m[1].toLowerCase()], counter: m[2].toLowerCase(), among: m[3].toLowerCase().replace(/s$/, "") }];
     else if ((m = part.match(/^Sacrifice (a|an|another) (artifact creature|nontoken creature|nonland permanent)$/i))) cost.extra = [...(cost.extra ?? []), { kind: "sacrifice", what: m[2].toLowerCase() === "nonland permanent" ? "nonland" : m[2].toLowerCase().replace("nontoken ", ""), n: 1, other: m[1].toLowerCase() === "another", ...(/artifact creature/i.test(m[2]) ? { artifactCreature: true } : {}), ...(/nontoken/i.test(m[2]) ? { nontoken: true } : {}) }];
     else if (/^Remove a counter from ~$/i.test(part)) {
       cost.extra = [...(cost.extra ?? []), { kind: "removeCounter", counter: "any", n: 1 }];
@@ -1642,6 +1660,9 @@ function describeBase(effect) {
     case "grantWhileControl": return `Das Ziel erhält ${effect.kws.join(", ")}, solange du diese Karte kontrollierst.`;
     case "preventAllToYou": return "Verhindert in diesem Zug allen Schaden, der dir zugefügt würde.";
     case "pumpLast": return `Erhält ${effect.p}/${effect.th} bis zum Zugende.`;
+    case "countersLast": return `${effect.n}× ${effect.kind}-Marker darauf.`;
+    case "grantTriggersLast": return "Erhält bis zum Zugende eine zusätzliche Fähigkeit.";
+    case "topToHandIf": return "Ist die oberste Karte eine Kreatur des gewählten Typs, darf sie auf die Hand.";
     case "becomeCopy": return `Wird ${effect.until === "eot" ? "bis zum Zugende " : ""}zur Kopie${effect.mods?.keepName ? " (Name bleibt)" : ""}.`;
     case "eachMay": return `${effect.who.k === "each" ? "Jeder Spieler" : "Jeder Gegner"} darf: ${effect.effects.map(describeBase).filter(Boolean).join(" ")}`;
     case "forEachMay": return `Wer ${effect.did ? "zugestimmt" : "abgelehnt"} hat: ${effect.effects.map(describeBase).filter(Boolean).join(" ")}`;
@@ -1958,6 +1979,7 @@ function triggerEvent(word, condition) {
   if (/^one or more creatures you control deal combat damage to a player$/.test(condition)) return { event: "creaturesDealDamage", scope: { owner: "you", another: false } };
   if (/^you cast your second spell each turn$/.test(condition)) return { event: "castSecond", scope: { owner: "you", another: false } };
   if (/^you draw your second card each turn$/.test(condition)) return { event: "youDrawSecond", scope: { owner: "you", another: false } };
+  if ((m = condition.match(/^you draw your (third|fourth|fifth) card each turn$/))) return { event: "youDrawNth", nth: { third: 3, fourth: 4, fifth: 5 }[m[1]], scope: { owner: "you", another: false } };
   if (condition === "you cast or copy an instant or sorcery spell") return { event: "castKind", kinds: ["instant", "sorcery"], scope: { owner: "you", another: false } };
   if ((m = condition.match(/^(you cast|an opponent casts) an? (instant or sorcery|artifact|enchantment|instant|sorcery|planeswalker|historic|legendary|multicolored|nonland) spell$/))) {
     const kinds = { "instant or sorcery": ["instant", "sorcery"], historic: ["artifact", "legendary"], nonland: ["creature", "artifact", "enchantment", "instant", "sorcery", "planeswalker"] }[m[2]] ?? [m[2]];
@@ -2587,6 +2609,10 @@ export function parseCardText({ name, typeLine, oracleText }) {
     }
     if (/^your opponents can't cast spells during your turn\.?$/i.test(line)) {
       result.noOppCastOnMyTurn = true;
+      continue;
+    }
+    if (/^as long as ~ is attached to a creature, your opponents can't cast spells during your turn\.?$/i.test(line)) {
+      result.noOppCastOnMyTurn = "attached";
       continue;
     }
     if (/^for mirrodin!$/i.test(line)) {

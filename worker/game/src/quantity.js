@@ -51,6 +51,7 @@ export function parseQuantity(text, parseSpec) {
   if ((m = t.match(/^the number of (creature |land |artifact )?cards? exiled this way$/))) return done({ kind: "exiledThisWay", type: m[1] ? m[1].trim() : null });
   if (/^the number of opponents who control more creatures than you$/.test(t)) return done({ kind: "oppsMoreCreatures" });
   if (/^the number of counters among creatures you control$/.test(t)) return done({ kind: "countersAmong" });
+  if (/^the number of other attacking creatures? that shares? a creature type with it$/.test(t)) return done({ kind: "sharesTypeAttacking" });
   if (/^that card's mana value$/.test(t)) return done({ kind: "discardedStat" });
   if ((m = t.match(/^the number of (players?|opponents?) who lost life this turn$/))) return done({ kind: "playersLostLife", who: m[1].startsWith("opponent") ? "opp" : "any" });
   if (/^the number of colors? among permanents you control$/.test(t)) return done({ kind: "colorsAmong" });
@@ -145,6 +146,7 @@ export function parseCondition(text, parseSpec) {
   if (/^a card left your graveyard this turn$/.test(t)) return { kind: "gyLeftThisTurn" };
   if ((m = t.match(/^an? (non)?([a-z]+) card was (discarded|milled) this way$/))) return { kind: m[3] === "discarded" ? "discardedType" : "milledType", type: m[2], ...(m[1] ? { non: true } : {}) };
   if (/^its power is less than ~'s power$/.test(t)) return { kind: "subjectPower", op: "lt" };
+  if (/^that player controls more lands than you$/.test(t)) return { kind: "subjectMoreLands" };
   if (/^it has greater power than ~$/.test(t)) return { kind: "subjectPower", op: "gt" };
   if ((m = t.match(/^(?:~|it) has power (\d+) or greater$/)) || (m = t.match(/^~'s power is (\d+) or greater$/))) return { kind: "selfPower", n: Number(m[1]) };
   if ((m = t.match(/^(?:the exiled card's|its|that card's) mana value is (\d+) or greater$/))) return { kind: "quantityAtLeast", n: Number(m[1]), q: { kind: "stat", ref: "it", stat: "mv" } };
