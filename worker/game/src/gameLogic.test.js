@@ -282,6 +282,8 @@ const LIB = [
   ["basearm", "Abrissarm", "Artifact — Equipment", "{1}", 2, {}, "Equipped creature has base power and toughness 7/7 and can't be blocked by creatures with power 2 or less.\nEquip {1}"],
   ["snort", "Neuanfang", "Sorcery", "{G}", 2, {}, "Each player may discard their hand and draw five cards."],
   ["tribute", "Tributforderung", "Sorcery", "{G}", 2, {}, "Each opponent may sacrifice a nontoken creature of their choice. Each opponent who doesn't loses 2 life."],
+  ["gydiscount2", "Grabgunst", "Enchantment", "{G}", 2, {}, "Spells you cast from your graveyard cost {2} less to cast."],
+  ["nbwalk", "Pfadstiefel", "Artifact — Equipment", "{1}", 2, {}, "Equipped creature has nonbasic landwalk.\nEquip legendary creature {1}"],
 ];
 const facts = new Map();
 
@@ -1863,6 +1865,28 @@ describe("Bedingungen, Modi, X und Cycling", () => {
     expect(game.players.u1.graveyard).toContain(bear1);
     expect(game.players.u1.life).toBe(life1);
     expect(game.players.u2.life).toBe(life2 - 2);
+  });
+
+  it("Fokus-Paket A: Rabatt aus dem Friedhof, nonbasic landwalk, Ausrüsten nur an legendäre Kreaturen", () => {
+    const { game, random } = started();
+    put(game, "u0", "Grabgunst", "battlefield");
+    forest(game, "u0", 1);
+    const crawler = put(game, "u0", "Grabkriecher", "graveyard"); // {G}, aus dem Friedhof wirkbar mit Bär
+    put(game, "u0", "Bär", "battlefield");
+    const bearHand = put(game, "u0", "Oger", "hand"); // {G} aus der Hand: kein Rabatt nötig, aber auch nicht weniger
+    expect(view(game, "u0").players[0].graveyard.find(c => c.id === crawler).play.ok).toBe(true);
+    expect(bearHand).toBeTruthy();
+    const boots = put(game, "u0", "Pfadstiefel", "battlefield");
+    const ability = view(game, "u0").players[0].battlefield.find(c => c.id === boots).abilities[0];
+    expect(ability.targets[0].options).toEqual([]); // keine legendäre Kreatur
+    const legend = put(game, "u0", "Ronso-Wächter", "battlefield");
+    expect(view(game, "u0").players[0].battlefield.find(c => c.id === boots).abilities[0].targets[0].options).toEqual([legend]);
+    game.cards[boots].attachedTo = legend;
+    put(game, "u1", "Bär", "battlefield");
+    const blocker = game.players.u1.battlefield.at(-1);
+    expect(cannotBlockReason(game, game.cards[legend], game.cards[blocker])).toBeNull();
+    put(game, "u1", "Rücklauf", "battlefield"); // Nichtstandardland
+    expect(cannotBlockReason(game, game.cards[legend], game.cards[blocker])).toMatch(/Landwandern/);
   });
 
   it("„For each opponent, create …“", () => {

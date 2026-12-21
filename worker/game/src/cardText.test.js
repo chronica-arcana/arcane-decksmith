@@ -419,6 +419,20 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Sorcery", "Each player may discard a card. Each player who discarded a card this way draws a card.").spell.unparsed).toEqual([]);
   });
 
+  it("Fokus-Paket A: Fähigkeitswörter, Hand abwerfen, feste Zielzahl, Kosten, Filter, Equip mit Filter", () => {
+    expect(parse("Creature — X", "Jump — During your turn, ~ has flying.").selfGrantsYourTurn).toEqual(["flying"]);
+    expect(parse("Creature — X", "Yes — {1}, {T}: Untap two other target creatures.").activated[0]).toMatchObject({ effects: [{ type: "untap", t: 0 }, { type: "untap", t: 1 }], unparsed: [] });
+    expect(parse("Sorcery", "Discard your hand, then draw four cards.").spell.effects).toEqual([{ type: "discardHand", who: { k: "you" } }, { type: "draw", who: { k: "you" }, n: 4 }]);
+    expect(parse("Sorcery", "Each player may discard their hand and draw five cards. Then ~ deals 5 damage to each opponent who discarded their hand this way.").spell.effects[1]).toEqual({ type: "damage", n: 5, to: { k: "mayYes", opponentsOnly: true } });
+    expect(parse("Sorcery", "Up to three target creatures can't block this turn.").spell.effects).toHaveLength(3);
+    expect(parse("Creature — X", "Equipment and Vehicle spells you cast cost {1} less to cast.").costMods).toEqual([{ amount: 1, types: ["equipment", "vehicle"] }]);
+    expect(parse("Creature — X", "Spells you cast from your graveyard cost {2} less to cast.").costMods).toEqual([{ amount: 2, fromGraveyard: true }]);
+    expect(parse("Artifact", "Colorless creatures you control get +2/+2.").statics[0]).toMatchObject({ spec: { colorless: true }, p: 2 });
+    expect(parse("Creature — X", "Whenever another historic permanent you control with mana value 3 or greater enters, draw a card.").triggers[0].scope).toMatchObject({ another: true, spec: { historic: true, mv: { op: "gte", n: 3 } } });
+    expect(parse("Artifact — Equipment", "Equipped creature has nonbasic landwalk.\nEquip {1}").attach.grants).toEqual(["nonbasic landwalk"]);
+    expect(parse("Artifact — Equipment", "Equip legendary creature {3}").activated[0].specs[0]).toMatchObject({ kind: "myCreature", legendary: true });
+  });
+
   it("Goad-Sätze", () => {
     expect(parse("Instant", "Goad target creature.").spell.effects).toEqual([{ type: "goad", t: 0 }]);
     expect(parse("Sorcery", "Goad all creatures you don't control.").spell.effects).toEqual([{ type: "goad", all: true }]);
