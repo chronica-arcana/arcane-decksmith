@@ -519,6 +519,22 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Creature — Dwarf", "When ~ enters, you draw a card and target opponent may draw a card.").triggers[0].unparsed).toEqual([]);
   });
 
+  it("Fokus-Paket H: instead-Ersetzungen, dynamische Stärke, Coven, eindeutige Namen, Thirst, Friedhof je Gegner, Manawert X", () => {
+    const stitch = parse("Sorcery", "Return target creature card from your graveyard to your hand.\nThreshold — Return that card from your graveyard to the battlefield instead if there are seven or more cards in your graveyard.").spell;
+    expect(stitch.unparsed).toEqual([]);
+    expect(stitch.effects.map(effect => effect.type)).toEqual(["ifCond", "otherwise"]);
+    expect(parse("Creature — Insect", "Whenever a land you control enters, create a 1/1 green Insect creature token. If you control six or more lands, create a token that's a copy of ~ instead.").triggers[0].effects[1].type).toBe("otherwise");
+    expect(parse("Creature — X", "Strange new worlds — ~'s power and toughness are each equal to the number of differently named lands you control.").dynamicPT).toEqual({ q: { kind: "distinctLands" } });
+    expect(parse("Creature — X", "When ~ enters, draw three cards. You may put up to three land cards from your hand onto the battlefield tapped.").triggers[0].effects[1]).toEqual({ type: "handToField", what: "land", count: 3, tapped: true });
+    expect(parse("Creature — X", "Coven — As long as you control three or more creatures with different powers, you may cast creature spells from the top of your library.").topPlay.cond).toEqual({ kind: "coven" });
+    expect(parse("Enchantment", "Whenever a nontoken creature you control enters, if it doesn't have the same name as another creature you control or a creature card in your graveyard, draw a card.").triggers[0].effects[0].cond).toEqual({ kind: "uniqueName" });
+    expect(parse("Instant", "Draw three cards. Then discard two cards unless you discard an artifact card.").spell.effects[1]).toEqual({ type: "discardUnlessArtifact" });
+    expect(parse("Creature — Avatar", "When ~ enters, for each opponent, you may put up to one target creature card from that player's graveyard onto the battlefield under your control.").triggers[0].specs[1]).toMatchObject({ kind: "gyFilter", oppIndex: 1 });
+    expect(parse("Creature — X", "Whenever ~ attacks, return target creature card with mana value X or less from your graveyard to the battlefield, where X is ~'s power.").triggers[0].specs[0].filter.mvMaxQ).toEqual({ kind: "stat", ref: "self", stat: "power" });
+    expect(parse("Creature — X", "{1}, {T}: Put a +1/+1 counter on each creature you control that entered this turn. If you put two or more +1/+1 counters on creatures this way, draw a card.").activated[0].unparsed).toEqual([]);
+    expect(parse("Creature — Giant", "You may have ~ enter as a copy of any creature on the battlefield, except it isn't legendary and it has \"~'s power and toughness are each equal to the number of differently named lands you control.\"").cloneOnEnter).toMatchObject({ mine: false, mods: { dynamicQ: { kind: "distinctLands" } } });
+  });
+
   it("Goad-Sätze", () => {
     expect(parse("Instant", "Goad target creature.").spell.effects).toEqual([{ type: "goad", t: 0 }]);
     expect(parse("Sorcery", "Goad all creatures you don't control.").spell.effects).toEqual([{ type: "goad", all: true }]);

@@ -244,9 +244,9 @@ export function parseCardFilter(text) {
   let rest = text.trim().toLowerCase();
   const filter = {};
   let m;
-  if ((m = rest.match(/^(.+?) with (mana value|power) (\d+) or (less|greater)$/))) {
+  if ((m = rest.match(/^(.+?) with (mana value|power) (\d+|x) or (less|greater)$/))) {
     rest = m[1];
-    filter[`${m[2] === "mana value" ? "mv" : "power"}${m[4] === "less" ? "Max" : "Min"}`] = Number(m[3]);
+    filter[`${m[2] === "mana value" ? "mv" : "power"}${m[4] === "less" ? "Max" : "Min"}`] = m[3] === "x" ? "X" : Number(m[3]);
   }
   const words = rest.replace(/,? and\/or |,? or /g, " | ").replace(/,/g, " ").split(/\s+/).filter(Boolean);
   const TYPES = ["creature", "artifact", "enchantment", "land", "planeswalker", "instant", "sorcery", "battle"];
@@ -277,7 +277,7 @@ function addTarget(specs, phrase) {
   const kind = targetKind(phrase);
   let spec = kind ? { kind } : parseTargetSpec(phrase);
   // „target <Filter> card from your/a graveyard“: Friedhofsziel mit beliebigem Filter
-  const gy = !spec ? String(phrase).toLowerCase().match(/^target (.+?) cards?( with (?:mana value|power) \d+ or (?:less|greater))? (?:from|in) (your|a|an opponent's) graveyard$/) : null;
+  const gy = !spec ? String(phrase).toLowerCase().match(/^target (.+?) cards?( with (?:mana value|power) (?:\d+|x) or (?:less|greater))? (?:from|in) (your|a|an opponent's) graveyard$/) : null;
   if (gy) {
     const filter = parseCardFilter(`${gy[1]}${gy[2] ?? ""}`);
     if (filter) spec = { kind: "gyFilter", zone: gy[3] === "your" ? "you" : gy[3] === "a" ? "any" : "opp", filter };
@@ -383,6 +383,11 @@ function parseSentence(raw, specs) {
       variableTargets -= 1;
     }
     if (inner && usesX(inner)) return attachQuantity(inner, quantity);
+    // „target creature card with mana value X or less …, where X is …“: Filter mit Menge
+    if (inner && specs.slice(mark).some(spec => spec.filter?.mvMax === "X")) {
+      for (let i = mark; i < specs.length; i += 1) if (specs[i].filter?.mvMax === "X") specs[i] = { ...specs[i], filter: { ...specs[i].filter, mvMax: undefined, mvMaxQ: quantity } };
+      return inner;
+    }
     // „up to X target …“: die Höchstzahl der Ziele hängt von der Menge ab
     if (inner && specs.slice(mark).some(spec => spec.limitGroup !== undefined && spec.limitQ === "X")) {
       for (let i = mark; i < specs.length; i += 1) if (specs[i].limitQ === "X") specs[i] = { ...specs[i], limitQ: quantity };
@@ -658,6 +663,19 @@ function parseSentence(raw, specs) {
     const n = num(m[1]);
     return n === null || n === "X" ? null : [{ type: "counters", n, kind: m[2], self: true }];
   }
+  // „for each opponent, you may put up to one target creature card from that player's graveyard onto the battlefield under your control“
+  if ((m = lower.match(/^for each opponent, (?:you may )?(?:put|return) up to one target (.+?) cards? from that player's graveyard (?:onto|to) the battlefield under your control$/))) {
+    const filter = parseCardFilter(m[1]);
+    if (filter) {
+      const effects = [];
+      const mark = specs.length;
+      for (let i = 0; i < MAX_OPPONENT_TARGETS; i += 1) {
+        specs.push({ kind: "gyFilter", zone: "opp", filter, optional: true, limitGroup: mark, oppIndex: i });
+        effects.push({ type: "reanimate", t: specs.length - 1, to: "battlefield", counters: 0, anyGraveyard: true });
+      }
+      return effects;
+    }
+  }
   // „For each opponent, <Verb> up to one target <X> that player controls …“: je Gegner ein optionales Ziel
   if ((m = s.match(/^for each opponent, (.*?)up to one target (.+?) (?:that player|they) controls?(.*)$/i))) {
     const mark = specs.length;
@@ -780,9 +798,9 @@ function parseSentence(raw, specs) {
     return kws.length > 0 ? [{ type: "grantAll", what: m[1] === "artifacts" ? "artifact" : m[1] === "permanents" ? "permanent" : "creature", kws }] : null;
   }
   if ((m = lower.match(/^create that many (tapped )?(treasure|food|clue|gold) tokens?$/))) return [{ type: "namedToken", n: 0, nFromDamage: true, name: m[2][0].toUpperCase() + m[2].slice(1), ...(m[1] ? { tapped: true } : {}) }];
-  if ((m = lower.match(new RegExp(`^put ${N} ([+-]1/[+-]1|[a-z]+) counters? on it$`))) && specs.length === 0) {
+  if ((m = lower.match(new RegExp(`^put ${N} ([+-]1/[+-]1|[a-z]+) counters? on it$`)))) {
     const n = num(m[1]);
-    if (n !== null && n !== "X") return [{ type: "countersLast", n, kind: m[2] }];
+    if (n !== null && n !== "X") return [{ type: "countersLast", n, kind: m[2], ...(specs.length > 0 ? { fallbackT: specs.length - 1 } : {}) }];
   }
   // „Until end of turn, it gains trample, haste, and "Whenever ~ deals combat damage …"“
   if ((m = s.match(/^until end of turn, (it|target creature(?: you control)?) gains ([a-z, ]+?),? and "(.+?)"$/i))) {
@@ -853,7 +871,7 @@ function parseSentence(raw, specs) {
     return [{ type: "reanimate", subject: true, to: "battlefield", counters: 0, ...(m[1] === "its owner's" ? { ownerControl: true } : {}), ...(m[2] ? { tapped: true } : {}), ...(m[3] ? { counterKind: m[3] } : {}) }];
   }
   // Allgemein: „return target <Filter> card from your/a graveyard to your hand / the battlefield (tapped) (with a … counter on it)“
-  if ((m = lower.match(/^(?:you may )?return (target .+? cards?(?: with (?:mana value|power) \d+ or (?:less|greater))? (?:from|in) (?:your|a) graveyard) to (your hand|the battlefield)( tapped)?(?: under your control)?(?: with an? ([a-z0-9+/-]+) counter on it)?$/))) {
+  if ((m = lower.match(/^(?:you may )?return (target .+? cards?(?: with (?:mana value|power) (?:\d+|x) or (?:less|greater))? (?:from|in) (?:your|a) graveyard) to (your hand|the battlefield)( tapped)?(?: under your control)?(?: with an? ([a-z0-9+/-]+) counter on it)?$/))) {
     const t = addTarget(specs, m[1]);
     if (t !== null) {
       const effect = { type: "reanimate", t, to: m[2] === "your hand" ? "hand" : "battlefield", counters: 0, ...(m[3] ? { tapped: true } : {}), ...(m[4] ? { counterKind: m[4] } : {}), ...(specs[t].kind === "gyFilter" && specs[t].zone !== "you" ? { anyGraveyard: true } : /a graveyard/.test(m[1]) ? { anyGraveyard: true } : {}) };
@@ -876,6 +894,29 @@ function parseSentence(raw, specs) {
   if (lower === "you may discard your hand") return [{ type: "may", effects: [{ type: "discardHand", who: { k: "you" } }] }];
   if (lower === "you discard your hand" || lower === "discard your hand") return [{ type: "discardHand", who: { k: "you" } }];
   if ((m = lower.match(/^discover (\d+)$/))) return [{ type: "discover", n: Number(m[1]) }];
+  // „If <Bedingung>, <Effekt> instead“ / „<Effekt> instead if <Bedingung>“: ersetzt den vorigen Satz (siehe parseEffectText)
+  if ((m = s.match(/^if (.+?), (.+) instead$/i)) || (m = s.match(/^(.+) instead if (.+)$/i))) {
+    const [condText, effectText] = /^if /i.test(s) ? [m[1], m[2]] : [m[2], m[1]];
+    const cond = parseCondition(condText, phrase => parseTargetSpec(phrase));
+    const mark = specs.length;
+    const inner = cond ? parseSentence(effectText, specs) : null;
+    if (inner) return [{ type: "insteadIf", cond, effects: inner }];
+    specs.length = mark;
+  }
+  // Fähigkeitswort vor beliebigem Satz („Threshold — Return …“)
+  if ((m = s.match(/^[A-Z][A-Za-z' ]{2,30} — (.+)$/))) {
+    const mark = specs.length;
+    const inner = parseSentence(m[1], specs);
+    if (inner) return inner;
+    specs.length = mark;
+  }
+  if ((m = lower.match(/^return that card from your graveyard to (the battlefield|your hand)$/)) && specs.length > 0) return [{ type: "reanimate", t: specs.length - 1, to: m[1] === "your hand" ? "hand" : "battlefield", counters: 0 }];
+  if (/^(?:then )?discard two cards unless you discard an artifact card$/.test(lower)) return [{ type: "discardUnlessArtifact" }];
+  // „you may cast target instant or sorcery card from your graveyard“ (mit Kosten) – „If that spell would be put into your graveyard, exile it instead“
+  if ((m = lower.match(/^you may cast (target .+? card from your graveyard)$/))) {
+    const t = addTarget(specs, m[1]);
+    if (t !== null) return [{ type: "gyPermit", t }];
+  }
   if (lower === "draw an additional card") return [{ type: "draw", who: { k: "you" }, n: 1 }];
   // „you draw a card and target opponent may draw a card“
   if ((m = lower.match(/^you draw a card and (target opponent|target player) may draw a card$/))) {
@@ -1170,6 +1211,7 @@ function parseSentence(raw, specs) {
     const n = num(m[1]);
     return n === null ? null : [{ type: "may", effects: [{ type: "damage", n, to: { k: "eachCreature" } }] }];
   }
+  if ((m = lower.match(/^you may put up to (two|three|four) (land|creature) cards from your hand onto the battlefield( tapped)?$/))) return [{ type: "handToField", what: m[2], count: COUNT_WORDS[m[1]], tapped: Boolean(m[3]) }];
   if ((m = lower.match(/^you may put an? ((?:creature|land|artifact|enchantment|planeswalker|permanent)(?: or (?:creature|land|artifact|enchantment|planeswalker))?) card(?: with mana value (\d+) or less)? from your hand onto the battlefield( tapped)?$/))) {
     return [{ type: "may", effects: [{ type: "handToField", what: m[1].replace(/ or /g, "|"), tapped: Boolean(m[3]), ...(m[2] ? { mvMax: Number(m[2]) } : {}) }] }];
   }
@@ -1848,6 +1890,7 @@ function parseEffectText(text) {
   for (let i = 0; i < sentences.length; i += 1) sentences[i] = sentences[i].trim();
   while (sentences.length && !sentences.at(-1)) sentences.pop();
   for (let i = sentences.length - 1; i >= 0; i -= 1) if (!sentences[i]) sentences.splice(i, 1);
+  let lastSentence = [];
   for (const sentence of sentences) {
     const tryParts = parts => {
       const mark = specs.length;
@@ -1871,14 +1914,27 @@ function parseEffectText(text) {
       return out;
     };
     const whole = tryParts([sentence]);
+    if (whole && whole.length === 1 && whole[0].type === "insteadIf" && lastSentence.length > 0) {
+      // „… instead“: der vorige Satz gilt nur, wenn die Bedingung nicht erfüllt ist
+      effects.splice(effects.length - lastSentence.length, lastSentence.length);
+      effects.push({ type: "ifCond", cond: whole[0].cond, effects: whole[0].effects }, { type: "otherwise", effects: lastSentence });
+      lastSentence = [];
+      continue;
+    }
     if (whole) {
       effects.push(...whole);
+      lastSentence = whole;
       continue;
     }
     const pieces = sentence.split(/,? then | and /).map(piece => piece.trim()).map((piece, index) => (index > 0 && /^\d+ damage to /i.test(piece) ? `~ deals ${piece}` : piece));
     const split = pieces.length > 1 ? tryParts(pieces) : null;
-    if (split) effects.push(...split);
-    else unparsed.push(sentence);
+    if (split) {
+      effects.push(...split);
+      lastSentence = split;
+    } else {
+      unparsed.push(sentence);
+      lastSentence = [];
+    }
   }
   return { effects, specs, unparsed, summary: summarize({ effects, unparsed, specs }) };
 }
@@ -2133,7 +2189,7 @@ function genericSubjectEvent(condition) {
 const stripPrefix = line =>
   line
     .replace(/^[•*]\s*/, "")
-    .replace(/^(?!(?:I|II|III|IV|V|VI)(?:, (?:I|II|III|IV|V|VI))* —)[A-Z][^—.:{]{0,60}[!.]?\s*[—-]\s*(?=(?:When|Whenever|At|Equip|During|As long as|You may|Once during|Creatures|Other|Each|The second|Spells|Equipped|Enchanted)\b|\{[^}]+\}(?:[^:—]*): )/, "");
+    .replace(/^(?!(?:I|II|III|IV|V|VI)(?:, (?:I|II|III|IV|V|VI))* —)[A-Z][^—.:{]{0,60}[!.]?\s*[—-]\s*(?=(?:When|Whenever|At|Equip|During|As long as|You may|Once during|Creatures|Other|Each|The second|Spells|Equipped|Enchanted)\b|\{[^}]+\}(?:[^:—]*): |~'s )/, "");
 
 /**
  * Zerlegt den Text einer Karte in Zauber-Effekt, Auslöser, aktivierte Fähigkeiten und nicht automatisch behandelbare Hinweise.
@@ -2629,7 +2685,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
     if (clone) {
       const mods = parseCopyExceptions(clone[2]);
       if (mods) {
-        result.cloneOnEnter = { what: clone[1].toLowerCase(), mods, mine: /you control/i.test(line) };
+        result.cloneOnEnter = { what: clone[1].toLowerCase(), mods, mine: /you control/i.test(line.split(/, except /i)[0]) };
         continue;
       }
     }
@@ -2737,6 +2793,12 @@ export function parseCardText({ name, typeLine, oracleText }) {
     const attachPer = line.match(/^(?:equipped|enchanted) creature gets ([+-]\d+)\/([+-]\d+) for each (artifact|creature|land|enchantment) you control\.?$/i);
     if (attachPer) {
       result.attachPer = { p: Number(attachPer[1]), th: Number(attachPer[2]), per: `${attachPer[3].toLowerCase()} you control` };
+      continue;
+    }
+    const ptEach = line.match(/^~'s power and toughness are each equal to (.+?)\.?$/i);
+    const ptQ = ptEach ? parseQuantity(ptEach[1], phrase => parseTargetSpec(phrase)) : null;
+    if (ptQ) {
+      result.dynamicPT = { q: ptQ };
       continue;
     }
     const ownPower = line.match(/^~'s power is equal to the number of (artifacts|creatures|lands) you control\.?$/i);
@@ -2848,7 +2910,9 @@ export function parseCardText({ name, typeLine, oracleText }) {
       result.topLook = true;
       continue;
     }
-    const topPlay = line.match(/^(?:as long as ~ is attached to a creature, )?you may (play lands|cast (.+?)|play lands and cast (.+?)) from the top of your library\.?$/i);
+    const topPlay = line.match(/^(?:as long as (.+?), )?you may (play lands|cast (.+?)|play lands and cast (.+?)) from the top of your library\.?$/i);
+    const topCond = topPlay?.[1] && !/^~ is attached to a creature$/i.test(topPlay[1]) ? parseCondition(topPlay[1], phrase => parseTargetSpec(phrase)) : null;
+    if (topPlay) topPlay.splice(1, 1); // Bedingung herausnehmen, die übrigen Gruppen bleiben wie zuvor
     if (topPlay) {
       const castText = (topPlay[2] ?? topPlay[3] ?? "").toLowerCase();
       let cast = null;
@@ -2861,7 +2925,11 @@ export function parseCardText({ name, typeLine, oracleText }) {
         else if (/ spells$/.test(castText) && words.every(word => /^[a-z]+$/.test(word))) cast = { words };
       }
       if (!castText || cast) {
-        result.topPlay = { lands: /play lands/i.test(topPlay[1]), cast, ...(/^as long as ~ is attached/i.test(line) ? { whileAttached: true } : {}) };
+        if (/^as long as /i.test(line) && !/^as long as ~ is attached/i.test(line) && !topCond) {
+          result.notes.push(line);
+          continue;
+        }
+        result.topPlay = { lands: /play lands/i.test(topPlay[1]), cast, ...(/^as long as ~ is attached/i.test(line) ? { whileAttached: true } : {}), ...(topCond ? { cond: topCond } : {}) };
         continue;
       }
     }

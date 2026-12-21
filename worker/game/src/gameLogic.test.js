@@ -297,6 +297,8 @@ const LIB = [
   ["counterdraw", "Markenzieher", "Creature — Officer", "{G}", 2, { power: "1", toughness: "1" }, "{G}, Remove two +1/+1 counters from among creatures you control: Draw a card."],
   ["valefor", "Schallschwinge", "Sorcery", "{G}", 2, {}, "Each opponent chooses a creature with the greatest mana value among creatures they control. Return those creatures to their owners' hands."],
   ["edgar", "Schrottmeister", "Creature — Artificer", "{G}", 2, { power: "1", toughness: "1" }, "Once during each of your turns, you may cast an artifact spell from your graveyard. If you cast a spell this way, that artifact enters tapped."],
+  ["stitch", "Nahtwerk", "Sorcery", "{G}", 2, {}, "Return target creature card from your graveyard to your hand.\nThreshold — Return that card from your graveyard to the battlefield instead if there are seven or more cards in your graveyard."],
+  ["arex", "Landvermesser", "Creature — Officer", "{G}", 2, { power: "0", toughness: "0" }, "Strange new worlds — Landvermesser's power and toughness are each equal to the number of differently named lands you control."],
 ];
 const facts = new Map();
 
@@ -2052,6 +2054,24 @@ describe("Bedingungen, Modi, X und Cycling", () => {
     expect(game.cards[altar].tapped).toBe(true);
     const second = put(game, "u0", "Ahnenrelikt", "graveyard");
     expect(view(game, "u0").players[0].graveyard.find(c => c.id === second).play?.ok ?? false).toBe(false); // nur einmal pro Zug
+  });
+
+  it("Fokus-Paket H: „instead if“ (Threshold) und Stärke = verschiedene Ländernamen", () => {
+    const { game, random } = started();
+    forest(game, "u0", 2);
+    const bear = put(game, "u0", "Bär", "graveyard");
+    game.players.u0.graveyard = [bear];
+    castAndResolve(game, "u0", "Nahtwerk", random, [bear]);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.hand).toContain(bear); // keine sieben Karten im Friedhof
+    const bear2 = put(game, "u0", "Bär", "graveyard");
+    for (let i = 0; i < 7; i += 1) game.players.u0.graveyard.push(game.players.u0.library.shift());
+    castAndResolve(game, "u0", "Nahtwerk", random, [bear2]);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.battlefield).toContain(bear2);
+    const arex = put(game, "u0", "Landvermesser", "battlefield");
+    put(game, "u0", "Rücklauf", "battlefield");
+    expect(view(game, "u0").players[0].battlefield.find(c => c.id === arex).power).toBe(2); // Forest + Rücklauf
   });
 
   it("„For each opponent, create …“", () => {

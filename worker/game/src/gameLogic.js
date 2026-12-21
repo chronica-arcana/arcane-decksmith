@@ -317,6 +317,7 @@ const bonus = card => counterOf(card, "+1/+1") - counterOf(card, "-1/-1");
 const dynamicBase = (game, card, toughness = false) => {
   const rule = defOf(game, card).rules?.dynamicPT;
   if (toughness && rule?.powerOnly) return 0;
+  if (rule?.q) return evalQuantity(game, { controller: card.owner, source: card.id, targets: [] }, rule.q); // „power and toughness are each equal to <Menge>“
   return rule ? perCount(game, { controller: card.owner, source: card.id }, rule.per) * (rule.mult ?? 1) : 0;
 };
 /** Gesetzte Basis-Stärke („has base power and toughness N/N“): Effekt bis Zugende, dauerhaft oder durch Ausrüstung/Aura (zuletzt gesetzt gewinnt). */
@@ -1906,8 +1907,14 @@ function validTargets(game, spec, controller, src = { colors: [], id: null }, { 
     case "gyAny": return [...game.players[controller].graveyard];
     case "gyAnyPlayer": return game.seats.flatMap(id => game.players[id].graveyard);
     case "gyFilter": {
-      const pool = spec.zone === "you" ? game.players[controller].graveyard : game.seats.filter(id => spec.zone === "any" || id !== controller).flatMap(id => game.players[id].graveyard);
-      return pool.filter(id => cardFilterOk(defOf(game, game.cards[id]), spec.filter));
+      let pool = spec.zone === "you" ? game.players[controller].graveyard : game.seats.filter(id => spec.zone === "any" || id !== controller).flatMap(id => game.players[id].graveyard);
+      if (spec.oppIndex !== undefined) {
+        const start = game.seats.indexOf(controller);
+        const opponents = [...game.seats.slice(start + 1), ...game.seats.slice(0, start)].filter(id => !game.players[id].eliminated);
+        pool = game.players[opponents[spec.oppIndex]]?.graveyard ?? [];
+      }
+      const filter = spec.filter.mvMaxQ ? { ...spec.filter, mvMax: evalQuantity(game, { controller, source: src?.id ?? null, targets: [] }, spec.filter.mvMaxQ) } : spec.filter;
+      return pool.filter(id => cardFilterOk(defOf(game, game.cards[id]), filter));
     }
     case "gyLandAny": return game.seats.flatMap(id => game.players[id].graveyard).filter(id => defOf(game, game.cards[id]).types.land);
     case "gyInstSorcAny": return game.seats.flatMap(id => game.players[id].graveyard).filter(id => defOf(game, game.cards[id]).types.instant || defOf(game, game.cards[id]).types.sorcery);
@@ -1996,7 +2003,8 @@ function copyDef(base, mods = {}) {
     types: { ...base.types, ...(mods.nonlegendary ? { legendary: false } : {}), ...(mods.legendary ? { legendary: true } : {}), ...(mods.artifact ? { artifact: true } : {}) },
     ...(mods.power !== undefined ? { power: mods.power, toughness: mods.toughness, powerText: String(mods.power), toughnessText: String(mods.toughness) } : {}),
     ...(mods.color ? { manaCost: `{${mods.color}}` } : {}),
-    keywords: [...new Set([...(base.keywords ?? []), ...(mods.kws ?? [])])]
+    keywords: [...new Set([...(base.keywords ?? []), ...(mods.kws ?? [])])],
+    ...(mods.dynamicQ ? { power: 0, toughness: 0, rules: { ...(base.rules ?? {}), dynamicPT: { q: mods.dynamicQ } } } : {})
   };
 }
 
@@ -2755,6 +2763,12 @@ function evalCondition(game, ctx, cond) {
     (cond.kind === "castFromExile" && Boolean(ctx.castInfo?.fromExile)) ||
     (cond.kind === "castInMain" && Boolean(ctx.castInfo?.inMain)) ||
     (cond.kind === "gyLeftThisTurn" && controller.gyLeftTurn === game.turn.number) ||
+    (cond.kind === "coven" && new Set(mine.filter(card => defOf(game, card).types.creature).map(card => powerOf(game, card))).size >= 3) ||
+    (cond.kind === "uniqueName" && ctx.subjectCard && game.cards[ctx.subjectCard] && (() => {
+      const own = defOf(game, game.cards[ctx.subjectCard]).name;
+      return !mine.some(card => card.id !== ctx.subjectCard && defOf(game, card).types.creature && defOf(game, card).name === own) && !controller.graveyard.some(id => defOf(game, game.cards[id]).types.creature && defOf(game, game.cards[id]).name === own);
+    })()) ||
+    (cond.kind === "countersPlaced" && (ctx.countersPlaced ?? 0) >= cond.n) ||
     (cond.kind === "notSubjectTurn" && ctx.subject && game.turn.active !== ctx.subject) ||
     (cond.kind === "subjectMoreLands" && ctx.subject && game.players[ctx.subject] && game.players[ctx.subject].battlefield.filter(id => defOf(game, game.cards[id]).types.land).length > controller.battlefield.filter(id => defOf(game, game.cards[id]).types.land).length) ||
     (cond.kind === "selfPower" && sourceCard && powerOf(game, sourceCard) >= cond.n) ||
@@ -3333,7 +3347,8 @@ function runEffect(game, rawEffect, ctx, rest) {
       addLog(game, `${controller.name}: Aller Schaden an dir wird in diesem Zug verhindert (${name}).`);
       return false;
     case "countersLast": {
-      for (const id of lastCards(ctx)) {
+      const last = lastCards(ctx);
+      for (const id of last.length > 0 ? last : effect.fallbackT !== undefined ? [ctx.targets[effect.fallbackT]].filter(Boolean) : []) {
         const card = game.cards[id];
         if (!card || !onBattlefield(game, id)) continue;
         card.counters[effect.kind] = Math.min(MAX_COUNTERS, (card.counters[effect.kind] ?? 0) + counterAmount(game, card, effect.kind, effect.n));
@@ -3415,6 +3430,7 @@ function runEffect(game, rawEffect, ctx, rest) {
       });
       for (const id of hits) {
         const c = game.cards[id];
+        ctx.countersPlaced = (ctx.countersPlaced ?? 0) + counterAmount(game, c, effect.kind, effect.n);
         c.counters[effect.kind] = Math.min(MAX_COUNTERS, (c.counters[effect.kind] ?? 0) + counterAmount(game, c, effect.kind, effect.n));
         fireCountersPut(game, c, effect.kind);
         c.counterTurn = game.turn.number;
@@ -3999,7 +4015,8 @@ function runEffect(game, rawEffect, ctx, rest) {
       return false;
     }
     case "freeCastExile": {
-      for (const card of Object.values(game.cards)) if (card.freeCast?.group === ctx.freeGroup) card.freeCast.exileAfter = true;
+      for (const card of Object.values(game.cards)) if (ctx.freeGroup && card.freeCast?.group === ctx.freeGroup) card.freeCast.exileAfter = true;
+      if (ctx.lastPermit && game.cards[ctx.lastPermit]?.gyPermit) game.cards[ctx.lastPermit].gyPermit.exileAfter = true;
       return false;
     }
     case "copyOf": {
@@ -4108,6 +4125,29 @@ function runEffect(game, rawEffect, ctx, rest) {
       sourceCard.exileEnd = true;
       addLog(game, `${nameOf(game, sourceCard.id)} kehrt mit Unearth zurück (Eile, am Zugende ins Exil).`);
       return false;
+    }
+    case "gyPermit": {
+      const card = targetCard;
+      if (card && controller.graveyard.includes(card.id)) {
+        card.gyPermit = { by: ctx.controller, turn: game.turn.number, exileAfter: Boolean(effect.exileAfter) };
+        ctx.lastPermit = card.id;
+        addLog(game, `${controller.name} darf ${nameOf(game, card.id)} in diesem Zug aus dem Friedhof wirken (${name}).`);
+      }
+      return false;
+    }
+    case "discardUnlessArtifact": {
+      if (controller.hand.length === 0) return false;
+      return openChoice(game, {
+        userId: ctx.controller,
+        kind: "cards",
+        prompt: `Wirf zwei Karten ab – oder eine Artefaktkarte (${name}).`,
+        options: [...controller.hand],
+        min: 1,
+        max: Math.min(2, controller.hand.length),
+        step: { type: "discardUnlessArtifact" },
+        queue: rest,
+        ctx
+      });
     }
     case "chooseEach": {
       ctx.chosenIds = [];
@@ -4339,7 +4379,8 @@ function runEffect(game, rawEffect, ctx, rest) {
         prompt: `Wähle ${effect.what === "land" ? "ein Land" : "eine Karte"} aus deiner Hand, die aufs Schlachtfeld kommt (${name}).`,
         options,
         min: 1,
-        max: 1,
+        max: Math.min(effect.count ?? 1, options.length),
+        ...(effect.count ? { min: 0 } : {}),
         step: { type: "handField", tapped: effect.tapped },
         queue: rest,
         ctx
@@ -4663,6 +4704,10 @@ function chooseAction(game, userId, action, random, now) {
     const typeOf = id => (String(defOf(game, game.cards[id]).typeLine).match(/\b(Plains|Island|Swamp|Mountain|Forest|Wastes)\b/) ?? [])[1];
     if (typeOf(ids[0]) !== typeOf(ids[1])) return fail("Die beiden Länder müssen einen gemeinsamen Landtyp teilen.");
   }
+  if (choice.step?.type === "discardUnlessArtifact") {
+    const artifact = ids.length === 1 && defOf(game, game.cards[ids[0]]).types.artifact;
+    if (!artifact && ids.length < choice.max) return fail("Wirf zwei Karten ab oder eine Artefaktkarte.");
+  }
   game.choice = null;
   const player = game.players[userId];
   const step = choice.step;
@@ -4847,6 +4892,15 @@ function chooseAction(game, userId, action, random, now) {
     case "chooseOneFor":
       if (ctx && ids[0]) ctx.chosenIds = [...(ctx.chosenIds ?? []), ids[0]];
       break;
+    case "discardUnlessArtifact": {
+      for (const id of ids) {
+        player.hand.splice(player.hand.indexOf(id), 1);
+        player.graveyard.push(id);
+      }
+      addLog(game, `${player.name} wirft ab: ${ids.map(id => nameOf(game, id)).join(", ")}.`);
+      fireDiscards(game, ids);
+      break;
+    }
     case "mayAs": {
       const orig = ctx.origController ?? ctx.controller;
       if (ids[0] === "yes") {
@@ -5004,6 +5058,7 @@ function topPlayOk(game, userId, card, zone) {
     const rule = defOf(game, source).rules?.topPlay;
     if (!rule) return false;
     if (rule.whileAttached && !source.attachedTo) return false;
+    if (rule.cond && !evalCondition(game, { controller: userId, source: source.id, targets: [] }, rule.cond)) return false;
     if (def.types.land) return rule.lands;
     if (!rule.cast) return false;
     if (rule.cast.words && !rule.cast.words.some(word => (word in def.types ? def.types[word] : hasSubtype(def, word)))) return false;
@@ -5027,6 +5082,7 @@ function gyCastOk(game, userId, card, zone) {
   if (zone !== "graveyard") return false;
   const rule = defOf(game, card).rules?.gyCast;
   if (rule && (!rule.cond || evalCondition(game, { controller: userId, source: card.id, targets: [] }, rule.cond))) return true;
+  if (card.gyPermit && card.gyPermit.by === userId && card.gyPermit.turn === game.turn.number) return true; // „you may cast target … card from your graveyard“
   return Boolean(gyOncePermission(game, userId, card));
 }
 
@@ -5849,7 +5905,7 @@ function castAction(game, userId, action) {
   found.card.revealed = false;
   const greatestPower = player.battlefield.reduce((max, id) => (defOf(game, game.cards[id]).types.creature ? Math.max(max, powerOf(game, game.cards[id])) : max), 0);
   found.card.faceDown = false;
-  game.stack.push({ sid: newId(game, "s"), kind: "spell", controller: userId, cardId: found.card.id, x, flashback, mode, targets: specs.length > 0 ? action.targets : [], greatestPower, fromExile: found.zone === "exile", inMain: mainPhase, ...(gyOnce?.entersTapped ? { entersTapped: true } : {}), evoked, ...(overloaded ? { overloaded: true } : {}), ...(modeList ? { modeList } : {}), ...(freeInfo?.exileAfter ? { exileAfter: true } : {}), ...(mutating ? { mutate: action.mutate, over: action.over !== false } : {}) });
+  game.stack.push({ sid: newId(game, "s"), kind: "spell", controller: userId, cardId: found.card.id, x, flashback, mode, targets: specs.length > 0 ? action.targets : [], greatestPower, fromExile: found.zone === "exile", inMain: mainPhase, ...(gyOnce?.entersTapped ? { entersTapped: true } : {}), evoked, ...(overloaded ? { overloaded: true } : {}), ...(modeList ? { modeList } : {}), ...(freeInfo?.exileAfter || (found.zone === "graveyard" && found.card.gyPermit?.exileAfter) ? { exileAfter: true } : {}), ...(mutating ? { mutate: action.mutate, over: action.over !== false } : {}) });
   if (gyOnce) player.gyOnceTurn = game.turn.number;
   game.priority = userId;
   game.passed = [];

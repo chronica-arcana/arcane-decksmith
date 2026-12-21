@@ -121,6 +121,7 @@ const countOf = word => (/^\d+$/.test(word) ? Number(word) : COUNT[word] ?? null
 export function parseCondition(text, parseSpec) {
   const t = String(text ?? "").toLowerCase().trim();
   let m;
+  if (/^you control three or more creatures with different powers$/.test(t)) return { kind: "coven" };
   if ((m = t.match(/^you control (a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|\d+)(?: or more)? (.+)$/)) && !/^(commander|your commander)$/.test(m[2])) {
     const n = countOf(m[1]);
     const spec = parseSpec(`target ${singular(m[2].replace(/ other than ~$/, ""))}`);
@@ -148,6 +149,8 @@ export function parseCondition(text, parseSpec) {
   if (/^its power is less than ~'s power$/.test(t)) return { kind: "subjectPower", op: "lt" };
   if (/^that player controls more lands than you$/.test(t)) return { kind: "subjectMoreLands" };
   if (/^it isn't that player's turn$/.test(t)) return { kind: "notSubjectTurn" };
+  if (/^it doesn't have the same name as another creature you control or a creature card in your graveyard$/.test(t)) return { kind: "uniqueName" };
+  if ((m = t.match(/^you put (two|three|\d+) or more \+1\/\+1 counters on creatures this way$/))) return { kind: "countersPlaced", n: /^\d+$/.test(m[1]) ? Number(m[1]) : { two: 2, three: 3 }[m[1]] };
   if (/^it has greater power than ~$/.test(t)) return { kind: "subjectPower", op: "gt" };
   if ((m = t.match(/^(?:~|it) has power (\d+) or greater$/)) || (m = t.match(/^~'s power is (\d+) or greater$/))) return { kind: "selfPower", n: Number(m[1]) };
   if ((m = t.match(/^(?:the exiled card's|its|that card's) mana value is (\d+) or greater$/))) return { kind: "quantityAtLeast", n: Number(m[1]), q: { kind: "stat", ref: "it", stat: "mv" } };
@@ -183,6 +186,11 @@ export function parseCopyExceptions(text) {
     let m;
     if (/^(?:it|they) (?:isn't|aren't) legendary$/.test(part)) mods.nonlegendary = true;
     else if (/^its name is ~$/.test(part)) mods.keepName = true;
+    else if ((m = part.match(/^it has "~'s power and toughness are each equal to (.+?)\.?"$/))) {
+      const q = parseQuantity(m[1], () => null);
+      if (!q) return null;
+      mods.dynamicQ = q;
+    }
     else if ((m = part.match(/^it (?:has|gains) (?:([a-z ]+?) and )?this ability$/)) && (!m[1] || KEYWORD_WORDS.includes(m[1]))) {
       mods.keepAbility = true;
       if (m[1]) mods.kws.push(m[1]);
