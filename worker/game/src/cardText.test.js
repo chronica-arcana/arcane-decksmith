@@ -409,6 +409,16 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(arm.attach.grants).toEqual(["block-min-power:3"]);
   });
 
+  it("„Each player/opponent may …“ mit Folgesätzen", () => {
+    expect(parse("Sorcery", "Each player may discard their hand and draw five cards.").spell.effects).toEqual([{ type: "eachMay", who: { k: "each" }, effects: [{ type: "discardHand", who: { k: "you" } }, { type: "draw", who: { k: "you" }, n: 5 }] }]);
+    const tribute = parse("Sorcery", "Each opponent may sacrifice a nontoken creature of their choice. Each opponent who doesn't loses 2 life.").spell;
+    expect(tribute.unparsed).toEqual([]);
+    expect(tribute.effects[1]).toMatchObject({ type: "forEachMay", did: false, effects: [{ type: "life", n: -2 }] });
+    const tempt = parse("Sorcery", "Each opponent may create X 1/1 red Elemental creature tokens with haste. For each opponent who does, create X 1/1 red Elemental creature tokens with haste.").spell;
+    expect(tempt.effects[1]).toMatchObject({ type: "repeatPerMay", did: true, effects: [{ type: "token", name: "Elemental" }] });
+    expect(parse("Sorcery", "Each player may discard a card. Each player who discarded a card this way draws a card.").spell.unparsed).toEqual([]);
+  });
+
   it("Goad-Sätze", () => {
     expect(parse("Instant", "Goad target creature.").spell.effects).toEqual([{ type: "goad", t: 0 }]);
     expect(parse("Sorcery", "Goad all creatures you don't control.").spell.effects).toEqual([{ type: "goad", all: true }]);

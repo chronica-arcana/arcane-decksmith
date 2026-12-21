@@ -280,6 +280,8 @@ const LIB = [
   ["voq", "Grabklon", "Creature — Shapeshifter", "{G}", 2, { power: "0", toughness: "0" }, "You may have Grabklon enter as a copy of a creature card in a graveyard, except it's a Klingon Spy in addition to its other types and it has menace."],
   ["basejump", "Höhensprung", "Instant", "{G}", 2, {}, "Put a flying counter on target creature you control. Until end of turn, it has base power and toughness 5/5."],
   ["basearm", "Abrissarm", "Artifact — Equipment", "{1}", 2, {}, "Equipped creature has base power and toughness 7/7 and can't be blocked by creatures with power 2 or less.\nEquip {1}"],
+  ["snort", "Neuanfang", "Sorcery", "{G}", 2, {}, "Each player may discard their hand and draw five cards."],
+  ["tribute", "Tributforderung", "Sorcery", "{G}", 2, {}, "Each opponent may sacrifice a nontoken creature of their choice. Each opponent who doesn't loses 2 life."],
 ];
 const facts = new Map();
 
@@ -1827,6 +1829,40 @@ describe("Bedingungen, Modi, X und Cycling", () => {
     expect([stat().power, stat().toughness]).toEqual([8, 8]); // Basis 7/7 plus Marke
     game.cards[bear].counters.flying = 0;
     expect(cannotBlockReason(game, game.cards[bear], game.cards[put(game, "u1", "Bär", "battlefield")])).toMatch(/schwach/);
+  });
+
+  it("„Each player may …“: jeder entscheidet selbst, Folgesatz „Each opponent who doesn't …“ (3 Spieler)", () => {
+    const { game, random } = started("standard", 3);
+    forest(game, "u0", 2);
+    const id = put(game, "u0", "Neuanfang", "hand", { only: "library" });
+    game.players.u1.hand = game.players.u1.hand.slice(0, 2);
+    const u1Hand = [...game.players.u1.hand];
+    expect(act(game, "u0", { type: "cast", id }, random).ok).toBe(true);
+    for (let i = 0; i < 6 && game.stack.length > 0 && !game.choice; i += 1) act(game, game.priority, { type: "pass" }, random);
+    const answers = { u0: "yes", u1: "no", u2: "yes" };
+    const asked = [];
+    for (let i = 0; i < 6 && game.choice?.step?.type === "mayAs"; i += 1) {
+      asked.push(game.choice.userId);
+      act(game, game.choice.userId, { type: "choose", ids: [answers[game.choice.userId]] }, random);
+    }
+    expect(asked).toEqual(["u0", "u1", "u2"]);
+    expect(game.players.u0.hand).toHaveLength(5);
+    expect(game.players.u2.hand).toHaveLength(5);
+    expect(game.players.u1.hand).toEqual(u1Hand); // abgelehnt: Hand bleibt
+
+    const bear1 = put(game, "u1", "Bär", "battlefield");
+    put(game, "u2", "Bär", "battlefield");
+    const life1 = game.players.u1.life;
+    const life2 = game.players.u2.life;
+    castAndResolve(game, "u0", "Tributforderung", random);
+    for (let i = 0; i < 8 && (game.choice || game.stack.length > 0); i += 1) {
+      if (game.choice?.step?.type === "mayAs") act(game, game.choice.userId, { type: "choose", ids: [game.choice.userId === "u1" ? "yes" : "no"] }, random);
+      else if (game.choice) act(game, game.choice.userId, { type: "choose", ids: [game.choice.options[0]] }, random);
+      else act(game, game.priority, { type: "pass" }, random);
+    }
+    expect(game.players.u1.graveyard).toContain(bear1);
+    expect(game.players.u1.life).toBe(life1);
+    expect(game.players.u2.life).toBe(life2 - 2);
   });
 
   it("„For each opponent, create …“", () => {

@@ -741,6 +741,31 @@ function parseSentence(raw, specs) {
   if (lower === "look at the top card of your library") return [{ type: "noop" }];
   if ((m = lower.match(/^if it's a land card, you may put it onto the battlefield( tapped)?$/))) return [{ type: "topLandMay", tapped: Boolean(m[1]) }];
   if (lower === "you may discard your hand") return [{ type: "may", effects: [{ type: "discardHand", who: { k: "you" } }] }];
+  if (lower === "you discard your hand") return [{ type: "discardHand", who: { k: "you" } }];
+  // „Each player/opponent may <Aktion>“: jeder entscheidet selbst; die Aktion läuft für ihn (aus seiner Sicht)
+  if ((m = lower.match(/^(each player|each opponent|each other player) may (.+)$/))) {
+    const own = s.replace(/^.*? may /i, "").replace(/\btheir\b/gi, "your").replace(/\bthey\b/gi, "you").replace(/\bthem\b/gi, "you");
+    const inner = parseEffectText(`You ${own}`);
+    if (inner.unparsed.length === 0 && inner.specs.length === 0 && inner.effects.length > 0) {
+      return [{ type: "eachMay", who: { k: m[1] === "each player" ? "each" : "eachOpp" }, effects: inner.effects }];
+    }
+  }
+  // Folgesätze: „Each player who discarded … this way draws a card“, „Each opponent who doesn't loses 2 life“
+  if ((m = lower.match(/^each (player|opponent) who (does|doesn't|did|didn't|discarded [a-z ]+? this way|[a-z]+ed [a-z ]+? this way) (.+)$/))) {
+    const didIt = !/n't$/.test(m[2]);
+    const verb = m[3].replace(/^(\w+?)(e?s)\b/, (whole, stem, suffix) => (/^(?:loses|draws|gains|discards|sacrifices|creates|mills|exiles|returns|puts|takes|gets)$/.test(whole) ? whole.replace(/s$/, "") : whole));
+    const inner = parseEffectText(`You ${verb.replace(/\btheir\b/g, "your")}`);
+    if (inner.unparsed.length === 0 && inner.specs.length === 0 && inner.effects.length > 0 && !JSON.stringify(inner.effects).match(/perQ|xRef/)) {
+      return [{ type: "forEachMay", did: didIt, opponentsOnly: m[1] === "opponent", effects: inner.effects }];
+    }
+  }
+  // „For each opponent who does, create …“: der Wirkende erhält den Effekt je zustimmendem Gegner
+  if ((m = lower.match(/^for each (player|opponent) who (does|doesn't|did|didn't), (.+)$/))) {
+    const inner = parseEffectText(s.replace(/^for each (?:player|opponent) who [a-z']+, /i, ""));
+    if (inner.unparsed.length === 0 && inner.specs.length === 0 && inner.effects.length > 0) {
+      return [{ type: "repeatPerMay", did: !/n't$/.test(m[2]), opponentsOnly: m[1] === "opponent", effects: inner.effects }];
+    }
+  }
   if (lower === "if you do, draw a card for each card discarded this way") return [{ type: "ifDid", effects: [{ type: "draw", who: { k: "you" }, n: 0, nFrom: { discarded: true } }] }];
   if ((m = lower.match(/^attach (up to one )?(target equipment you control) to (target [a-z]+ you control)$/))) {
     const gear = addTarget(specs, m[2]);
@@ -907,7 +932,7 @@ function parseSentence(raw, specs) {
     const t = addTarget(specs, m[1]);
     return t === null ? null : [{ type: "grantKw", kws, t }];
   }
-  if ((m = lower.match(new RegExp(`^${WHO} sacrifices? (?:a|an|one) (nontoken )?(creature|artifact|enchantment|land|permanent|nonland permanent)(?: of (?:their|that player's) choice)?$`)))) {
+  if ((m = lower.match(new RegExp(`^${WHO} sacrifices? (?:a|an|one) (nontoken )?(creature|artifact|enchantment|land|permanent|nonland permanent)(?: of (?:their|that player's|your) choice)?$`)))) {
     const who = parseWho(m[1], specs);
     return who ? [{ type: "sacrifice", who, what: m[3] === "nonland permanent" ? "nonland" : m[3], ...(m[2] ? { nontoken: true } : {}) }] : null;
   }
@@ -1377,6 +1402,9 @@ function describeBase(effect) {
     case "goad": return effect.all ? "Stachelt alle gegnerischen Kreaturen auf." : "Stachelt die Kreatur auf (muss angreifen, nicht dich).";
     case "setBase": return `Basis-Stärke ${effect.p}/${effect.th}${effect.eot ? " bis zum Zugende" : ""}.`;
     case "becomeCopy": return `Wird ${effect.until === "eot" ? "bis zum Zugende " : ""}zur Kopie${effect.mods?.keepName ? " (Name bleibt)" : ""}.`;
+    case "eachMay": return `${effect.who.k === "each" ? "Jeder Spieler" : "Jeder Gegner"} darf: ${effect.effects.map(describeBase).filter(Boolean).join(" ")}`;
+    case "forEachMay": return `Wer ${effect.did ? "zugestimmt" : "abgelehnt"} hat: ${effect.effects.map(describeBase).filter(Boolean).join(" ")}`;
+    case "repeatPerMay": return `Je ${effect.did ? "zustimmendem" : "ablehnendem"} ${effect.opponentsOnly ? "Gegner" : "Spieler"}: ${effect.effects.map(describeBase).filter(Boolean).join(" ")}`;
     case "countersEach": return `${effect.n}× ${effect.kind}-Marker auf jedes passende Permanent.`;
     case "countersAll": return `${effect.n}× ${effect.kind}-Marker auf jede ${effect.other ? "andere " : ""}eigene Kreatur.`;
     case "digUntil": return "Deckt Karten auf, bis eine Kreatur erscheint; sie kommt auf die Hand, der Rest unter die Bibliothek.";

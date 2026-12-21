@@ -2559,6 +2559,14 @@ function openTriggerTarget(game, controller, base, picked, sourceName, text) {
 }
 
 /** Führt Effekte aus. Gibt `true` zurück, wenn eine Auswahl geöffnet wurde (der Rest wartet in `choice.queue`). */
+/** Führt eingeschobene Effekte aus; öffnet einer eine Auswahl, warten die übrigen samt `rest` in deren Warteschlange. */
+function runSequence(game, sequence, ctx, rest) {
+  for (let i = 0; i < sequence.length; i += 1) {
+    if (runEffect(game, sequence[i], ctx, [...sequence.slice(i + 1), ...rest])) return true;
+  }
+  return false;
+}
+
 function runEffects(game, effects, ctx) {
   for (let i = 0; i < effects.length; i += 1) {
     if (runEffect(game, effects[i], ctx, effects.slice(i + 1))) return true;
@@ -2888,6 +2896,46 @@ function runEffect(game, rawEffect, ctx, rest) {
         queue: rest,
         ctx
       });
+    }
+    case "eachMay": {
+      // „Each player/opponent may …“: nacheinander in Zugreihenfolge, beginnend beim Wirkenden
+      ctx.origController = ctx.origController ?? ctx.controller;
+      ctx.mayYes = [];
+      ctx.mayNo = [];
+      const seats = game.seats;
+      const start = seats.indexOf(ctx.origController);
+      const order = [...seats.slice(start), ...seats.slice(0, start)].filter(id => !game.players[id].eliminated && (effect.who.k === "each" || id !== ctx.origController));
+      return runSequence(game, order.map(player => ({ type: "mayAs", player, effects: effect.effects })), ctx, rest);
+    }
+    case "mayAs": {
+      const text = effect.effects.map(item => describeEffectText(item)).filter(Boolean).join(" ");
+      return openChoice(game, {
+        userId: effect.player,
+        kind: "yesno",
+        prompt: `${name}: ${text || "Optionalen Effekt ausführen?"}`,
+        options: ["yes", "no"],
+        labels: { yes: "Ja", no: "Nein" },
+        min: 1,
+        max: 1,
+        step: { type: "mayAs", player: effect.player, effects: effect.effects },
+        queue: rest,
+        ctx
+      });
+    }
+    case "setActor":
+      ctx.controller = effect.player;
+      return false;
+    case "forEachMay": {
+      const orig = ctx.origController ?? ctx.controller;
+      const list = (effect.did ? ctx.mayYes : ctx.mayNo) ?? [];
+      const players = list.filter(id => !effect.opponentsOnly || id !== orig);
+      const queue = players.flatMap(player => [{ type: "setActor", player }, ...effect.effects, { type: "setActor", player: orig }]);
+      return runSequence(game, queue, ctx, rest);
+    }
+    case "repeatPerMay": {
+      const orig = ctx.origController ?? ctx.controller;
+      const list = ((effect.did ? ctx.mayYes : ctx.mayNo) ?? []).filter(id => !effect.opponentsOnly || id !== orig);
+      return runSequence(game, list.flatMap(() => effect.effects), ctx, rest);
     }
     case "ifDid": {
       if (!ctx.didMay) return false;
@@ -4448,6 +4496,14 @@ function chooseAction(game, userId, action, random, now) {
       ctx.didMay = ids[0] === "yes";
       if (ctx.didMay) choice.queue = [...step.effects, ...choice.queue];
       break;
+    case "mayAs": {
+      const orig = ctx.origController ?? ctx.controller;
+      if (ids[0] === "yes") {
+        ctx.mayYes = [...(ctx.mayYes ?? []), step.player];
+        choice.queue = [{ type: "setActor", player: step.player }, ...step.effects, { type: "setActor", player: orig }, ...choice.queue];
+      } else ctx.mayNo = [...(ctx.mayNo ?? []), step.player];
+      break;
+    }
     case "sacrificeOne": {
       const card = game.cards[ids[0]];
       if (ctx && card) {

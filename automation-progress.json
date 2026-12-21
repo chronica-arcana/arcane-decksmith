@@ -1,9 +1,9 @@
 {
-  "measuredAt": "2026-12-21T07:57:33.251Z",
+  "measuredAt": "2026-12-21T08:00:22.540Z",
   "focus": {
     "cards": 545,
-    "automated": 349,
-    "rate": 64,
+    "automated": 350,
+    "rate": 64.2,
     "decks": [
       {
         "name": "FIC Counter Blitz (FINAL FANTASY X)",
@@ -15,7 +15,7 @@
       },
       {
         "name": "FIC Revival Trance (FINAL FANTASY VI)",
-        "rate": 66
+        "rate": 67
       },
       {
         "name": "FIC Scions & Spellcraft (FINAL FANTASY XIV)",
@@ -41,7 +41,7 @@
   },
   "all": {
     "cards": 2006,
-    "automated": 959,
-    "rate": 47.8
+    "automated": 960,
+    "rate": 47.9
   }
 }
