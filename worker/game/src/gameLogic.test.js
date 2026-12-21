@@ -295,6 +295,8 @@ const LIB = [
   ["shelinda", "Wachsende Priesterin", "Creature — Cleric", "{G}", 2, { power: "3", toughness: "3" }, "Whenever another creature you control enters, put a +1/+1 counter on that creature if its power is less than Wachsende Priesterin's power. Otherwise, put a +1/+1 counter on Wachsende Priesterin."],
   ["tyrant", "Artefaktschlund", "Creature — Dragon", "{G}", 2, { power: "1", toughness: "1" }, "At the beginning of your upkeep, if you control two or more artifacts, you win the game."],
   ["counterdraw", "Markenzieher", "Creature — Officer", "{G}", 2, { power: "1", toughness: "1" }, "{G}, Remove two +1/+1 counters from among creatures you control: Draw a card."],
+  ["valefor", "Schallschwinge", "Sorcery", "{G}", 2, {}, "Each opponent chooses a creature with the greatest mana value among creatures they control. Return those creatures to their owners' hands."],
+  ["edgar", "Schrottmeister", "Creature — Artificer", "{G}", 2, { power: "1", toughness: "1" }, "Once during each of your turns, you may cast an artifact spell from your graveyard. If you cast a spell this way, that artifact enters tapped."],
 ];
 const facts = new Map();
 
@@ -2028,6 +2030,28 @@ describe("Bedingungen, Modi, X und Cycling", () => {
     expect(game.cards[bear].counters["+1/+1"] ?? 0).toBe(0);
     for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
     expect(game.players.u0.hand.length).toBe(hand + 1);
+  });
+
+  it("Fokus-Paket G: Gegner wählt die Kreatur mit größtem Manawert; Artefakt einmal pro Zug aus dem Friedhof (getappt)", () => {
+    const { game, random } = started();
+    forest(game, "u0", 4);
+    const small = put(game, "u1", "Bär", "battlefield");
+    const big = put(game, "u1", "Schleier", "battlefield"); // Hexproof: keine Zielwahl, wird trotzdem gewählt
+    game.defs[game.cards[big].def] = { ...game.defs[game.cards[big].def], manaValue: 5 };
+    castAndResolve(game, "u0", "Schallschwinge", random);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u1.hand).toContain(big);
+    expect(game.players.u1.battlefield).toContain(small);
+
+    put(game, "u0", "Schrottmeister", "battlefield");
+    const altar = put(game, "u0", "Mahlstein", "graveyard");
+    const card = () => view(game, "u0").players[0].graveyard.find(c => c.id === altar);
+    expect(card().play.ok).toBe(true);
+    expect(act(game, "u0", { type: "cast", id: altar }, random).ok).toBe(true);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.cards[altar].tapped).toBe(true);
+    const second = put(game, "u0", "Ahnenrelikt", "graveyard");
+    expect(view(game, "u0").players[0].graveyard.find(c => c.id === second).play?.ok ?? false).toBe(false); // nur einmal pro Zug
   });
 
   it("„For each opponent, create …“", () => {

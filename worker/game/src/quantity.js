@@ -147,6 +147,7 @@ export function parseCondition(text, parseSpec) {
   if ((m = t.match(/^an? (non)?([a-z]+) card was (discarded|milled) this way$/))) return { kind: m[3] === "discarded" ? "discardedType" : "milledType", type: m[2], ...(m[1] ? { non: true } : {}) };
   if (/^its power is less than ~'s power$/.test(t)) return { kind: "subjectPower", op: "lt" };
   if (/^that player controls more lands than you$/.test(t)) return { kind: "subjectMoreLands" };
+  if (/^it isn't that player's turn$/.test(t)) return { kind: "notSubjectTurn" };
   if (/^it has greater power than ~$/.test(t)) return { kind: "subjectPower", op: "gt" };
   if ((m = t.match(/^(?:~|it) has power (\d+) or greater$/)) || (m = t.match(/^~'s power is (\d+) or greater$/))) return { kind: "selfPower", n: Number(m[1]) };
   if ((m = t.match(/^(?:the exiled card's|its|that card's) mana value is (\d+) or greater$/))) return { kind: "quantityAtLeast", n: Number(m[1]), q: { kind: "stat", ref: "it", stat: "mv" } };

@@ -1,25 +1,25 @@
 {
-  "measuredAt": "2026-12-21T08:28:31.281Z",
+  "measuredAt": "2026-12-21T08:32:43.150Z",
   "focus": {
     "cards": 545,
-    "automated": 405,
-    "rate": 74.3,
+    "automated": 413,
+    "rate": 75.8,
     "decks": [
       {
         "name": "FIC Counter Blitz (FINAL FANTASY X)",
-        "rate": 80
+        "rate": 81
       },
       {
         "name": "FIC Limit Break (FINAL FANTASY VII)",
-        "rate": 78
+        "rate": 81
       },
       {
         "name": "FIC Revival Trance (FINAL FANTASY VI)",
-        "rate": 72
+        "rate": 76
       },
       {
         "name": "FIC Scions & Spellcraft (FINAL FANTASY XIV)",
-        "rate": 80
+        "rate": 82
       },
       {
         "name": "TRC Federation Fleet",
@@ -41,7 +41,7 @@
   },
   "all": {
     "cards": 2006,
-    "automated": 1034,
-    "rate": 51.5
+    "automated": 1044,
+    "rate": 52
   }
 }

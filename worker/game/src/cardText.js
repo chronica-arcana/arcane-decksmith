@@ -202,6 +202,7 @@ function parseTargetSpec(phrase) {
     else if (word === "legendary") spec.legendary = true;
     else if (word === "nontoken") spec.token = false;
     else if (word === "colorless") spec.colorless = true;
+    else if (word === "nonbasic") spec.nonbasic = true;
     else if (word === "equipped") spec.equipped = true;
     else if (word === "historic") spec.historic = true;
     else if (word === "nonlegendary") spec.legendary = false;
@@ -309,7 +310,7 @@ const TYPE_WORDS = "(creature|land|artifact|enchantment|planeswalker|instant|sor
 function parseSentence(raw, specs) {
   // Fähigkeitswort vor einer Bedingung („Metalcraft — If you control …“, „Threshold — …“) trägt keine Regel
   // „her“/„him“ meint in Kartentexten immer die (benannte) Karte selbst
-  const s = raw.trim().replace(/\.$/, "").replace(/^(search your library .+?), reveal (?:it|them)(?=,)/i, "$1").replace(/^[A-Z][A-Za-z' ]{2,30} — (?=if |as long as )/i, "").replace(/\b(on|from|to) (?:her|him)\b/gi, "$1 ~");
+  const s = raw.trim().replace(/\.$/, "").replace(/^(search your library .+?), reveal (?:it|them)(?=,)/i, "$1").replace(/^that (?:land|creature|permanent|artifact)'s controller /i, "Its controller ").replace(/^[A-Z][A-Za-z' ]{2,30} — (?=if |as long as )/i, "").replace(/\b(on|from|to) (?:her|him)\b/gi, "$1 ~");
   const lower = s.toLowerCase().replace(/^it deals/, "~ deals");
   let m;
 
@@ -876,6 +877,47 @@ function parseSentence(raw, specs) {
   if (lower === "you discard your hand" || lower === "discard your hand") return [{ type: "discardHand", who: { k: "you" } }];
   if ((m = lower.match(/^discover (\d+)$/))) return [{ type: "discover", n: Number(m[1]) }];
   if (lower === "draw an additional card") return [{ type: "draw", who: { k: "you" }, n: 1 }];
+  // „you draw a card and target opponent may draw a card“
+  if ((m = lower.match(/^you draw a card and (target opponent|target player) may draw a card$/))) {
+    const t = addTarget(specs, m[1]);
+    if (t !== null) return [{ type: "draw", who: { k: "you" }, n: 1 }, { type: "may", who: { k: "target", t }, effects: [{ type: "draw", who: { k: "target", t }, n: 1 }] }];
+  }
+  // Auswahl ohne Anvisieren: „Each opponent chooses a creature with the greatest mana value among creatures they control“, „for each opponent, choose an artifact or land that player controls“
+  if ((m = lower.match(/^each opponent chooses an? (creature|artifact|permanent|nonland permanent) with the greatest (mana value|power) among (?:creatures|artifacts|permanents|nonland permanents) they control$/))) {
+    return [{ type: "chooseEach", who: { k: "eachOpp" }, byPlayer: true, spec: m[1] === "nonland permanent" ? { kind: "permanent", nonTypes: ["land"] } : { kind: m[1] }, greatest: m[2] === "mana value" ? "mv" : "power" }];
+  }
+  if ((m = lower.match(/^for each opponent, choose an? (.+?) that player controls$/))) {
+    const spec = parseTargetSpec(`target ${m[1]}`);
+    if (spec) return [{ type: "chooseEach", who: { k: "eachOpp" }, byPlayer: false, spec }];
+  }
+  if (/^return those creatures to their owners' hands$/.test(lower)) return [{ type: "chosenAct", act: "bounce" }];
+  if (/^destroy the chosen permanents$/.test(lower)) return [{ type: "chosenAct", act: "destroy" }];
+  // „Destroy any number of target tapped creatures with different controllers“
+  if ((m = lower.match(/^(destroy|exile|tap) any number of target (.+?)s with different controllers$/))) {
+    const base = parseTargetSpec(`target ${m[2]}`);
+    if (base) {
+      const effects = [];
+      const mark = specs.length;
+      for (let i = 0; i < 6; i += 1) {
+        specs.push({ ...base, optional: true, limitGroup: mark, distinctControllers: true });
+        effects.push({ type: m[1], t: specs.length - 1 });
+      }
+      return effects;
+    }
+  }
+  // „you may attach any number of target Equipment to it“
+  if ((m = lower.match(/^(you may )?attach any number of target (equipment|auras?) (?:you control )?to (?:it|~)$/))) {
+    const effects = [];
+    const mark = specs.length;
+    for (let i = 0; i < 6; i += 1) {
+      specs.push({ kind: "artifact", subtypes: ["equipment"], optional: true, limitGroup: mark });
+      effects.push({ type: "attachToSelf", t: specs.length - 1 });
+    }
+    return m[1] ? [{ type: "may", effects }] : effects;
+  }
+  // „discard any number of cards, then draw that many cards plus one“
+  if (/^(?:you )?discard any number of cards$/.test(lower)) return [{ type: "discardAny" }];
+  if ((m = lower.match(/^draw that many cards( plus one)?$/))) return [{ type: "draw", who: { k: "you" }, n: 0, nFrom: { discarded: true }, ...(m[1] ? { plus: 1 } : {}) }];
   if ((m = s.match(/^otherwise, (.+)$/i))) {
     const mark = specs.length;
     const inner = parseSentence(m[1], specs);
@@ -1663,6 +1705,10 @@ function describeBase(effect) {
     case "countersLast": return `${effect.n}× ${effect.kind}-Marker darauf.`;
     case "grantTriggersLast": return "Erhält bis zum Zugende eine zusätzliche Fähigkeit.";
     case "topToHandIf": return "Ist die oberste Karte eine Kreatur des gewählten Typs, darf sie auf die Hand.";
+    case "chooseEach": return effect.byPlayer ? "Jeder Gegner wählt eine passende Kreatur." : "Du wählst je Gegner ein passendes Permanent.";
+    case "chosenAct": return effect.act === "bounce" ? "Die gewählten Karten kehren auf die Hand zurück." : "Die gewählten Permanents werden zerstört.";
+    case "attachToSelf": return "Hängt die Ausrüstung an diese Kreatur.";
+    case "discardAny": return "Wirf beliebig viele Karten ab.";
     case "becomeCopy": return `Wird ${effect.until === "eot" ? "bis zum Zugende " : ""}zur Kopie${effect.mods?.keepName ? " (Name bleibt)" : ""}.`;
     case "eachMay": return `${effect.who.k === "each" ? "Jeder Spieler" : "Jeder Gegner"} darf: ${effect.effects.map(describeBase).filter(Boolean).join(" ")}`;
     case "forEachMay": return `Wer ${effect.did ? "zugestimmt" : "abgelehnt"} hat: ${effect.effects.map(describeBase).filter(Boolean).join(" ")}`;
@@ -2178,6 +2224,15 @@ export function parseCardText({ name, typeLine, oracleText }) {
   if (types.instant || types.sorcery) {
     // Modale Zauber: „Choose one —“ mit Aufzählung; der Spieler wählt beim Wirken einen Modus.
     const modeLines = rawLines.filter(line => /^[•*]\s*/.test(line)).map(line => line.replace(/^[•*]\s*/, ""));
+    // Tiered: jeder Modus hat eigene Zusatzkosten („• Cross-Slash — {0} — Destroy target tapped creature.“)
+    if (rawLines.some(line => /^tiered\b/i.test(line)) && modeLines.length >= 2) {
+      const tiers = modeLines.map(text => text.match(/^([^—]+?) — ((?:\{[^}]+\})+) — (.+)$/));
+      if (tiers.every(Boolean)) {
+        const modes = tiers.map(tier => ({ label: `${tier[1]} (${tier[2]}): ${tier[3]}`, extraCost: tier[2] === "{0}" ? "" : tier[2], ...parseEffectText(tier[3]) }));
+        result.spell = { effects: [], specs: [], unparsed: [], modes };
+        return checkOverload(result);
+      }
+    }
     const header = rawLines.find(line => /^choose (one|two|three|one or more|any number)(?: at random)?(?:\s*[—-]|\.)/i.test(line));
     if (header && modeLines.length >= 2) {
       const modes = modeLines.map(text => ({ label: text, ...parseEffectText(text) }));
@@ -2824,6 +2879,13 @@ export function parseCardText({ name, typeLine, oracleText }) {
         result.flashFor = { words };
         continue;
       }
+    }
+    // „Once during each of your turns, you may cast an artifact spell from your graveyard. If you cast a spell this way, that artifact enters tapped.“
+    const gyOnce = line.match(/^once during each of your turns, you may cast an? ([a-z ]+?) spell from (?:your graveyard|among cards in your graveyard that were put there from anywhere other than the battlefield this turn)\.(?: if you cast a spell this way, that [a-z]+ enters tapped\.?)?$/i);
+    const gyOnceFilter = gyOnce ? parseCardFilter(gyOnce[1]) : null;
+    if (gyOnceFilter) {
+      result.gyCastOnce = { filter: gyOnceFilter, ...(/enters tapped/i.test(line) ? { entersTapped: true } : {}), ...(/other than the battlefield/i.test(line) ? { thisTurnNotBattlefield: true } : {}) };
+      continue;
     }
     const gyCast = line.match(/^you may cast ~ from your graveyard(?: (?:as long as|if) (.+?))?\.?$/i);
     const gyCond = gyCast?.[1] ? parseCondition(gyCast[1], phrase => parseTargetSpec(phrase)) : null;

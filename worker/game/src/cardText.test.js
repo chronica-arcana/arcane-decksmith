@@ -506,6 +506,19 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Artifact", "At the beginning of your upkeep, look at the top card of your library. If it's a creature card of the chosen type, you may reveal it and put it into your hand.").triggers[0].unparsed).toEqual([]);
   });
 
+  it("Fokus-Paket G", () => {
+    expect(parse("Sorcery", "Each opponent chooses a creature with the greatest mana value among creatures they control. Return those creatures to their owners' hands.").spell.effects).toEqual([{ type: "chooseEach", who: { k: "eachOpp" }, byPlayer: true, spec: { kind: "creature" }, greatest: "mv" }, { type: "chosenAct", act: "bounce" }]);
+    expect(parse("Sorcery", "If this spell was cast from exile, for each opponent, choose an artifact or land that player controls. Destroy the chosen permanents.").spell.unparsed).toEqual([]);
+    expect(parse("Creature — Construct", "Whenever ~ enters or attacks, you may attach any number of target Equipment to it.").triggers[0].specs).toHaveLength(6);
+    expect(parse("Creature — X", "When ~ enters, discard any number of cards, then draw that many cards plus one.").triggers[0].effects).toEqual([{ type: "discardAny" }, { type: "draw", who: { k: "you" }, n: 0, nFrom: { discarded: true }, plus: 1 }]);
+    expect(parse("Creature — X", "Once during each of your turns, you may cast an artifact spell from your graveyard. If you cast a spell this way, that artifact enters tapped.").gyCastOnce).toEqual({ filter: { anyTypes: ["artifact"] }, entersTapped: true });
+    expect(parse("Land", "{2}, {T}, Sacrifice ~: Destroy target nonbasic land an opponent controls. That land's controller may search their library for a basic land card, put it onto the battlefield, then shuffle.").activated[0].unparsed).toEqual([]);
+    const limit = parse("Instant", "Tiered (Choose one additional cost.)\n• Cross-Slash — {0} — Destroy target tapped creature.\n• Blade Beam — {1} — Destroy any number of target tapped creatures with different controllers.\n• Omnislash — {3}{W} — Destroy all tapped creatures.").spell;
+    expect(limit.modes.map(mode => mode.extraCost)).toEqual(["", "{1}", "{3}{W}"]);
+    expect(limit.modes[1].specs[0]).toMatchObject({ distinctControllers: true, optional: true });
+    expect(parse("Creature — Dwarf", "When ~ enters, you draw a card and target opponent may draw a card.").triggers[0].unparsed).toEqual([]);
+  });
+
   it("Goad-Sätze", () => {
     expect(parse("Instant", "Goad target creature.").spell.effects).toEqual([{ type: "goad", t: 0 }]);
     expect(parse("Sorcery", "Goad all creatures you don't control.").spell.effects).toEqual([{ type: "goad", all: true }]);
