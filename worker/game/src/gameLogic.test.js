@@ -292,6 +292,8 @@ const LIB = [
   ["discoverer", "Entdeckerin", "Sorcery", "{G}", 2, {}, "Discover 2."],
   ["circle", "Machtkreis", "Sorcery", "{G}", 2, {}, "Create a 0/1 black Wizard creature token with \"Whenever you cast a noncreature spell, this token deals 1 damage to each opponent.\""],
   ["looter", "Datensichter", "Creature — Borg", "{G}", 2, { power: "1", toughness: "1" }, "{T}: Draw a card, then discard a card. When you discard a nonland card this way, you gain 3 life."],
+  ["shelinda", "Wachsende Priesterin", "Creature — Cleric", "{G}", 2, { power: "3", toughness: "3" }, "Whenever another creature you control enters, put a +1/+1 counter on that creature if its power is less than Wachsende Priesterin's power. Otherwise, put a +1/+1 counter on Wachsende Priesterin."],
+  ["tyrant", "Artefaktschlund", "Creature — Dragon", "{G}", 2, { power: "1", toughness: "1" }, "At the beginning of your upkeep, if you control two or more artifacts, you win the game."],
 ];
 const facts = new Map();
 
@@ -1983,6 +1985,32 @@ describe("Bedingungen, Modi, X und Cycling", () => {
     }
     expect(game.players.u0.graveyard).toContain(bear);
     expect(game.players.u0.life).toBe(own + 3);
+  });
+
+  it("Fokus-Paket E: Otherwise-Zweig und „you win the game“", () => {
+    const { game, random } = started();
+    forest(game, "u0", 3);
+    const priest = put(game, "u0", "Wachsende Priesterin", "battlefield");
+    const bear = castAndResolve(game, "u0", "Bär", random); // 2 < 3 → Marke auf den Bären
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.cards[bear].counters["+1/+1"]).toBe(1);
+    expect(game.cards[priest].counters["+1/+1"] ?? 0).toBe(0);
+    const ogre = castAndResolve(game, "u0", "Oger", random); // 3 nicht < 3 → Marke auf die Priesterin
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.cards[ogre].counters["+1/+1"] ?? 0).toBe(0);
+    expect(game.cards[priest].counters["+1/+1"]).toBe(1);
+
+    put(game, "u0", "Artefaktschlund", "battlefield");
+    put(game, "u0", "Altar", "battlefield");
+    put(game, "u0", "Mahlstein", "battlefield");
+    for (let i = 0; i < 60 && game.phase === "playing"; i += 1) {
+      if (game.choice) act(game, game.choice.userId, { type: "choose", ids: game.choice.options.slice(0, game.choice.min ?? 0) }, random);
+      else if (game.pendingDiscard) act(game, game.pendingDiscard.userId, { type: "discard", ids: game.players[game.pendingDiscard.userId].hand.slice(0, game.pendingDiscard.count) }, random);
+      else if (game.turn.phase === "attackers" && !game.combat && game.priority === game.turn.active) act(game, game.turn.active, { type: "declareAttackers", attackers: [] }, random);
+      else act(game, game.priority ?? game.turn.active, { type: "pass" }, random);
+    }
+    expect(game.phase).toBe("ended");
+    expect(game.players.u1.eliminated).toBeTruthy();
   });
 
   it("„For each opponent, create …“", () => {

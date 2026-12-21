@@ -475,6 +475,24 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Creature — X", "{3}: Monstrosity X, where X is the number of counters among creatures you control.").activated[0].effects[0].xRef).toEqual({ kind: "countersAmong" });
   });
 
+  it("Fokus-Paket E: Otherwise, Stärkevergleich, Spielgewinn, Kontrolle aller Artefakte, „one or two target“, Battle cry, Immortal Sun, Koloth", () => {
+    const shelinda = parse("Creature — X", "Whenever another creature you control enters, put a +1/+1 counter on that creature if its power is less than ~'s power. Otherwise, put a +1/+1 counter on ~.").triggers[0];
+    expect(shelinda.effects).toEqual([{ type: "ifCond", cond: { kind: "subjectPower", op: "lt" }, effects: [{ type: "counters", n: 1, kind: "+1/+1", subjectCard: true }] }, { type: "otherwise", effects: [{ type: "counters", n: 1, kind: "+1/+1", self: true }] }]);
+    expect(parse("Creature — Dragon", "At the beginning of your upkeep, if you control twenty or more artifacts, you win the game.").triggers[0].effects[0]).toMatchObject({ type: "ifCond", cond: { kind: "controls", n: 20 }, effects: [{ type: "winGame" }] });
+    expect(parse("Creature — Dragon", "Whenever ~ deals combat damage to a player, gain control of all artifacts that player controls.").triggers[0].effects).toEqual([{ type: "gainControlAll", what: "artifact", ofSubject: true }]);
+    const kting = parse("Artifact — Spacecraft", "Whenever ~ enters or attacks, one or two target Klingons and/or Warriors you control gain flying until end of turn.").triggers[0];
+    expect(kting.specs.map(spec => Boolean(spec.optional))).toEqual([false, true]);
+    expect(parse("Creature — X", "Battle cry").triggers[0].effects[0]).toMatchObject({ type: "pumpAll", attackingOnly: true, p: 1 });
+    const sun = parse("Artifact", "Players can't activate planeswalkers' loyalty abilities.\nAt the beginning of your draw step, draw an additional card.\nSpells you cast cost {1} less to cast.\nCreatures you control get +1/+1.");
+    expect(sun.notes).toEqual([]);
+    expect(sun.noLoyalty).toBe(true);
+    expect(sun.costMods).toEqual([{ amount: 1 }]);
+    const koloth = parse("Creature — Klingon", "At the beginning of your end step, each player creates two 1/1 white Tribble creature tokens with \"This token can't block.\"\nAll Tribbles get +1/+0 and are goaded.");
+    expect(koloth.triggers[0].effects[0]).toMatchObject({ type: "token", n: 2, name: "Tribble", eachPlayer: true });
+    expect(koloth.statics[0]).toMatchObject({ scope: "all", subtype: "tribble", goad: true });
+    expect(parse("Artifact", "Whenever ~ attacks, each player mills a card. If a land card was milled this way, create a Treasure token.").triggers[0].effects[1].cond).toEqual({ kind: "milledType", type: "land" });
+  });
+
   it("Goad-Sätze", () => {
     expect(parse("Instant", "Goad target creature.").spell.effects).toEqual([{ type: "goad", t: 0 }]);
     expect(parse("Sorcery", "Goad all creatures you don't control.").spell.effects).toEqual([{ type: "goad", all: true }]);

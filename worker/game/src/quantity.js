@@ -110,7 +110,7 @@ export function rewriteEqualTo(sentence) {
   return null;
 }
 
-const COUNT = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+const COUNT = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, thirty: 30 };
 const countOf = word => (/^\d+$/.test(word) ? Number(word) : COUNT[word] ?? null);
 
 /**
@@ -120,7 +120,7 @@ const countOf = word => (/^\d+$/.test(word) ? Number(word) : COUNT[word] ?? null
 export function parseCondition(text, parseSpec) {
   const t = String(text ?? "").toLowerCase().trim();
   let m;
-  if ((m = t.match(/^you control (a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+)(?: or more)? (.+)$/)) && !/^(commander|your commander)$/.test(m[2])) {
+  if ((m = t.match(/^you control (a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|\d+)(?: or more)? (.+)$/)) && !/^(commander|your commander)$/.test(m[2])) {
     const n = countOf(m[1]);
     const spec = parseSpec(`target ${singular(m[2].replace(/ other than ~$/, ""))}`);
     return n && spec ? { kind: "controls", n, spec, other: / other than ~$/.test(m[2]) } : null;
@@ -143,6 +143,9 @@ export function parseCondition(text, parseSpec) {
   if ((m = t.match(/^(?:~|it|this spell) was cast from exile$/))) return { kind: "castFromExile" };
   if ((m = t.match(/^you cast (?:~|it|this spell) during your main phase$/))) return { kind: "castInMain" };
   if (/^a card left your graveyard this turn$/.test(t)) return { kind: "gyLeftThisTurn" };
+  if ((m = t.match(/^an? (non)?([a-z]+) card was (discarded|milled) this way$/))) return { kind: m[3] === "discarded" ? "discardedType" : "milledType", type: m[2], ...(m[1] ? { non: true } : {}) };
+  if (/^its power is less than ~'s power$/.test(t)) return { kind: "subjectPower", op: "lt" };
+  if (/^it has greater power than ~$/.test(t)) return { kind: "subjectPower", op: "gt" };
   if ((m = t.match(/^(?:~|it) has power (\d+) or greater$/)) || (m = t.match(/^~'s power is (\d+) or greater$/))) return { kind: "selfPower", n: Number(m[1]) };
   if ((m = t.match(/^(?:the exiled card's|its|that card's) mana value is (\d+) or greater$/))) return { kind: "quantityAtLeast", n: Number(m[1]), q: { kind: "stat", ref: "it", stat: "mv" } };
   if ((m = t.match(/^(?:~|it|she|he) has (one|two|three|four|five|six|seven|eight|nine|ten|\d+) or more ([a-z+/1-]+) counters on (?:it|her|him|~)$/))) return { kind: "selfCounters", counter: m[2], n: /^\d+$/.test(m[1]) ? Number(m[1]) : { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 }[m[1]] };
