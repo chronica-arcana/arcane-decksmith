@@ -1,29 +1,29 @@
 {
-  "measuredAt": "2026-12-21T08:15:34.924Z",
+  "measuredAt": "2026-12-21T08:19:40.347Z",
   "focus": {
     "cards": 545,
-    "automated": 379,
-    "rate": 69.5,
+    "automated": 388,
+    "rate": 71.2,
     "decks": [
       {
         "name": "FIC Counter Blitz (FINAL FANTASY X)",
-        "rate": 77
+        "rate": 79
       },
       {
         "name": "FIC Limit Break (FINAL FANTASY VII)",
-        "rate": 73
+        "rate": 76
       },
       {
         "name": "FIC Revival Trance (FINAL FANTASY VI)",
-        "rate": 70
+        "rate": 71
       },
       {
         "name": "FIC Scions & Spellcraft (FINAL FANTASY XIV)",
-        "rate": 75
+        "rate": 76
       },
       {
         "name": "TRC Federation Fleet",
-        "rate": 83
+        "rate": 85
       },
       {
         "name": "TRC Klingon Fury",
@@ -35,13 +35,13 @@
       },
       {
         "name": "TRC We Are the Borg",
-        "rate": 75
+        "rate": 76
       }
     ]
   },
   "all": {
     "cards": 2006,
-    "automated": 1003,
-    "rate": 50
+    "automated": 1012,
+    "rate": 50.4
   }
 }

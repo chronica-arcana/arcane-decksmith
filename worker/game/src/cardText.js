@@ -44,7 +44,7 @@ export function normalizeText(oracleText, name, legendary = false) {
   }
   text = text.replace(/(choose a creature type\.)[ \t]+/gi, "$1\n");
   text = text.replace(/\bAs it enters\b/g, "As ~ enters").replace(/\. (?=As ~ enters)/g, ".\n");
-  text = text.replace(/\bthis (creature|permanent|artifact|enchantment|land|planeswalker|spell|equipment|aura|vehicle|spacecraft|saga|planet|card)\b/gi, "~");
+  text = text.replace(/\bthis (creature|permanent|artifact|enchantment|land|planeswalker|spell|equipment|aura|vehicle|spacecraft|saga|planet|card|token)\b/gi, "~");
   text = text.replace(/ +([.,;])/g, "$1");
   return text
     .split("\n")
@@ -217,6 +217,16 @@ function parseTargetSpec(phrase) {
 let variableTargets = 0;
 const MAX_OPPONENT_TARGETS = 5; // höchstens sechs Spieler je Partie
 const MAX_X_TARGETS = 5; // „up to X target …“: so viele optionale Ziele werden angeboten, gültig sind höchstens X
+
+/** Verschiebt Zielindizes eines Effekts (für eingebettete Satzteile mit eigenen Zielen). */
+function shiftEffectTargets(effect, base) {
+  if (base === 0) return effect;
+  const out = { ...effect };
+  if (typeof out.t === "number") out.t += base;
+  if (out.to?.t !== undefined) out.to = { ...out.to, t: out.to.t + base };
+  if (Array.isArray(out.effects)) out.effects = out.effects.map(item => shiftEffectTargets(item, base));
+  return out;
+}
 
 /** Zielangabe aus einer Mehrzahl-Gruppe („lands you control“, „creatures your opponents control“, „nonland permanents“). */
 function groupSpec(phrase) {
@@ -599,6 +609,12 @@ function parseSentence(raw, specs) {
     const t = n !== null && spec && !spec.ctrl ? addTarget(specs, m[4]) : null;
     if (t !== null) return [{ type: "countersEach", n, kind: m[2], spec, ofTarget: t }];
   }
+  // „put a +1/+1 counter on up to one other target creature and two charge counters on up to one target Spacecraft“
+  if ((m = lower.match(new RegExp(`^put ${N} ([+-]1/[+-]1|[a-z]+) counters? on ((?:up to one )?(?:other |another )?target [a-z ]+?) and ${N} ([+-]1/[+-]1|[a-z]+) counters? on ((?:up to one )?(?:other |another )?target [a-z ]+)$`)))) {
+    const first = addTarget(specs, m[3].replace(/up to one other target/, "up to one another target").replace(/^other target/, "another target"));
+    const second = first === null ? null : addTarget(specs, m[6].replace(/up to one other target/, "up to one another target").replace(/^other target/, "another target"));
+    if (first !== null && second !== null && num(m[1]) !== null && num(m[4]) !== null) return [{ type: "counters", n: num(m[1]), kind: m[2], t: first }, { type: "counters", n: num(m[4]), kind: m[5], t: second }];
+  }
   // Allgemein: „put a +1/+1 counter on each <Filter>“ (Filter wie eine Zielangabe, z. B. „artifact creature you control“, „creature you control that entered this turn“)
   if ((m = lower.match(new RegExp(`^put ${N} ([+-]1/[+-]1|[a-z]+) counters? on each (other )?(.+)$`))) && !/\b(target|of)\b/.test(m[4])) {
     const n = num(m[1]);
@@ -820,6 +836,28 @@ function parseSentence(raw, specs) {
   if (lower === "you may discard your hand") return [{ type: "may", effects: [{ type: "discardHand", who: { k: "you" } }] }];
   if (lower === "you discard your hand" || lower === "discard your hand") return [{ type: "discardHand", who: { k: "you" } }];
   if ((m = lower.match(/^discover (\d+)$/))) return [{ type: "discover", n: Number(m[1]) }];
+  if ((m = lower.match(/^proliferate (twice|three times|x times)$/))) return [{ type: "proliferateTimes", n: { twice: 2, "three times": 3, "x times": "X" }[m[1]] }];
+  // „When you discard a (nonland) card this way, …“: reflexiver Auslöser auf das gerade Abgeworfene
+  if ((m = lower.match(/^when you discard an? (nonland |land |creature |noncreature )?card this way, (.+)$/))) {
+    const inner = parseEffectText(s.replace(/^when you discard an? (?:nonland |land |creature |noncreature )?card this way, /i, ""));
+    if (inner.unparsed.length === 0) {
+      const word = (m[1] ?? "").trim();
+      const cond = { kind: "discardedType", type: word ? word.replace(/^non/, "") : "card", ...(word.startsWith("non") ? { non: true } : {}) };
+      const base = specs.length;
+      specs.push(...inner.specs);
+      return [{ type: "ifCond", cond, effects: inner.effects.map(effect => shiftEffectTargets(effect, base)) }];
+    }
+  }
+  // Nachgestellte Bedingung: „<Effekt> if <Bedingung>“
+  if ((m = s.match(/^(.+?) if (.+)$/i)) && !/^(?:if|then|when|whenever|unless)\b/i.test(s) && !/\b(?:if able|if you do|if you don't)$/i.test(s)) {
+    const cond = parseCondition(m[2], phrase => parseTargetSpec(phrase));
+    if (cond) {
+      const mark = specs.length;
+      const inner = parseSentence(m[1], specs);
+      if (inner) return [{ type: "ifCond", cond, effects: inner }];
+      specs.length = mark;
+    }
+  }
   // „choose target …“: nur das Ziel; folgende Sätze beziehen sich mit „that creature“ darauf
   if ((m = lower.match(/^choose (target .+)$/))) {
     const t = addTarget(specs, m[1]);
@@ -1305,7 +1343,18 @@ function parseSentence(raw, specs) {
     return [{ type: "pumpAll", scope, p: Number(m[2]), th: Number(m[3]) }];
   }
 
-  if ((m = s.match(new RegExp(`^(?:Its controller |That player |You )?[Cc]reates? ${N} (\\d+)/(\\d+) ([A-Za-z ,]+?) creature tokens? with "this (?:token|creature) can't block[.,]?"$`, "i")))) {
+  // Spielstein mit eigener Fähigkeit in Anführungszeichen („with "Whenever you cast a noncreature spell, this token deals 1 damage …"“)
+  if ((m = s.match(new RegExp(`^(?:You )?[Cc]reates? ${N} (\\d+)/(\\d+) ([A-Za-z ,]+?) creature tokens?(?: with ([a-z ,]+?))?(?:,? and)? with "(.+?)[.,]?"$`, "i"))) && !/can't block/i.test(m[6])) {
+    const n = num(m[1]);
+    const ability = parseCardText({ name: "~", typeLine: "Creature", oracleText: m[6].replace(/\bthis (?:token|creature)\b/gi, "~") });
+    const understood = ability.notes.length === 0 && [...ability.triggers, ...ability.activated].every(item => item.unparsed.length === 0) && (ability.triggers.length + ability.activated.length + ability.statics.length) > 0;
+    if (n !== null && understood) {
+      const words = m[4].split(/[ ,]+/).filter(word => word && !["white", "blue", "black", "red", "green", "colorless", "and", "artifact", "legendary"].includes(word.toLowerCase()));
+      const kws = (m[5] ?? "").split(/,| and /).map(word => word.trim().toLowerCase()).filter(word => KEYWORDS.includes(word));
+      return [{ type: "token", n, p: Number(m[2]), th: Number(m[3]), name: words.join(" ") || "Token", ...(/\bartifact\b/i.test(m[4]) ? { artifact: true } : {}), ...(kws.length ? { keywords: kws } : {}), oracleText: m[6].replace(/[.,]$/, "") + "." }];
+    }
+  }
+  if ((m = s.match(new RegExp(`^(?:Its controller |That player |You )?[Cc]reates? ${N} (\\d+)/(\\d+) ([A-Za-z ,]+?) creature tokens? with "(?:this (?:token|creature)|~) can't block[.,]?"$`, "i")))) {
     const n = num(m[1]);
     if (n === null) return null;
     const name = m[4].split(/[ ,]+/).filter(word => word && !["white", "blue", "black", "red", "green", "colorless", "and", "artifact"].includes(word.toLowerCase())).join(" ");
@@ -1653,10 +1702,30 @@ function parseEffectText(text) {
   const specs = [];
   const effects = [];
   const unparsed = [];
-  const sentences = text
-    .split(/\.\s+|\.$/)
-    .map(part => part.trim())
-    .filter(Boolean);
+  // Sätze trennen – aber nicht innerhalb von Anführungszeichen (verliehene Fähigkeiten enthalten eigene Punkte)
+  const sentences = [];
+  let current = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (char === '"' || char === "“" || char === "”") quoted = !quoted;
+    if (char === "." && !quoted && (i === text.length - 1 || /\s/.test(text[i + 1]))) {
+      sentences.push(current);
+      current = "";
+      continue;
+    }
+    // „… opponent." Wizards …“: Satzende direkt nach schließendem Anführungszeichen
+    if ((char === '"' || char === "”") && !quoted && text[i - 1] === "." && /\s/.test(text[i + 1] ?? " ")) {
+      sentences.push(`${current}${char}`);
+      current = "";
+      continue;
+    }
+    current += char;
+  }
+  sentences.push(current);
+  for (let i = 0; i < sentences.length; i += 1) sentences[i] = sentences[i].trim();
+  while (sentences.length && !sentences.at(-1)) sentences.pop();
+  for (let i = sentences.length - 1; i >= 0; i -= 1) if (!sentences[i]) sentences.splice(i, 1);
   for (const sentence of sentences) {
     const tryParts = parts => {
       const mark = specs.length;
@@ -1783,6 +1852,7 @@ function triggerEvent(word, condition) {
     return { event: m[3] === "creature" ? "creatureEnters" : "permanentEnters", scope: { owner: "you", another: false, ...(m[1] ? { nontoken: true } : {}), ...(m[2] ? { legendary: true } : {}), ...(m[3] === "artifact" ? { permType: "artifact" } : {}) } };
   }
   if (/^~ becomes tapped$/.test(condition)) return { event: "becomesTapped" };
+  if (/^~ becomes untapped$/.test(condition)) return { event: "becomesUntapped" };
   if (/^~ mutates$/.test(condition)) return { event: "mutates" };
   if (/^~ dies$/.test(condition) || /^~ is put into a graveyard from the battlefield$/.test(condition)) return { event: "dies" };
   if (/^~ leaves the battlefield$/.test(condition)) return { event: "leaves" };

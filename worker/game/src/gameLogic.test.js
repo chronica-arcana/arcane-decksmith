@@ -290,6 +290,8 @@ const LIB = [
   ["broodmoth", "Lichtmotte", "Creature — Insect", "{G}", 2, { power: "1", toughness: "1", keywords: ["Flying"] }, "Whenever a creature you control without flying dies, return it to the battlefield under its owner's control with a flying counter on it."],
   ["bane", "Fortschrittsfluch", "Creature — Elemental", "{G}", 2, { power: "2", toughness: "2" }, "When Fortschrittsfluch enters, destroy all artifacts and enchantments. Put a +1/+1 counter on Fortschrittsfluch for each permanent destroyed this way."],
   ["discoverer", "Entdeckerin", "Sorcery", "{G}", 2, {}, "Discover 2."],
+  ["circle", "Machtkreis", "Sorcery", "{G}", 2, {}, "Create a 0/1 black Wizard creature token with \"Whenever you cast a noncreature spell, this token deals 1 damage to each opponent.\""],
+  ["looter", "Datensichter", "Creature — Borg", "{G}", 2, { power: "1", toughness: "1" }, "{T}: Draw a card, then discard a card. When you discard a nonland card this way, you gain 3 life."],
 ];
 const facts = new Map();
 
@@ -1953,6 +1955,34 @@ describe("Bedingungen, Modi, X und Cycling", () => {
     act(game, "u0", { type: "choose", ids: ["no"] }, random);
     expect(game.players.u0.hand).toContain(top);
     expect(game.players.u0.library[0]).toBe(land); // Rest unter die Bibliothek
+  });
+
+  it("Fokus-Paket D: Spielstein mit eigener Fähigkeit, reflexiver Abwurf-Auslöser", () => {
+    const { game, random } = started();
+    forest(game, "u0", 3);
+    castAndResolve(game, "u0", "Machtkreis", random);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.battlefield.some(id => game.cards[id].token)).toBe(true);
+    const life = game.players.u1.life;
+    castAndResolve(game, "u0", "Heilung", random);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u1.life).toBe(life - 1);
+
+    const looter = put(game, "u0", "Datensichter", "battlefield");
+    game.cards[looter].sinceSeq = -1;
+    const bear = put(game, "u0", "Bär", "hand");
+    game.players.u0.hand = [bear];
+    const top = put(game, "u0", "Forest", "library");
+    game.players.u0.library.splice(game.players.u0.library.indexOf(top), 1);
+    game.players.u0.library.push(top);
+    const own = game.players.u0.life;
+    expect(act(game, "u0", { type: "activate", id: looter, index: 0 }, random).ok).toBe(true);
+    for (let i = 0; i < 6 && (game.stack.length > 0 || game.choice); i += 1) {
+      if (game.choice) act(game, "u0", { type: "choose", ids: [bear] }, random); // Nichtland abwerfen
+      else act(game, game.priority, { type: "pass" }, random);
+    }
+    expect(game.players.u0.graveyard).toContain(bear);
+    expect(game.players.u0.life).toBe(own + 3);
   });
 
   it("„For each opponent, create …“", () => {

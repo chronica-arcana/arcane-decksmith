@@ -461,6 +461,20 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Enchantment — Saga", "I — Each opponent sacrifices a nontoken creature of their choice.\nII — Draw a card.").notes).toEqual([]);
   });
 
+  it("Fokus-Paket D: nachgestellte Bedingungen, Proliferate X, reflexives Abwerfen, Spielsteine mit Fähigkeit, becomes untapped", () => {
+    expect(parse("Creature — X", "Whenever ~ attacks, draw a card. Then if ~ has power 7 or greater, create two Treasure tokens.").triggers[0].effects[1]).toMatchObject({ type: "ifCond", cond: { kind: "selfPower", n: 7 } });
+    expect(parse("Creature — X", "Whenever ~ deals combat damage to an opponent, it deals that much damage to each other opponent if ~'s power is 7 or greater.").triggers[0].effects[0]).toMatchObject({ type: "ifCond", cond: { kind: "selfPower", n: 7 }, effects: [{ nFromDamage: true }] });
+    expect(parse("Creature — X", "At the beginning of your end step, proliferate X times, where X is the number of nontoken creatures you control that entered this turn.").triggers[0].effects[0]).toMatchObject({ type: "proliferateTimes", n: "X", xRef: { spec: { token: false, enteredThisTurn: true } } });
+    const seven = parse("Creature — Borg", "{T}: Draw a card, then discard a card. When you discard a nonland card this way, put two charge counters on up to one target artifact.").activated[0];
+    expect(seven.unparsed).toEqual([]);
+    expect(seven.effects[2]).toMatchObject({ type: "ifCond", cond: { kind: "discardedType", type: "land", non: true }, effects: [{ type: "counters", n: 2, kind: "charge", t: 0 }] });
+    const circle = parse("Sorcery", "Create a 0/1 black Wizard creature token with \"Whenever you cast a noncreature spell, this token deals 1 damage to each opponent.\" Wizards you control get +1/+0 and gain lifelink until end of turn.").spell;
+    expect(circle.unparsed).toEqual([]);
+    expect(circle.effects[0]).toMatchObject({ type: "token", name: "Wizard", oracleText: "Whenever you cast a noncreature spell, ~ deals 1 damage to each opponent." });
+    expect(parse("Artifact", "Whenever ~ becomes untapped, you may pay {2}. If you do, draw a card.").triggers[0].event).toBe("becomesUntapped");
+    expect(parse("Creature — X", "{3}: Monstrosity X, where X is the number of counters among creatures you control.").activated[0].effects[0].xRef).toEqual({ kind: "countersAmong" });
+  });
+
   it("Goad-Sätze", () => {
     expect(parse("Instant", "Goad target creature.").spell.effects).toEqual([{ type: "goad", t: 0 }]);
     expect(parse("Sorcery", "Goad all creatures you don't control.").spell.effects).toEqual([{ type: "goad", all: true }]);

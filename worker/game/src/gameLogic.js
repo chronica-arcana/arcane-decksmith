@@ -1209,8 +1209,11 @@ function untapAll(game, userId) {
       if (card.counters.stun <= 0) delete card.counters.stun;
       continue;
     }
-    if (card.tapped) count += 1;
-    card.tapped = false;
+    if (card.tapped) {
+      count += 1;
+      card.tapped = false;
+      fireTriggers(game, card, "becomesUntapped"); // „Whenever ~ becomes untapped“
+    } else card.tapped = false;
   }
   return count;
 }
@@ -2720,6 +2723,9 @@ function evalCondition(game, ctx, cond) {
     (cond.kind === "castFromExile" && Boolean(ctx.castInfo?.fromExile)) ||
     (cond.kind === "castInMain" && Boolean(ctx.castInfo?.inMain)) ||
     (cond.kind === "gyLeftThisTurn" && controller.gyLeftTurn === game.turn.number) ||
+    (cond.kind === "selfPower" && sourceCard && powerOf(game, sourceCard) >= cond.n) ||
+    (cond.kind === "discardedType" && (ctx.discardedIds ?? []).some(id => game.cards[id] && (cond.type === "card" || (cond.non ? !defOf(game, game.cards[id]).types[cond.type] : defOf(game, game.cards[id]).types[cond.type])))) ||
+    (cond.kind === "quantityAtLeast" && evalQuantity(game, ctx, cond.q) >= cond.n) ||
     (cond.kind === "selfCounters" && (sourceCard?.counters?.[cond.counter] ?? 0) >= cond.n) ||
     (cond.kind === "subjectOppHand" && ctx.subject && ctx.subject !== ctx.controller && (game.players[ctx.subject]?.hand.length ?? 0) >= cond.n) ||
     (cond.kind === "yourTurn" && game.turn.active === ctx.controller) ||
@@ -2754,6 +2760,12 @@ function evalQuantity(game, ctx, q) {
     }
     case "opponents": value = alive(game).filter(id => id !== ctx.controller).length; break;
     case "lifeLost": value = ctx.lifeLost ?? 0; break;
+    case "countersAmong": value = game.players[ctx.controller].battlefield.map(id => game.cards[id]).filter(card => defOf(game, card).types.creature).reduce((sum, card) => sum + Object.values(card.counters ?? {}).reduce((a, b) => a + Math.max(0, b), 0), 0); break;
+    case "discardedStat": {
+      const last = (ctx.discardedIds ?? []).at(-1);
+      value = last && game.cards[last] ? defOf(game, game.cards[last]).manaValue ?? 0 : 0;
+      break;
+    }
     case "destroyedThisWay": value = q.nonartifactCreatures ? ctx.destroyedNonartifactCreatures ?? 0 : ctx.destroyedCount ?? 0; break;
     case "exiledThisWay": value = (ctx.exiledCards ?? []).filter(id => game.cards[id] && (!q.type || defOf(game, game.cards[id]).types[q.type])).length; break;
     case "oppsMoreCreatures": {
@@ -2893,6 +2905,7 @@ function runEffect(game, rawEffect, ctx, rest) {
           player.graveyard.push(...gone);
           addLog(game, `${player.name} wirft ab: ${gone.map(id => nameOf(game, id)).join(", ")} (${name}).`);
           ctx.discarded = (ctx.discarded ?? 0) + gone.length;
+          ctx.discardedIds = [...(ctx.discardedIds ?? []), ...gone];
           fireDiscards(game, gone);
           continue;
         }
@@ -3763,7 +3776,7 @@ function runEffect(game, rawEffect, ctx, rest) {
     case "token": {
       let made = 0;
       for (let i = 0; i < effect.n; i += 1) {
-        const tokenId = createToken(game, effect.forWho ? playersOf(game, effect.forWho, ctx)[0] ?? ctx.controller : ctx.controller, { name: effect.name, power: effect.p, toughness: effect.th, artifact: effect.artifact, keywords: effect.keywords ?? [] });
+        const tokenId = createToken(game, effect.forWho ? playersOf(game, effect.forWho, ctx)[0] ?? ctx.controller : ctx.controller, { name: effect.name, power: effect.p, toughness: effect.th, artifact: effect.artifact, keywords: effect.keywords ?? [], ...(effect.oracleText ? { oracleText: effect.oracleText, typeLine: `Token ${effect.artifact ? "Artifact " : ""}Creature — ${effect.name}` } : {}) });
         if (tokenId) {
           made += 1;
           if (effect.tapped && game.cards[tokenId]) game.cards[tokenId].tapped = true;
@@ -4201,6 +4214,10 @@ function runEffect(game, rawEffect, ctx, rest) {
         addLog(game, `${nameOf(game, sourceCard.id)} wird monströs (${effect.n} +1/+1-Marker).`);
       }
       return false;
+    case "proliferateTimes": {
+      const times = effect.n === "X" ? 0 : effect.n;
+      return runSequence(game, Array.from({ length: Math.max(0, times) }, () => ({ type: "proliferate" })), ctx, rest);
+    }
     case "proliferate": {
       // vereinfacht und automatisch: eigene Marker (außer −1/−1) und gegnerische schädliche Marker (−1/−1, Gift) werden erhöht
       let count = 0;
@@ -4676,7 +4693,10 @@ function chooseAction(game, userId, action, random, now) {
         player.graveyard.push(id);
       }
       addLog(game, `${player.name} wirft ab: ${ids.map(id => nameOf(game, id)).join(", ")}.`);
-      if (ctx) ctx.discarded = (ctx.discarded ?? 0) + ids.length;
+      if (ctx) {
+        ctx.discarded = (ctx.discarded ?? 0) + ids.length;
+        ctx.discardedIds = [...(ctx.discardedIds ?? []), ...ids];
+      }
       fireDiscards(game, ids);
       break;
     case "shock": {

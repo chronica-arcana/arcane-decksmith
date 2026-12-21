@@ -50,13 +50,15 @@ export function parseQuantity(text, parseSpec) {
   if ((m = t.match(/^the number of (nonartifact creatures|permanents?|creatures?) destroyed this way$/))) return done({ kind: "destroyedThisWay", ...(/nonartifact/.test(m[1]) ? { nonartifactCreatures: true } : {}) });
   if ((m = t.match(/^the number of (creature |land |artifact )?cards? exiled this way$/))) return done({ kind: "exiledThisWay", type: m[1] ? m[1].trim() : null });
   if (/^the number of opponents who control more creatures than you$/.test(t)) return done({ kind: "oppsMoreCreatures" });
+  if (/^the number of counters among creatures you control$/.test(t)) return done({ kind: "countersAmong" });
+  if (/^that card's mana value$/.test(t)) return done({ kind: "discardedStat" });
   if ((m = t.match(/^the number of (players?|opponents?) who lost life this turn$/))) return done({ kind: "playersLostLife", who: m[1].startsWith("opponent") ? "opp" : "any" });
   if (/^the number of colors? among permanents you control$/.test(t)) return done({ kind: "colorsAmong" });
   if (/^the number of attacking creatures(?: you control)?$/.test(t)) return done({ kind: "attacking" });
-  if ((m = t.match(/^the number of (.+?) (you control|your opponents control|on the battlefield|that player controls|target player controls)$/))) {
+  if ((m = t.match(/^the number of (.+?) (you control|your opponents control|on the battlefield|that player controls|target player controls)( that entered (?:the battlefield )?this turn)?$/))) {
     const other = /^other /.test(m[1]);
     const parsed = parseSpec(`target ${singular(m[1].replace(/^other /, ""))}`);
-    const spec = parsed && other ? { ...parsed, another: true } : parsed;
+    const spec = parsed ? { ...parsed, ...(other ? { another: true } : {}), ...(m[3] ? { enteredThisTurn: true } : {}) } : parsed;
     if (!spec) return null;
     return done({ kind: "count", spec, who: { "you control": "you", "your opponents control": "opp", "on the battlefield": "all", "that player controls": "subject", "target player controls": "subject" }[m[2]] });
   }
@@ -141,6 +143,8 @@ export function parseCondition(text, parseSpec) {
   if ((m = t.match(/^(?:~|it|this spell) was cast from exile$/))) return { kind: "castFromExile" };
   if ((m = t.match(/^you cast (?:~|it|this spell) during your main phase$/))) return { kind: "castInMain" };
   if (/^a card left your graveyard this turn$/.test(t)) return { kind: "gyLeftThisTurn" };
+  if ((m = t.match(/^(?:~|it) has power (\d+) or greater$/)) || (m = t.match(/^~'s power is (\d+) or greater$/))) return { kind: "selfPower", n: Number(m[1]) };
+  if ((m = t.match(/^(?:the exiled card's|its|that card's) mana value is (\d+) or greater$/))) return { kind: "quantityAtLeast", n: Number(m[1]), q: { kind: "stat", ref: "it", stat: "mv" } };
   if ((m = t.match(/^(?:~|it|she|he) has (one|two|three|four|five|six|seven|eight|nine|ten|\d+) or more ([a-z+/1-]+) counters on (?:it|her|him|~)$/))) return { kind: "selfCounters", counter: m[2], n: /^\d+$/.test(m[1]) ? Number(m[1]) : { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 }[m[1]] };
   if ((m = t.match(/^the player is your opponent and has (one|two|three|four|five|six|seven|\d+) or more cards in (?:hand|their hand)$/))) return { kind: "subjectOppHand", n: /^\d+$/.test(m[1]) ? Number(m[1]) : { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7 }[m[1]] };
   if ((m = t.match(/^you've cast (two|three|four|\d+) or more (noncreature )?spells this turn$/))) return { kind: "castCount", n: countOf(m[1]), noncreature: Boolean(m[2]) };
