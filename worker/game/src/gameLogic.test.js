@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { abortGame, applyAction, cannotBlockReason, manualHints, createGame as createRawGame, gameView, joinGame, playerLeft, repairGame, splitGame } from "./gameLogic.js";
+import { _internals, abortGame, applyAction, cannotBlockReason, manualHints, createGame as createRawGame, gameView, joinGame, playerLeft, repairGame, splitGame } from "./gameLogic.js";
 
 /** Die Tests gehen vom automatischen Ziehen aus (im Spiel ist „per Klick ziehen“ voreingestellt). */
 const createGame = options => {
@@ -275,6 +275,11 @@ const LIB = [
   ["lostcheck", "Verlustwächter", "Enchantment", "{G}", 2, {}, "At the beginning of your end step, if a player lost 4 or more life this turn, you gain 10 life."],
   ["tokenmana", "Spielsteinquelle", "Enchantment", "{G}", 2, {}, "Bear creatures you control have \"{T}: Add one mana of any color.\""],
   ["managear", "Wachstumsstab", "Artifact — Equipment", "{1}", 2, {}, "Equipped creature gets +1/+1 and has \"{T}, Pay 1 life: Draw a card.\"\nEquip {1}"],
+  ["mimic", "Spiegelplanet", "Land", "", 2, {}, "{T}: Add {G}.\n{G}: Spiegelplanet becomes a copy of target creature you control until end of turn, except it isn't legendary and it's a Robot artifact in addition to its other types."],
+  ["kimahri", "Ronso-Wächter", "Legendary Creature — Ronso", "{G}", 2, { power: "1", toughness: "1" }, "Whenever Ronso-Wächter attacks, you may have it become a copy of another target creature you control, except its name is Ronso-Wächter and it has this ability."],
+  ["voq", "Grabklon", "Creature — Shapeshifter", "{G}", 2, { power: "0", toughness: "0" }, "You may have Grabklon enter as a copy of a creature card in a graveyard, except it's a Klingon Spy in addition to its other types and it has menace."],
+  ["basejump", "Höhensprung", "Instant", "{G}", 2, {}, "Put a flying counter on target creature you control. Until end of turn, it has base power and toughness 5/5."],
+  ["basearm", "Abrissarm", "Artifact — Equipment", "{1}", 2, {}, "Equipped creature has base power and toughness 7/7 and can't be blocked by creatures with power 2 or less.\nEquip {1}"],
 ];
 const facts = new Map();
 
@@ -1758,6 +1763,70 @@ describe("Bedingungen, Modi, X und Cycling", () => {
     expect(game.players.u0.hand.length).toBe(hand + 1);
     expect(game.players.u0.life).toBe(life - 1);
     expect(game.cards[other].tapped).toBe(true);
+  });
+
+  it("Kopie bis Zugende („becomes a copy … until end of turn, except …“) und dauerhaft mit Namen und „this ability“", () => {
+    const { game, random } = started();
+    forest(game, "u0", 2);
+    const ogre = put(game, "u0", "Oger", "battlefield");
+    const land = put(game, "u0", "Spiegelplanet", "battlefield");
+    const ability = view(game, "u0").players[0].battlefield.find(c => c.id === land).abilities[0];
+    expect(act(game, "u0", { type: "activate", id: land, index: ability.index, targets: [ogre] }, random).error ?? "ok").toBe("ok");
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    const copy = view(game, "u0").players[0].battlefield.find(c => c.id === land);
+    expect(copy.name).toBe("Oger");
+    expect(copy.power).toBe(3);
+    expect(copy.typeLine).toMatch(/Artifact/);
+    expect(copy.typeLine).toMatch(/Robot/);
+    _internals.finishTurn(game);
+    expect(view(game, "u0").players[0].battlefield.find(c => c.id === land).name).toBe("Spiegelplanet");
+
+    const ronso = put(game, "u0", "Ronso-Wächter", "battlefield");
+    game.cards[ronso].sinceSeq = -1;
+    game.turn.phase = "attackers";
+    game.priority = "u0";
+    game.stack = [];
+    game.combat = null;
+    game.turn.active = "u0";
+    expect(act(game, "u0", { type: "declareAttackers", attackers: [{ id: ronso, target: "u1" }] }, random).error ?? "ok").toBe("ok");
+    for (let i = 0; i < 8 && (game.stack.length > 0 || game.choice); i += 1) {
+      if (game.choice?.kind === "targets") act(game, "u0", { type: "choose", ids: [ogre] }, random);
+      else if (game.choice) act(game, "u0", { type: "choose", ids: ["yes"] }, random);
+      else act(game, game.priority, { type: "pass" }, random);
+    }
+    const now = view(game, "u0").players[0].battlefield.find(c => c.id === ronso);
+    expect(now.name).toBe("Ronso-Wächter");
+    expect(now.power).toBe(3); // Werte des Ogers
+    expect(_internals.defOf(game, game.cards[ronso]).rules.triggers.some(trigger => trigger.event === "attacks")).toBe(true); // „this ability“ bleibt
+  });
+
+  it("Klon aus dem Friedhof und Basis-Stärke (Effekt bis Zugende, Ausrüstung)", () => {
+    const { game, random } = started();
+    forest(game, "u0", 3);
+    put(game, "u1", "Oger", "graveyard");
+    const klon = castAndResolve(game, "u0", "Grabklon", random);
+    for (let i = 0; i < 6 && (game.stack.length > 0 || game.choice); i += 1) {
+      if (game.choice) act(game, "u0", { type: "choose", ids: [game.choice.options[0]] }, random);
+      else act(game, game.priority, { type: "pass" }, random);
+    }
+    const klonView = view(game, "u0").players[0].battlefield.find(c => c.id === klon);
+    expect(klonView.name).toBe("Oger");
+    expect(klonView.typeLine).toMatch(/Klingon Spy/);
+    expect(klonView.keywords).toContain("menace");
+
+    const bear = put(game, "u0", "Bär", "battlefield");
+    castAndResolve(game, "u0", "Höhensprung", random, [bear]);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    const stat = () => view(game, "u0").players[0].battlefield.find(c => c.id === bear);
+    expect([stat().power, stat().toughness]).toEqual([5, 5]);
+    _internals.finishTurn(game);
+    expect([stat().power, stat().toughness]).toEqual([2, 2]);
+    const arm = put(game, "u0", "Abrissarm", "battlefield");
+    game.cards[arm].attachedTo = bear;
+    game.cards[bear].counters["+1/+1"] = 1;
+    expect([stat().power, stat().toughness]).toEqual([8, 8]); // Basis 7/7 plus Marke
+    game.cards[bear].counters.flying = 0;
+    expect(cannotBlockReason(game, game.cards[bear], game.cards[put(game, "u1", "Bär", "battlefield")])).toMatch(/schwach/);
   });
 
   it("„For each opponent, create …“", () => {

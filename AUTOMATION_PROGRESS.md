@@ -48,6 +48,7 @@ Startpunkt der autonomen Phase (PR #69): Star Trek/FF 278/545 (51,0 %), alle Dec
 | 29 | Von der obersten Bibliothekskarte spielen/wirken (Länder, Kartentypen, Kreaturtypen, gewählter Typ, „with power N or greater“, nur solange ausgerüstet), oberste Karte sichtbar (offen für alle bei „revealed“, sonst nur für sich) und im Client anklickbar | 342 (62,8 %) | 939 (46,8 %) |
 | 30 | Lebensverlust als Ereignis: „Whenever an opponent/a player/you lose(s) life“ (mit „that much“), Bedingung „if a player/an opponent lost N or more life this turn“, Menge „players who lost life this turn“, „you gain that much life“ | 344 (63,1 %) | 942 (47,0 %) |
 | 31 | Verliehene Fähigkeiten in Anführungszeichen: Manafähigkeiten und aktivierte Fähigkeiten über Gruppen-Dauereffekte („<Gruppe> you control have "…"“, „Each <Filter> you control has "…"“), Ausrüstung und Auren (auch auf Ländern); Mana-Anzeige und Tappen im Client über verliehene Fähigkeiten | 345 (63,3 %) | 949 (47,3 %) |
+| 32 | Kopien: „~ becomes a copy of <Ziel/that creature/it> (until end of turn)“ mit „its name is ~“, „has this ability“, „legendary in addition“; Klone aus einem/eigenem Friedhof („put there from the battlefield this turn“), mit Filter und „until end of turn“; Basis-Stärke („has base power and toughness N/N“) als Effekt und über Ausrüstung; „can't be blocked by creatures with power N or less“ verleihbar | 349 (64,0 %) | 959 (47,8 %) |
 
 ## Implementierte Bausteine (Auswahl)
 

@@ -153,17 +153,31 @@ const KEYWORD_WORDS = ["flying", "haste", "trample", "vigilance", "menace", "lif
 export function parseCopyExceptions(text) {
   const mods = { kws: [], addSubtypes: [] };
   if (!text) return mods;
-  const parts = text.toLowerCase().replace(/\.$/, "").split(/,\s*(?:and\s+)?|\s+and\s+(?=it|its|he|she|they)/).map(part => part.trim()).filter(Boolean);
+  // Pronomen vereinheitlichen („her name“, „he's a …“, „his other types“) und „… and has menace“ als eigenen Teil
+  const normalized = text
+    .toLowerCase()
+    .replace(/\.$/, "")
+    .replace(/\b(?:her|his)\b/g, "its")
+    .replace(/\b(?:she|he)\b/g, "it")
+    .replace(/\b(?:she's|he's)\b/g, "it's")
+    .replace(/(other types) and (?:has|have) /, "$1, it has ");
+  const parts = normalized.split(/,\s*(?:and\s+)?|\s+and\s+(?=it|its|they)/).map(part => part.trim()).filter(Boolean);
   for (const part of parts) {
     let m;
-    if (/^(?:it|he|she|they) (?:isn't|aren't) legendary$/.test(part)) mods.nonlegendary = true;
+    if (/^(?:it|they) (?:isn't|aren't) legendary$/.test(part)) mods.nonlegendary = true;
+    else if (/^its name is ~$/.test(part)) mods.keepName = true;
+    else if ((m = part.match(/^it (?:has|gains) (?:([a-z ]+?) and )?this ability$/)) && (!m[1] || KEYWORD_WORDS.includes(m[1]))) {
+      mods.keepAbility = true;
+      if (m[1]) mods.kws.push(m[1]);
+    } else if (/^it's legendary in addition to its other types$/.test(part)) mods.legendary = true;
     else if ((m = part.match(/^(?:it|they) (?:has|have|gains?) ([a-z ]+)$/)) && KEYWORD_WORDS.includes(m[1])) mods.kws.push(m[1]);
-    else if ((m = part.match(/^(?:it's|they're) (?:a|an) ((?:\d+\/\d+ )?(?:(?:white|blue|black|red|green|colorless) )*(?:[a-z]+ )*?)(?:creature )?in addition to its other types$/))) {
+    else if ((m = part.match(/^(?:it's|they're) (?:a|an) ((?:\d+\/\d+ )?(?:(?:white|blue|black|red|green|colorless|legendary) )*(?:[a-z]+ )*?)(?:creature )?in addition to its other types$/))) {
       const words = m[1].trim().split(/\s+/).filter(Boolean);
       for (const word of words) {
         if (/^\d+\/\d+$/.test(word)) [mods.power, mods.toughness] = word.split("/").map(Number);
         else if (COLOR_WORDS[word]) mods.color = COLOR_WORDS[word];
         else if (word === "artifact") mods.artifact = true;
+        else if (word === "legendary") mods.legendary = true;
         else if (word !== "colorless") mods.addSubtypes.push(word);
       }
     } else if ((m = part.match(/^(?:it's|they're) (?:a|an) (\d+)\/(\d+) ((?:(?:white|blue|black|red|green) )*)([a-z]+)$/))) {

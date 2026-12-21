@@ -316,8 +316,22 @@ const dynamicBase = (game, card, toughness = false) => {
   if (toughness && rule?.powerOnly) return 0;
   return rule ? perCount(game, { controller: card.owner, source: card.id }, rule.per) * (rule.mult ?? 1) : 0;
 };
-const powerOf = (game, card) => (defOf(game, card).power ?? 0) + dynamicBase(game, card) + bonus(card) + (card.tp ?? 0) + staticEffects(game, card).p;
-const toughnessOf = (game, card) => (defOf(game, card).toughness ?? 0) + dynamicBase(game, card, true) + bonus(card) + (card.tt ?? 0) + staticEffects(game, card).th;
+/** Gesetzte Basis-Stärke („has base power and toughness N/N“): Effekt bis Zugende, dauerhaft oder durch Ausrüstung/Aura (zuletzt gesetzt gewinnt). */
+function baseOverride(game, card) {
+  if (card.tempBase) return card.tempBase;
+  let found = card.permBase ?? null;
+  for (const userId of game.seats) {
+    for (const id of game.players[userId].battlefield) {
+      const source = game.cards[id];
+      if (source.attachedTo === card.id && defOf(game, source).rules?.attachBase) found = defOf(game, source).rules.attachBase;
+    }
+  }
+  return found;
+}
+const basePower = (game, card) => baseOverride(game, card)?.p ?? (defOf(game, card).power ?? 0) + dynamicBase(game, card);
+const baseToughness = (game, card) => baseOverride(game, card)?.th ?? (defOf(game, card).toughness ?? 0) + dynamicBase(game, card, true);
+const powerOf = (game, card) => basePower(game, card) + bonus(card) + (card.tp ?? 0) + staticEffects(game, card).p;
+const toughnessOf = (game, card) => baseToughness(game, card) + bonus(card) + (card.tt ?? 0) + staticEffects(game, card).th;
 
 function emptyPlayer(name) {
   return {
@@ -510,6 +524,8 @@ function resetCardState(card) {
   card.attachedTo = null;
   card.tk = [];
   card.goadedBy = [];
+  delete card.tempBase;
+  delete card.permBase;
   card.owner = card.origOwner ?? card.owner;
   card.stolenUntilEot = false;
   card.chosenType = null;
@@ -798,6 +814,7 @@ function toGraveyard(game, card, from = "battlefield") {
   }
   placeParts(game, parts, "graveyard");
   card.lastCounters = { ...card.counters };
+  if (from === "battlefield") card.diedTurn = game.turn.number; // „put there from the battlefield this turn“
   resetCardState(card);
   owner.graveyard.push(card.id);
   if (from === "battlefield") offerCommanderReturn(game, card, "graveyard");
@@ -1178,6 +1195,7 @@ function finishTurn(game) {
     card.deathtouched = false;
     card.tp = 0;
     card.tt = 0;
+    delete card.tempBase;
     if (card.baseDef) {
       delete game.xdefs[card.def];
       card.def = card.baseDef;
@@ -1504,6 +1522,8 @@ export function cannotBlockReason(game, attacker, blocker) {
     if (hasKeyword(game, attacker, `${land}walk`) && game.players[blocker.owner].battlefield.some(id => defOf(game, game.cards[id]).types.land && hasSubtype(defOf(game, game.cards[id]), land))) return "Landwandern";
   }
   if (defOf(game, attacker).rules?.blockMinPower && powerOf(game, blocker) < defOf(game, attacker).rules.blockMinPower) return "Zu schwach zum Blocken";
+  const grantedMin = keywordsOfCard(game, attacker).map(word => word.match(/^block-min-power:(\d+)$/)).filter(Boolean).map(match => Number(match[1]));
+  if (grantedMin.length > 0 && powerOf(game, blocker) < Math.max(...grantedMin)) return "Zu schwach zum Blocken";
   if (hasKeyword(game, attacker, "skulk") && powerOf(game, blocker) > powerOf(game, attacker)) return "Schleichen";
   if (protectedFrom(game, attacker, blockerColors)) return "Schutz";
   return null;
@@ -1873,11 +1893,13 @@ function targetsLegal(game, specs, targets, controller, src, { checkLimit = true
 function copyDef(base, mods = {}) {
   const subtypes = (mods.addSubtypes ?? []).map(word => word[0].toUpperCase() + word.slice(1));
   const [front, back = ""] = String(base.typeLine ?? "").split(" — ");
-  const typeLine = `${mods.nonlegendary ? front.replace(/\bLegendary\s*/, "") : front}${mods.artifact && !/Artifact/.test(front) ? " Artifact" : ""}${subtypes.length || back ? ` — ${[back, ...subtypes].filter(Boolean).join(" ")}` : ""}`.trim();
+  const legendFront = mods.nonlegendary ? front.replace(/\bLegendary\s*/, "") : mods.legendary && !/Legendary/.test(front) ? `Legendary ${front}` : front;
+  const typeLine = `${legendFront}${mods.artifact && !/Artifact/.test(front) ? " Artifact" : ""}${subtypes.length || back ? ` — ${[back, ...subtypes].filter(Boolean).join(" ")}` : ""}`.trim();
   return {
     ...base,
+    ...(mods.name ? { name: mods.name } : {}),
     typeLine,
-    types: { ...base.types, ...(mods.nonlegendary ? { legendary: false } : {}), ...(mods.artifact ? { artifact: true } : {}) },
+    types: { ...base.types, ...(mods.nonlegendary ? { legendary: false } : {}), ...(mods.legendary ? { legendary: true } : {}), ...(mods.artifact ? { artifact: true } : {}) },
     ...(mods.power !== undefined ? { power: mods.power, toughness: mods.toughness, powerText: String(mods.power), toughnessText: String(mods.toughness) } : {}),
     ...(mods.color ? { manaCost: `{${mods.color}}` } : {}),
     keywords: [...new Set([...(base.keywords ?? []), ...(mods.kws ?? [])])]
@@ -2285,7 +2307,16 @@ function openEntryChoice(game, entry) {
       const types = defOf(game, other).types;
       return rule.what === "permanent" ? true : rule.what.includes("artifact") && types.artifact ? true : rule.what.includes("creature") ? types.creature : types[rule.what];
     };
-    const options = game.seats.flatMap(id => game.players[id].battlefield).filter(id => id !== card.id && fits(game.cards[id]) && (!rule.mine || game.cards[id].owner === entry.controller));
+    const fromGraveyard = rule.zone === "graveyard" || rule.zone === "anyGraveyard";
+    const pool = rule.zone === "graveyard" ? game.players[entry.controller].graveyard : rule.zone === "anyGraveyard" ? game.seats.flatMap(id => game.players[id].graveyard) : game.seats.flatMap(id => game.players[id].battlefield);
+    const options = pool.filter(id => {
+      const other = game.cards[id];
+      if (!other || id === card.id || !fits(other)) return false;
+      if (!fromGraveyard && rule.mine && other.owner !== entry.controller) return false;
+      if (!fromGraveyard && rule.spec && !passesSpecFilter(game, id, rule.spec, entry.controller, card)) return false;
+      if (rule.diedThisTurn && other.diedTurn !== game.turn.number) return false;
+      return true;
+    });
     if (options.length === 0) {
       delete card.pendingClone;
       return;
@@ -3087,6 +3118,42 @@ function runEffect(game, rawEffect, ctx, rest) {
       });
       for (const id of hits) game.cards[id].tapped = !effect.untap;
       addLog(game, `${name}: ${hits.length} Permanent(s) ${effect.untap ? "enttappt" : "getappt"}.`);
+      return false;
+    }
+    case "setBase": {
+      const cards = effect.self ? [sourceCard] : effect.t !== undefined ? [game.cards[ctx.targets[effect.t]]] : lastCards(ctx).map(id => game.cards[id]);
+      for (const card of cards) {
+        if (!card || !onBattlefield(game, card.id)) continue;
+        if (effect.eot) card.tempBase = { p: effect.p, th: effect.th };
+        else card.permBase = { p: effect.p, th: effect.th };
+        addLog(game, `${nameOf(game, card.id)} hat Basis-Stärke ${effect.p}/${effect.th}${effect.eot ? " bis zum Zugende" : ""}.`);
+      }
+      return false;
+    }
+    case "becomeCopy": {
+      // „~ becomes a copy of …“: die Karte übernimmt die kopierbaren Werte; „until end of turn“ endet mit dem Zug, sonst beim Verlassen des Schlachtfelds
+      const self = sourceCard;
+      const target = effect.t !== undefined ? game.cards[ctx.targets[effect.t]] : effect.subject ? game.cards[ctx.subjectCard] : null;
+      if (!self || !target || target.id === self.id || !onBattlefield(game, self.id) || !onBattlefield(game, target.id)) return false;
+      const ownKey = self.baseDef ?? self.cloneOf ?? self.def;
+      const own = game.defs[ownKey] ?? game.xdefs[ownKey];
+      const mods = { ...(effect.mods ?? {}), ...(effect.mods?.keepName ? { name: own.name } : {}) };
+      const def = copyDef(defOf(game, target), mods);
+      if (effect.mods?.keepAbility) {
+        // „and it has this ability“: die kopierende Fähigkeit bleibt erhalten
+        const keeps = item => JSON.stringify(item.effects ?? []).includes("becomeCopy");
+        def.rules = {
+          ...(def.rules ?? {}),
+          triggers: [...(def.rules?.triggers ?? []), ...(own.rules?.triggers ?? []).filter(keeps)],
+          activated: [...(def.rules?.activated ?? []), ...(own.rules?.activated ?? []).filter(keeps).map((item, i) => ({ ...item, index: (def.rules?.activated?.length ?? 0) + i }))]
+        };
+      }
+      const key = `copy:${self.id}:${tick(game)}`;
+      game.xdefs[key] = def;
+      if (effect.until === "eot") self.baseDef = self.baseDef ?? self.def;
+      else self.cloneOf = self.cloneOf ?? self.def;
+      self.def = key;
+      addLog(game, `${own.name} wird ${effect.until === "eot" ? "bis zum Zugende " : ""}zur Kopie von ${defOf(game, target).name}.`);
       return false;
     }
     case "countersEach": {
@@ -4233,9 +4300,11 @@ function chooseAction(game, userId, action, random, now) {
       const chosen = game.cards[ids[0]];
       if (!card || !chosen || !onBattlefield(game, card.id)) break;
       const rule = defOf(game, card).rules?.cloneOnEnter ?? { mods: {} };
-      const key = `clone:${card.id}`;
-      game.xdefs[key] = copyDef(defOf(game, chosen), rule.mods);
-      card.cloneOf = card.cloneOf ?? card.def;
+      const key = `clone:${card.id}:${tick(game)}`;
+      const ownName = defOf(game, card).name;
+      game.xdefs[key] = copyDef(defOf(game, chosen), { ...rule.mods, ...(rule.mods?.keepName ? { name: ownName } : {}) });
+      if (rule.untilEot) card.baseDef = card.baseDef ?? card.def; // „until end of turn“
+      else card.cloneOf = card.cloneOf ?? card.def;
       card.def = key;
       if (rule.mods?.plusCounters) {
         const n = rule.mods.plusCounters === "x" ? card.enterX ?? 0 : ({ one: 1, two: 2, three: 3 }[rule.mods.plusCounters] ?? Number(rule.mods.plusCounters) ?? 0);
@@ -5892,4 +5961,4 @@ export function playerLeft(game, userId, { random = Math.random, now = Date.now(
 export { poolTotal };
 
 /** Hilfsfunktionen für den Bot (nur lesend). */
-export const _internals = { defOf, powerOf, toughnessOf, hasKeyword, onBattlefield, alive, cannotBlockReason, attackTargetOwner };
+export const _internals = { defOf, powerOf, toughnessOf, hasKeyword, onBattlefield, alive, cannotBlockReason, attackTargetOwner, finishTurn };

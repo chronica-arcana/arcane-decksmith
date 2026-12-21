@@ -242,7 +242,8 @@ const TYPE_WORDS = "(creature|land|artifact|enchantment|planeswalker|instant|sor
 /** Ein einzelner Satz (ohne Schlusspunkt, kleingeschrieben außer Symbolen). Gibt Effekte zurück oder `null`. */
 function parseSentence(raw, specs) {
   // Fähigkeitswort vor einer Bedingung („Metalcraft — If you control …“, „Threshold — …“) trägt keine Regel
-  const s = raw.trim().replace(/\.$/, "").replace(/^[A-Z][A-Za-z' ]{2,30} — (?=if |as long as )/i, "");
+  // „her“/„him“ meint in Kartentexten immer die (benannte) Karte selbst
+  const s = raw.trim().replace(/\.$/, "").replace(/^[A-Z][A-Za-z' ]{2,30} — (?=if |as long as )/i, "").replace(/\b(on|from|to) (?:her|him)\b/gi, "$1 ~");
   const lower = s.toLowerCase().replace(/^it deals/, "~ deals");
   let m;
 
@@ -316,6 +317,34 @@ function parseSentence(raw, specs) {
   }
 
   if ((m = lower.match(/^return an? (permanent|creature|artifact|enchantment) you control to its owner's hand$/))) return [{ type: "bounceOwn", what: m[1] }];
+  // „Until end of turn, it has base power and toughness 5/5“ / „It has base power and toughness 4/4“
+  if ((m = lower.match(/^(until end of turn, )?(it|that creature|~) has base power and toughness (\d+)\/(\d+)( until end of turn)?$/))) {
+    const ref = m[2] === "~" ? { self: true } : specs.length > 0 ? { t: specs.length - 1 } : { last: true };
+    return [{ type: "setBase", ...ref, p: Number(m[3]), th: Number(m[4]), eot: Boolean(m[1] || m[5]) }];
+  }
+  if ((m = lower.match(/^(target creature[a-z ,']*?) has base power and toughness (\d+)\/(\d+) until end of turn$/))) {
+    const t = addTarget(specs, m[1]);
+    if (t !== null) return [{ type: "setBase", t, p: Number(m[2]), th: Number(m[3]), eot: true }];
+  }
+  // „(you may have) ~ become(s) a copy of <Ziel|that creature|it> (until end of turn)(, except …)“
+  if ((m = s.match(/^(you may have )?(?:~|(?<=have )it) becomes? a copy of (.+?)( until end of turn| until your next turn)?(?:, except (.+))?$/i))) {
+    const mods = parseCopyExceptions(m[4]);
+    const what = m[2].toLowerCase();
+    let ref = null;
+    if (/^(?:up to one )?(?:other |another )?target /.test(what)) {
+      const phrase = what.replace(/^up to one other target /, "another target ").replace(/^up to one target /, "target ").replace(/^other target /, "another target ");
+      const t = addTarget(specs, phrase);
+      if (t !== null) {
+        if (/^up to one /.test(what)) specs[t] = { ...specs[t], optional: true };
+        ref = { t };
+      }
+    } else if (/^that creature$/.test(what)) ref = specs.length > 0 ? { t: specs.length - 1 } : { subject: true };
+    else if (/^it$/.test(what)) ref = { subject: true };
+    if (mods && ref) {
+      const effect = { type: "becomeCopy", ...ref, mods, until: m[3] ? (/next turn/i.test(m[3]) ? "nextTurn" : "eot") : "permanent" };
+      return m[1] ? [{ type: "may", effects: [effect] }] : [effect];
+    }
+  }
   // „Tap target creature. … exile that creature“: bezieht sich auf das letzte Ziel
   if ((m = lower.match(/^(destroy|exile|tap|untap) that (creature|permanent|artifact)$/)) && specs.length > 0) return [{ type: m[1], t: specs.length - 1 }];
   if ((m = lower.match(/^(tap or untap) (target permanent|target creature|target artifact|target land)$/))) {
@@ -1209,6 +1238,11 @@ function parseAttachClauses(text) {
       mode = null;
       continue;
     }
+    if ((m = part.match(/^can't be blocked by creatures with power (\d+) or less$/))) {
+      out.grants.push(`block-min-power:${Number(m[1]) + 1}`);
+      mode = null;
+      continue;
+    }
     if ((m = part.match(/^(has|loses) (.+)$/))) {
       mode = m[1] === "has" ? "grants" : "revokes";
       part = m[2];
@@ -1341,6 +1375,8 @@ function describeBase(effect) {
     case "counterTo": return "";
     case "ifCounterThisTurn": return `Wenn in diesem Zug ein Marker auf diese Karte kam: ${effect.effects.map(describeEffect).join(" ")}`;
     case "goad": return effect.all ? "Stachelt alle gegnerischen Kreaturen auf." : "Stachelt die Kreatur auf (muss angreifen, nicht dich).";
+    case "setBase": return `Basis-Stärke ${effect.p}/${effect.th}${effect.eot ? " bis zum Zugende" : ""}.`;
+    case "becomeCopy": return `Wird ${effect.until === "eot" ? "bis zum Zugende " : ""}zur Kopie${effect.mods?.keepName ? " (Name bleibt)" : ""}.`;
     case "countersEach": return `${effect.n}× ${effect.kind}-Marker auf jedes passende Permanent.`;
     case "countersAll": return `${effect.n}× ${effect.kind}-Marker auf jede ${effect.other ? "andere " : ""}eigene Kreatur.`;
     case "digUntil": return "Deckt Karten auf, bis eine Kreatur erscheint; sie kommt auf die Hand, der Rest unter die Bibliothek.";
@@ -2174,6 +2210,27 @@ export function parseCardText({ name, typeLine, oracleText }) {
         continue;
       }
     }
+    // Weitere Klon-Formen: aus einem Friedhof, mit Filter („with power 4 or greater“) oder nur bis Zugende („As ~ enters, … until end of turn“)
+    const cloneMore = line.match(/^(?:[^—]{1,40} — )?(?:as ~ enters, )?you may have (?:~|it) (?:enter as|become) a copy of (?:any|a|an) (.+?)( until end of turn)?(?:, except (.+?))?\.?$/i);
+    if (cloneMore) {
+      const mods = parseCopyExceptions(cloneMore[3]);
+      const what = cloneMore[1].toLowerCase();
+      let rule = null;
+      const gy = what.match(/^creature card in (a|your) graveyard( that was put there from the battlefield this turn)?$/);
+      if (gy) rule = { what: "creature", zone: gy[1] === "a" ? "anyGraveyard" : "graveyard", ...(gy[2] ? { diedThisTurn: true } : {}) };
+      else {
+        const spec = parseTargetSpec(`target ${what.replace(/ on the battlefield$/, "")}`);
+        if (spec && ["creature", "myCreature", "artifact", "permanent", "enchantment"].includes(spec.kind)) {
+          const filter = { ...spec };
+          delete filter.ctrl;
+          rule = { what: spec.kind === "myCreature" ? "creature" : spec.kind === "permanent" && spec.anyTypes ? spec.anyTypes.join(" or ") : spec.kind, mine: spec.ctrl === "you" || spec.kind === "myCreature", spec: filter };
+        }
+      }
+      if (mods && rule) {
+        result.cloneOnEnter = { ...rule, mods, ...(cloneMore[2] ? { untilEot: true } : {}) };
+        continue;
+      }
+    }
     if (/^untap all artifacts you control during each other player's untap step\.?$/i.test(line)) {
       result.untapArtifactsOthers = true;
       continue;
@@ -2465,6 +2522,12 @@ export function parseCardText({ name, typeLine, oracleText }) {
         protection.push(...colors.toLowerCase().split(/,? (?:and )?from /).map(color => COLOR_LETTERS[color.trim()]));
         return "";
       });
+      let base = null;
+      rest = rest.replace(/(?:,\s*)?(?:and )?has base power and toughness (\d+)\/(\d+)/i, (whole, p, th) => {
+        base = { p: Number(p), th: Number(th) };
+        return "";
+      });
+      rest = rest.trim().replace(/^and\s+/i, "");
       let perQ = null;
       rest = rest.replace(/gets ([+-]\d+)\/([+-]\d+) for each (.+?)(?= and |,|$)/i, (whole, p, th, tail) => {
         const quantity = parseForEach(tail.replace(/ on ~$/, " on ~"), phrase => parseTargetSpec(phrase));
@@ -2474,7 +2537,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
       });
       rest = rest.replace(/(?:,\s*)?(?:and )?is an? [a-z ]+ in addition to its other (?:creature )?types/gi, "").replace(/,\s*(?=,|$)/g, "").replace(/\s+and\s*$/i, "").trim();
       if (!rest || /^(gets|has|is)$/i.test(rest)) rest = "gets +0/+0";
-      if (ok && (grantedTriggers.length > 0 || grantedActivated.length > 0 || grantedMana || protection.length > 0 || perQ)) {
+      if (ok && (grantedTriggers.length > 0 || grantedActivated.length > 0 || grantedMana || protection.length > 0 || perQ || base)) {
         const clauses = parseAttachClauses(rest.replace(/^is /i, "gets +0/+0 and "));
         if (clauses) {
           result.attach = {
@@ -2488,6 +2551,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
           if (grantedTriggers.length) result.attachTriggers = [...(result.attachTriggers ?? []), ...grantedTriggers];
           if (grantedActivated.length) result.attachActivated = [...(result.attachActivated ?? []), ...grantedActivated];
           if (grantedMana) result.attachMana = grantedMana;
+          if (base) result.attachBase = base;
           continue;
         }
       }
@@ -2626,7 +2690,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
           : [triggerEvent(trigger[1], condition)];
       if (events.every(Boolean)) {
         const selfEvent = events.every(event => ["etb", "attacks", "blocks", "dealsCombatDamage", "dies", "leaves", "dealtDamage", "selfCounter"].includes(event.event));
-        const effectText = selfEvent ? trigger[3].replace(/\b(on|it deals|returns?|gets?) it\b/g, match => match.replace(/\bit\b/, "~")) : trigger[3];
+        const effectText = selfEvent ? trigger[3].replace(/\b(on|it deals|returns?|gets?) (?:it|her|him)\b/g, match => match.replace(/\b(?:it|her|him)$/, "~")) : trigger[3];
         const parsed = parseEffectText(effectText);
         if (parsed.specs.filter(spec => spec.limitGroup === undefined).length <= 3) {
           for (const event of events) result.triggers.push({ ...event, text: line, ...parsed });

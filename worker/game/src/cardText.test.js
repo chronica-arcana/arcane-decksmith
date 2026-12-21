@@ -392,6 +392,23 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Creature — X", "Each Human creature you control has \"{R}, {T}: This creature deals 1 damage to any target.\"").grantedAbilities[0].spec).toMatchObject({ subtypes: ["human"] });
   });
 
+  it("Kopien („becomes a copy …“, Klone aus dem Friedhof, bis Zugende) und Basis-Stärke", () => {
+    const shore = parse("Land", "{4}{U}: ~ becomes a copy of target creature you control until end of turn, except it isn't legendary and it's a Robot artifact in addition to its other types.").activated[0];
+    expect(shore.effects[0]).toMatchObject({ type: "becomeCopy", t: 0, until: "eot", mods: { nonlegendary: true, artifact: true, addSubtypes: ["robot"] } });
+    const kimahri = parse("Creature — Ronso", "At the beginning of combat on your turn, put a +1/+1 counter on ~ and tap target creature an opponent controls. Then you may have ~ become a copy of that creature, except its name is ~ and it has vigilance and this ability.").triggers[0];
+    expect(kimahri.unparsed).toEqual([]);
+    expect(kimahri.effects[2].effects[0]).toMatchObject({ type: "becomeCopy", t: 0, until: "permanent", mods: { keepName: true, keepAbility: true, kws: ["vigilance"] } });
+    expect(parse("Creature — X", "Whenever a Dragon you control enters, you may have ~ become a copy of it until end of turn, except its name is ~ and it's legendary in addition to its other types.").triggers[0].effects[0].effects[0]).toMatchObject({ subject: true, mods: { legendary: true } });
+    expect(parse("Creature — Klingon", "ChoH'a' — You may have ~ enter as a copy of a creature card in a graveyard, except he's a Klingon Spy in addition to his other types and has menace.").cloneOnEnter).toMatchObject({ zone: "anyGraveyard", mods: { kws: ["menace"], addSubtypes: ["klingon", "spy"] } });
+    expect(parse("Creature — Trill", "You may have ~ enter as a copy of any creature card in your graveyard that was put there from the battlefield this turn, except her name is ~ and she's a legendary Trill in addition to her other types.").cloneOnEnter).toMatchObject({ zone: "graveyard", diedThisTurn: true, mods: { keepName: true, legendary: true } });
+    expect(parse("Artifact", "{T}: Add {R}.\nAs ~ enters, you may have it become a copy of any creature on the battlefield until end of turn, except it has haste.").cloneOnEnter).toMatchObject({ untilEot: true, mods: { kws: ["haste"] } });
+    expect(parse("Creature — Dragon", "You may have ~ enter as a copy of a creature you control with power 4 or greater, except it's a Dragon in addition to its other types and it has flying.").cloneOnEnter).toMatchObject({ mine: true, spec: { stat: { op: "gte", n: 4 } } });
+    expect(parse("Instant", "Put a flying counter on target creature you control. Until end of turn, it has base power and toughness 5/5.").spell.effects[1]).toEqual({ type: "setBase", t: 0, p: 5, th: 5, eot: true });
+    const arm = parse("Artifact — Equipment", "Equipped creature has base power and toughness 7/7 and can't be blocked by creatures with power 2 or less.\nEquip {7}");
+    expect(arm.attachBase).toEqual({ p: 7, th: 7 });
+    expect(arm.attach.grants).toEqual(["block-min-power:3"]);
+  });
+
   it("Goad-Sätze", () => {
     expect(parse("Instant", "Goad target creature.").spell.effects).toEqual([{ type: "goad", t: 0 }]);
     expect(parse("Sorcery", "Goad all creatures you don't control.").spell.effects).toEqual([{ type: "goad", all: true }]);
