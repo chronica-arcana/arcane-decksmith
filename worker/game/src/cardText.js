@@ -1737,6 +1737,20 @@ const stripPrefix = line => line.replace(/^[•*]\s*/, "").replace(/^[A-Z][^—.
  * Zerlegt den Text einer Karte in Zauber-Effekt, Auslöser, aktivierte Fähigkeiten und nicht automatisch behandelbare Hinweise.
  * @returns {{ spell: object|null, triggers: object[], activated: object[], notes: string[] }}
  */
+/**
+ * Fähigkeit in Anführungszeichen, die ein anderes Permanent verleiht („has "{T}: Add one mana of any color."“):
+ * Manafähigkeit, aktivierte Fähigkeiten oder Auslöser – oder `null`, wenn etwas nicht verstanden wird.
+ */
+function parseGrantedAbility(quoted) {
+  const text = quoted.replace(/\bthis (?:creature|land|artifact|permanent|token)\b/gi, "~").replace(/,$/, "").trim();
+  const mana = text.match(/^\{T\}: Add (one mana of any color|(?:\{[WUBRGC]\})+)\.?$/i);
+  if (mana) return { mana: /any color/i.test(mana[1]) ? [["W", "U", "B", "R", "G"]] : [...mana[1].matchAll(/\{([WUBRGC])\}/gi)].map(x => [x[1].toUpperCase()]), activated: [], triggers: [] };
+  const sub = parseCardText({ name: "~", typeLine: "Creature", oracleText: text });
+  if (sub.notes.length > 0 || sub.activated.some(ability => ability.unparsed.length > 0) || sub.triggers.some(trigger => trigger.unparsed.length > 0)) return null;
+  if (sub.activated.length === 0 && sub.triggers.length === 0) return null;
+  return { mana: null, activated: sub.activated, triggers: sub.triggers };
+}
+
 /** Overload wird nur für Zauber mit genau einem Ziel automatisiert (aus „target“ wird „each“); sonst bleibt es ein Hinweis. */
 function checkOverload(result) {
   if (result.overload && !(result.spell && !result.spell.modes && result.spell.specs.length === 1 && !result.spell.specs[0].optional && result.spell.unparsed.length === 0)) {
@@ -1963,6 +1977,16 @@ export function parseCardText({ name, typeLine, oracleText }) {
         result.statics.push({ scope: typedKw[1] ? "youOther" : "you", anyOf, p: 0, th: 0, grants });
         continue;
       }
+    }
+    // „<Gruppe> you control have "{T}: …"“ / „Each <Filter> you control has "…"“: verliehene aktivierte bzw. Manafähigkeit
+    const groupHas = line.match(/^(?:each )?(.+?) you control (?:have|has) "(.+)"\.?$/i);
+    const groupFilter = groupHas ? groupSpec(`${groupHas[1].toLowerCase()} you control`) ?? groupSpec(`${groupHas[1].toLowerCase().replace(/ creatures?$/, "")} you control`) : null;
+    const groupGrant = groupFilter ? parseGrantedAbility(groupHas[2]) : null;
+    if (groupGrant && groupGrant.triggers.length === 0) {
+      const filter = { ...groupFilter };
+      delete filter.ctrl;
+      result.grantedAbilities = [...(result.grantedAbilities ?? []), { spec: filter, activated: groupGrant.activated, mana: groupGrant.mana }];
+      continue;
     }
     const grantedTrigger = line.match(/^(artifact creatures|creatures|[a-z]+s) you control have "(.+)"\.?$/i);
     if (grantedTrigger) {
@@ -2409,6 +2433,14 @@ export function parseCardText({ name, typeLine, oracleText }) {
         continue;
       }
     }
+    // „Enchanted land has "{T}: …"“: verliehene Fähigkeit an einem Nicht-Kreatur-Permanent
+    const attachedHas = line.match(/^enchanted (land|artifact|permanent) has "(.+)"\.?$/i);
+    const attachedGrant = attachedHas ? parseGrantedAbility(attachedHas[2]) : null;
+    if (attachedGrant && attachedGrant.triggers.length === 0) {
+      if (attachedGrant.activated.length) result.attachActivated = [...(result.attachActivated ?? []), ...attachedGrant.activated];
+      if (attachedGrant.mana) result.attachMana = attachedGrant.mana;
+      continue;
+    }
     // Dauerbonus durch Anhängen: „Equipped creature gets +2/+1, has trample and loses flying.“
     const attach = line.match(/^(?:equipped|enchanted) creature (gets|has|loses|is) (.+?)\.?$/i);
     if (attach) {
@@ -2416,10 +2448,16 @@ export function parseCardText({ name, typeLine, oracleText }) {
       let rest = `${attach[1]} ${attach[2]}`;
       let ok = true;
       const grantedTriggers = [];
-      rest = rest.replace(/(?:,\s*)?(?:and )?has "([^"]+)"/gi, (whole, quoted) => {
-        const sub = parseCardText({ name: "~", typeLine: "Creature", oracleText: quoted.replace(/\bthis creature\b/gi, "~").replace(/,$/, "") });
-        if (sub.triggers.length === 0 || sub.notes.length > 0 || sub.activated.length > 0 || sub.triggers.some(trigger => trigger.unparsed.length > 0)) ok = false;
-        grantedTriggers.push(...sub.triggers);
+      const grantedActivated = [];
+      let grantedMana = null;
+      rest = rest.replace(/(?:,\s*)?(?:and )?(?:has )?"([^"]+)"/gi, (whole, quoted) => {
+        const granted = parseGrantedAbility(quoted);
+        if (!granted) ok = false;
+        else {
+          grantedTriggers.push(...granted.triggers);
+          grantedActivated.push(...granted.activated);
+          if (granted.mana) grantedMana = granted.mana;
+        }
         return "";
       });
       const protection = [];
@@ -2436,7 +2474,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
       });
       rest = rest.replace(/(?:,\s*)?(?:and )?is an? [a-z ]+ in addition to its other (?:creature )?types/gi, "").replace(/,\s*(?=,|$)/g, "").replace(/\s+and\s*$/i, "").trim();
       if (!rest || /^(gets|has|is)$/i.test(rest)) rest = "gets +0/+0";
-      if (ok && (grantedTriggers.length > 0 || protection.length > 0 || perQ)) {
+      if (ok && (grantedTriggers.length > 0 || grantedActivated.length > 0 || grantedMana || protection.length > 0 || perQ)) {
         const clauses = parseAttachClauses(rest.replace(/^is /i, "gets +0/+0 and "));
         if (clauses) {
           result.attach = {
@@ -2448,6 +2486,8 @@ export function parseCardText({ name, typeLine, oracleText }) {
             ...(perQ ? { perQ } : {})
           };
           if (grantedTriggers.length) result.attachTriggers = [...(result.attachTriggers ?? []), ...grantedTriggers];
+          if (grantedActivated.length) result.attachActivated = [...(result.attachActivated ?? []), ...grantedActivated];
+          if (grantedMana) result.attachMana = grantedMana;
           continue;
         }
       }

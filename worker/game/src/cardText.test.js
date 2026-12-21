@@ -383,6 +383,15 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Artifact", "{T}: Put a soul counter on ~ for each player who lost life this turn.").activated[0].effects[0].perQ).toEqual({ kind: "playersLostLife", who: "any" });
   });
 
+  it("Verliehene Fähigkeiten in Anführungszeichen (Mana, aktiviert) für Gruppen, Auren und Ausrüstung", () => {
+    expect(parse("Enchantment", "Creature tokens you control have \"{T}: Add one mana of any color.\"").grantedAbilities[0]).toMatchObject({ spec: { kind: "creature", token: true }, mana: [["W", "U", "B", "R", "G"]] });
+    expect(parse("Enchantment — Aura", "Enchant land\nEnchanted land has \"{T}, Pay 1 life: Draw a card.\"").attachActivated[0].effects).toEqual([{ type: "draw", who: { k: "you" }, n: 1 }]);
+    const gear = parse("Artifact — Equipment", "Equipped creature gets +2/+2 and has vigilance and \"{T}: Add {G}.\"\nEquip {2}");
+    expect(gear.attachMana).toEqual([["G"]]);
+    expect(gear.attach).toMatchObject({ p: 2, th: 2, grants: ["vigilance"] });
+    expect(parse("Creature — X", "Each Human creature you control has \"{R}, {T}: This creature deals 1 damage to any target.\"").grantedAbilities[0].spec).toMatchObject({ subtypes: ["human"] });
+  });
+
   it("Goad-Sätze", () => {
     expect(parse("Instant", "Goad target creature.").spell.effects).toEqual([{ type: "goad", t: 0 }]);
     expect(parse("Sorcery", "Goad all creatures you don't control.").spell.effects).toEqual([{ type: "goad", all: true }]);

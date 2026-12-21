@@ -593,10 +593,52 @@ function entryConditionMet(game, card, condition) {
 }
 
 /** Manaoptionen einer Karte (bei „Thriving“-Ländern kommt die gewählte Farbe dazu). */
+/** Von anderen Permanents verliehene Fähigkeiten: angehängte Ausrüstung/Auren und „<Gruppe> you control have "…"“. */
+function grantedOf(game, card) {
+  const out = { activated: [], mana: null };
+  if (!onBattlefield(game, card.id)) return out;
+  const addMana = units => {
+    if (!units) return;
+    out.mana = out.mana && out.mana.length === 1 && units.length === 1 ? [[...new Set([...out.mana[0], ...units[0]])]] : out.mana ?? units;
+  };
+  for (const userId of game.seats) {
+    for (const id of game.players[userId].battlefield) {
+      const source = game.cards[id];
+      const rules = defOf(game, source).rules;
+      if (!rules) continue;
+      if (source.attachedTo === card.id) {
+        out.activated.push(...(rules.attachActivated ?? []));
+        addMana(rules.attachMana);
+      }
+      if (userId !== card.owner) continue;
+      for (const grant of rules.grantedAbilities ?? []) {
+        if (!subjectMatches(game, card, grant.spec, source)) continue;
+        out.activated.push(...grant.activated);
+        addMana(grant.mana);
+      }
+    }
+  }
+  return out;
+}
+
+/** Eigene und verliehene aktivierte Fähigkeiten (verliehene hinten angehängt, Index fortlaufend). */
+function abilitiesOf(game, card) {
+  const own = defOf(game, card).rules?.activated ?? [];
+  const granted = grantedOf(game, card).activated;
+  return granted.length === 0 ? own : [...own, ...granted.map((ability, i) => ({ ...ability, index: own.length + i, granted: true }))];
+}
+
 function effectiveMana(game, card) {
   const def = defOf(game, card);
   // „Lands you control have ‚{T}: Add one mana of any color.‘“ (Chromatic Lantern)
   if (def.types.land && game.players[card.owner].battlefield.some(id => defOf(game, game.cards[id]).rules?.landsAnyColor)) return [["W", "U", "B", "R", "G"]];
+  const granted = grantedOf(game, card).mana;
+  if (granted) {
+    const base = def.mana;
+    if (!base) return granted;
+    if (base.length === 1 && granted.length === 1) return [[...new Set([...base[0], ...granted[0]])]];
+    return base;
+  }
   if (!def.mana) return null;
   if (def.rules?.chooseColor && card.chosenColor) return def.mana.map(unit => (unit.includes(card.chosenColor) ? unit : [...unit, card.chosenColor]));
   return def.mana;
@@ -4554,7 +4596,7 @@ export function abilityOptions(game, userId, card) {
   const def = defOf(game, card);
   const owner = game.players[card.owner];
   const where = onBattlefield(game, card.id) ? "battlefield" : owner?.graveyard.includes(card.id) ? "graveyard" : owner?.hand.includes(card.id) ? "hand" : null;
-  const list = (def.rules?.activated ?? []).filter(ability => (ability.zone ?? "battlefield") === where);
+  const list = abilitiesOf(game, card).filter(ability => (ability.zone ?? "battlefield") === where);
   if (list.length === 0 || card.owner !== userId) return [];
   const player = game.players[userId];
   const playing = game.phase === "playing" && !player.eliminated && !game.pendingDiscard && !game.choice && !game.manual;
@@ -4639,8 +4681,8 @@ function cardView(game, id, viewerId, { hideFace = false } = {}) {
     mutate: card.owner === viewerId ? mutateOptions(game, viewerId, card) : null,
     mutated: card.mutStack ? card.mutStack.length : 0,
     rulesNotes: (def.rules?.notes ?? []).slice(0, 4).map(note => note.replace(/~/g, def.name)),
-    mana: Boolean(def.mana),
-    manaColors: def.mana ? [...new Set(effectiveMana(game, card).flat())] : [],
+    mana: Boolean(effectiveMana(game, card)),
+    manaColors: effectiveMana(game, card) ? [...new Set(effectiveMana(game, card).flat())] : [],
     ...(card.owner === viewerId ? { play: playOptions(game, viewerId, id) } : {})
   };
 }
@@ -5178,7 +5220,7 @@ function tapManaAction(game, userId, action) {
   const found = locate(game, userId, action.id);
   if (!found || found.zone !== "battlefield") return fail("Diese Karte liegt nicht auf deinem Schlachtfeld.");
   const def = defOf(game, found.card);
-  if (!def.mana) return fail("Diese Karte erzeugt kein einfaches Mana.");
+  if (!effectiveMana(game, found.card)) return fail("Diese Karte erzeugt kein einfaches Mana.");
   if (found.card.tapped) return fail("Diese Karte ist bereits getappt.");
   if (isSick(game, found.card)) return fail("Diese Kreatur ist noch beschwörungsmüde.");
   const additions = [];
@@ -5477,7 +5519,7 @@ function activateAction(game, userId, action) {
   const player = game.players[userId];
   if (!hasWindow(game, userId)) return fail("Du hast gerade keine Priorität.");
   const found = locate(game, userId, action.id);
-  const ability = found ? defOf(game, found.card).rules?.activated?.[action.index] : null;
+  const ability = found ? abilitiesOf(game, found.card)[action.index] : null;
   const wantZone = ability?.zone ?? "battlefield";
   if (!found || found.zone !== wantZone) return fail(wantZone === "graveyard" ? "Die Karte muss auf deinem Friedhof liegen." : "Die Karte muss auf deinem Schlachtfeld liegen.");
   const card = found.card;

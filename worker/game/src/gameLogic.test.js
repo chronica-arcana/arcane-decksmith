@@ -273,6 +273,8 @@ const LIB = [
   ["topbears", "Bärenvorschau", "Enchantment", "{G}", 2, {}, "You may look at the top card of your library any time.\nYou may cast Bear spells from the top of your library."],
   ["bloodsip", "Blutkelch", "Enchantment", "{G}", 2, {}, "Whenever an opponent loses life, you gain that much life."],
   ["lostcheck", "Verlustwächter", "Enchantment", "{G}", 2, {}, "At the beginning of your end step, if a player lost 4 or more life this turn, you gain 10 life."],
+  ["tokenmana", "Spielsteinquelle", "Enchantment", "{G}", 2, {}, "Bear creatures you control have \"{T}: Add one mana of any color.\""],
+  ["managear", "Wachstumsstab", "Artifact — Equipment", "{1}", 2, {}, "Equipped creature gets +1/+1 and has \"{T}, Pay 1 life: Draw a card.\"\nEquip {1}"],
 ];
 const facts = new Map();
 
@@ -1731,6 +1733,31 @@ describe("Bedingungen, Modi, X und Cycling", () => {
       if (game.turn.active !== "u0") break;
     }
     expect(game.players.u0.life).toBe(life + 4 + 10);
+  });
+
+  it("Verliehene Fähigkeiten: Mana für eine Gruppe, aktivierte Fähigkeit über Ausrüstung", () => {
+    const { game, random } = started();
+    const bear = put(game, "u0", "Bär", "battlefield");
+    game.cards[bear].sinceSeq = -1;
+    const card = () => view(game, "u0").players[0].battlefield.find(c => c.id === bear);
+    expect(card().mana).toBe(false);
+    put(game, "u0", "Spielsteinquelle", "battlefield");
+    expect(card().manaColors).toEqual(["W", "U", "B", "R", "G"]);
+    expect(act(game, "u0", { type: "tapMana", id: bear, color: "R" }, random).ok).toBe(true);
+    expect(game.players.u0.pool.R).toBe(1);
+    const other = put(game, "u0", "Falke", "battlefield");
+    game.cards[other].sinceSeq = -1;
+    const gear = put(game, "u0", "Wachstumsstab", "battlefield");
+    game.cards[gear].attachedTo = other;
+    const abilities = view(game, "u0").players[0].battlefield.find(c => c.id === other).abilities;
+    expect(abilities).toHaveLength(1);
+    const hand = game.players.u0.hand.length;
+    const life = game.players.u0.life;
+    expect(act(game, "u0", { type: "activate", id: other, index: abilities[0].index }, random).ok).toBe(true);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.hand.length).toBe(hand + 1);
+    expect(game.players.u0.life).toBe(life - 1);
+    expect(game.cards[other].tapped).toBe(true);
   });
 
   it("„For each opponent, create …“", () => {
