@@ -287,6 +287,9 @@ const LIB = [
   ["snuff", "Lebensschnitt", "Instant", "{3}{G}", 2, {}, "If you control a Forest, you may pay 4 life rather than pay this spell's mana cost.\nDestroy target creature."],
   ["dualcast", "Doppelwirker", "Creature — Wizard", "{G}", 2, { power: "1", toughness: "1" }, "Dualcast — The second spell you cast each turn costs {2} less to cast."],
   ["mainexile", "Hauptschlag", "Instant", "{G}", 2, {}, "Destroy target artifact. If you cast this spell during your main phase, you may destroy up to one other target artifact."],
+  ["broodmoth", "Lichtmotte", "Creature — Insect", "{G}", 2, { power: "1", toughness: "1", keywords: ["Flying"] }, "Whenever a creature you control without flying dies, return it to the battlefield under its owner's control with a flying counter on it."],
+  ["bane", "Fortschrittsfluch", "Creature — Elemental", "{G}", 2, { power: "2", toughness: "2" }, "When Fortschrittsfluch enters, destroy all artifacts and enchantments. Put a +1/+1 counter on Fortschrittsfluch for each permanent destroyed this way."],
+  ["discoverer", "Entdeckerin", "Sorcery", "{G}", 2, {}, "Discover 2."],
 ];
 const facts = new Map();
 
@@ -1916,6 +1919,40 @@ describe("Bedingungen, Modi, X und Cycling", () => {
       else act(game, game.priority, { type: "pass" }, random);
     }
     expect(game.players.u1.graveyard).toEqual(expect.arrayContaining([a1, a2]));
+  });
+
+  it("Fokus-Paket C: Rückkehr mit Flugmarke, „for each permanent destroyed this way“, Discover", () => {
+    const { game, random } = started();
+    forest(game, "u0", 4);
+    put(game, "u0", "Lichtmotte", "battlefield");
+    const bear = put(game, "u0", "Bär", "battlefield");
+    game.cards[bear].damage = 5;
+    act(game, "u0", { type: "pass" }, random);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.battlefield).toContain(bear);
+    expect(game.cards[bear].counters.flying).toBe(1);
+
+    game.turn.phase = "main1";
+    game.priority = "u0";
+    game.stack = [];
+    put(game, "u1", "Altar", "battlefield");
+    put(game, "u0", "Altar", "battlefield");
+    const bane = castAndResolve(game, "u0", "Fortschrittsfluch", random);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.cards[bane].counters["+1/+1"]).toBe(2);
+
+    const top = put(game, "u0", "Bär", "library");
+    game.players.u0.library.splice(game.players.u0.library.indexOf(top), 1);
+    game.players.u0.library.push(top);
+    const land = put(game, "u0", "Forest", "library");
+    game.players.u0.library.splice(game.players.u0.library.indexOf(land), 1);
+    game.players.u0.library.push(land); // oben: Land, darunter der Bär
+    castAndResolve(game, "u0", "Entdeckerin", random);
+    for (let i = 0; i < 6 && game.stack.length > 0 && !game.choice; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.choice?.step?.type).toBe("discover");
+    act(game, "u0", { type: "choose", ids: ["no"] }, random);
+    expect(game.players.u0.hand).toContain(top);
+    expect(game.players.u0.library[0]).toBe(land); // Rest unter die Bibliothek
   });
 
   it("„For each opponent, create …“", () => {

@@ -792,6 +792,12 @@ function fireDiscards(game, ids) {
 }
 
 function toGraveyard(game, card, from = "battlefield") {
+  // Finality-Marke: statt in den Friedhof ins Exil
+  if (from === "battlefield" && (card.counters?.finality ?? 0) > 0 && onBattlefield(game, card.id)) {
+    addLog(game, `${nameOf(game, card.id)} wird wegen der Finality-Marke ins Exil geschickt.`);
+    leaveTo(game, card, "exile");
+    return;
+  }
   const holder = game.players[card.owner]; // Kontrolleur (liegt dort auf dem Feld)
   const owner = game.players[card.origOwner ?? card.owner]; // Besitzer (dort landet die Karte)
   if (from === "battlefield") {
@@ -1343,6 +1349,13 @@ function advanceStep(game, now, random) {
             game.cards[id].exileEnd = false;
             addLog(game, `${nameOf(game, id)} wird zu Beginn des Endsegments ins Exil geschickt.`);
             leaveTo(game, game.cards[id], "exile");
+          } else if (game.cards[id]?.bottomEnd) {
+            const card = game.cards[id];
+            card.bottomEnd = false;
+            addLog(game, `${nameOf(game, id)} kommt zu Beginn des Endsegments unter die Bibliothek.`);
+            leaveTo(game, card, "library");
+            const owner = game.players[card.origOwner ?? card.owner];
+            if (owner.library.at(-1) === card.id) owner.library.unshift(owner.library.pop());
           } else if (game.cards[id]?.handEnd) {
             game.cards[id].handEnd = false;
             addLog(game, `${nameOf(game, id)} kehrt zu Beginn des Endsegments auf die Hand zurück.`);
@@ -1755,6 +1768,25 @@ function typeMatches(def, what) {
   }
 }
 
+/** Passt eine Karte (außerhalb des Schlachtfelds) zu einem Kartenfilter (siehe parseCardFilter)? */
+function cardFilterOk(def, filter) {
+  const types = def.types;
+  if (filter.anyTypes && !filter.anyTypes.some(type => types[type])) return false;
+  if (filter.permanent && (types.instant || types.sorcery)) return false;
+  if (filter.nonTypes?.some(type => types[type])) return false;
+  if (filter.subtypes && !filter.subtypes.some(word => hasSubtype(def, word))) return false;
+  if (filter.nonSubtypes?.some(word => hasSubtype(def, word))) return false;
+  if (filter.historic && !(types.legendary || types.artifact || /\bSaga\b/.test(def.typeLine ?? ""))) return false;
+  if (filter.legendary === true && !types.legendary) return false;
+  if (filter.legendary === false && types.legendary) return false;
+  if (filter.colors && !colorsOfDef(def).some(color => filter.colors.includes(color))) return false;
+  if (filter.mvMax !== undefined && (def.manaValue ?? 0) > filter.mvMax) return false;
+  if (filter.mvMin !== undefined && (def.manaValue ?? 0) < filter.mvMin) return false;
+  if (filter.powerMax !== undefined && (def.power ?? 0) > filter.powerMax) return false;
+  if (filter.powerMin !== undefined && (def.power ?? 0) < filter.powerMin) return false;
+  return true;
+}
+
 /** Passt ein gewirkter Zauber zum Filter von „Whenever you cast a <Filter> spell“? */
 function castFilterOk(def, filter) {
   if (filter.anyTypes && !filter.anyTypes.some(type => def.types[type])) return false;
@@ -1785,6 +1817,7 @@ function passesSpecFilter(game, id, spec, controller, src) {
   const def = defOf(game, card);
   if (spec.another && src?.id === id) return false;
   if (spec.colorless && colorsOfDef(def).length > 0) return false;
+  if (spec.equipped && !Object.values(game.cards).some(other => other.attachedTo === id && onBattlefield(game, other.id) && hasSubtype(defOf(game, other), "equipment"))) return false;
   if (spec.historic && !(def.types.legendary || def.types.artifact || /\bSaga\b/.test(def.typeLine ?? ""))) return false;
   if (spec.mv && (spec.mv.op === "gte" ? (def.manaValue ?? 0) < spec.mv.n : (def.manaValue ?? 0) > spec.mv.n)) return false;
   if (spec.token === true && !card.token) return false;
@@ -1806,6 +1839,7 @@ function passesSpecFilter(game, id, spec, controller, src) {
   if (spec.tapped === true && !card.tapped) return false;
   if (spec.tapped === false && card.tapped) return false;
   if (spec.attacking && !game.combat?.attackers.some(a => a.id === id)) return false;
+  if (spec.attackingYou && !game.combat?.attackers.some(a => a.id === id && attackTargetOwner(game, a.target) === controller)) return false;
   if (spec.blocking && !game.combat?.blocks.some(b => b.blocker === id)) return false;
   if (spec.nonColors?.length > 0 && colorsOfDef(def).some(color => spec.nonColors.includes(color))) return false;
   if (spec.colors?.length > 0 && !colorsOfDef(def).some(color => spec.colors.includes(color))) return false;
@@ -1843,6 +1877,10 @@ function validTargets(game, spec, controller, src = { colors: [], id: null }, { 
     case "myCreature": return battlefield.filter(item => item.def.types.creature && game.cards[item.id].owner === controller && passesSpecFilter(game, item.id, spec, controller, src)).map(item => item.id);
     case "gyAny": return [...game.players[controller].graveyard];
     case "gyAnyPlayer": return game.seats.flatMap(id => game.players[id].graveyard);
+    case "gyFilter": {
+      const pool = spec.zone === "you" ? game.players[controller].graveyard : game.seats.filter(id => spec.zone === "any" || id !== controller).flatMap(id => game.players[id].graveyard);
+      return pool.filter(id => cardFilterOk(defOf(game, game.cards[id]), spec.filter));
+    }
     case "gyLandAny": return game.seats.flatMap(id => game.players[id].graveyard).filter(id => defOf(game, game.cards[id]).types.land);
     case "gyInstSorcAny": return game.seats.flatMap(id => game.players[id].graveyard).filter(id => defOf(game, game.cards[id]).types.instant || defOf(game, game.cards[id]).types.sorcery);
     case "gyCreatureAny": return game.seats.flatMap(id => game.players[id].graveyard).filter(id => defOf(game, game.cards[id]).types.creature);
@@ -2052,6 +2090,7 @@ function playersOf(game, who, ctx) {
     case "you": return [ctx.controller];
     case "target": return ctx.targets[who.t] && game.players[ctx.targets[who.t]] && !game.players[ctx.targets[who.t]].eliminated ? [ctx.targets[who.t]] : [];
     case "eachOpp": return alive(game).filter(id => id !== ctx.controller);
+    case "eachOppLostLife": return alive(game).filter(id => id !== ctx.controller && lifeLostThisTurn(game, id) > 0);
     case "each": return alive(game);
     case "ids": return who.ids.filter(id => game.players[id] && !game.players[id].eliminated);
     case "subject": return ctx.subject && game.players[ctx.subject] && !game.players[ctx.subject].eliminated ? [ctx.subject] : [];
@@ -2224,6 +2263,7 @@ function fireGlobal(game, event, subject) {
         if (trigger.attackerSubtype && !(game.combat?.attackers ?? []).some(attacker => game.cards[attacker.id] && hasSubtype(defOf(game, game.cards[attacker.id]), trigger.attackerSubtype))) continue;
         if (trigger.minAttackers && (game.combat?.attackers?.length ?? 0) < trigger.minAttackers) continue;
         if (trigger.mainWhich && trigger.mainWhich !== "each" && trigger.mainWhich !== game.turn.phase) continue;
+        if (trigger.attacksYou && !(game.combat?.attackers ?? []).some(attacker => attackTargetOwner(game, attacker.target) === source.owner)) continue;
         if (trigger.attackerSpec && !(game.combat?.attackers ?? []).some(attacker => game.cards[attacker.id] && game.cards[attacker.id].owner === source.owner && passesSpecFilter(game, attacker.id, trigger.attackerSpec, source.owner, source))) continue;
         if (scope.nontoken && typeof subject !== "string" && subject.token) continue;
         if (scope.permType && (typeof subject === "string" || !(scope.permType in defOf(game, subject).types ? defOf(game, subject).types[scope.permType] : hasSubtype(defOf(game, subject), scope.permType)))) continue;
@@ -2417,6 +2457,7 @@ function checkGraveyardLeaves(game) {
     const left = before.filter(id => !current.has(id));
     if (left.length === 0) continue;
     const creatureLeft = left.some(id => game.cards[id] && defOf(game, game.cards[id]).types.creature);
+    game.players[userId].gyLeftTurn = game.turn.number; // „if a card left your graveyard this turn“
     for (const seat of game.seats) {
       for (const id of [...game.players[seat].battlefield]) {
         const source = game.cards[id];
@@ -2678,6 +2719,9 @@ function evalCondition(game, ctx, cond) {
     (cond.kind === "graveyard" && controller.graveyard.length >= cond.n) ||
     (cond.kind === "castFromExile" && Boolean(ctx.castInfo?.fromExile)) ||
     (cond.kind === "castInMain" && Boolean(ctx.castInfo?.inMain)) ||
+    (cond.kind === "gyLeftThisTurn" && controller.gyLeftTurn === game.turn.number) ||
+    (cond.kind === "selfCounters" && (sourceCard?.counters?.[cond.counter] ?? 0) >= cond.n) ||
+    (cond.kind === "subjectOppHand" && ctx.subject && ctx.subject !== ctx.controller && (game.players[ctx.subject]?.hand.length ?? 0) >= cond.n) ||
     (cond.kind === "yourTurn" && game.turn.active === ctx.controller) ||
     (cond.kind === "notYourTurn" && game.turn.active !== ctx.controller) ||
     (cond.kind === "selfUntapped" && sourceCard && !sourceCard.tapped) ||
@@ -2710,6 +2754,13 @@ function evalQuantity(game, ctx, q) {
     }
     case "opponents": value = alive(game).filter(id => id !== ctx.controller).length; break;
     case "lifeLost": value = ctx.lifeLost ?? 0; break;
+    case "destroyedThisWay": value = q.nonartifactCreatures ? ctx.destroyedNonartifactCreatures ?? 0 : ctx.destroyedCount ?? 0; break;
+    case "exiledThisWay": value = (ctx.exiledCards ?? []).filter(id => game.cards[id] && (!q.type || defOf(game, game.cards[id]).types[q.type])).length; break;
+    case "oppsMoreCreatures": {
+      const mine = game.players[ctx.controller].battlefield.filter(id => defOf(game, game.cards[id]).types.creature).length;
+      value = alive(game).filter(id => id !== ctx.controller && game.players[id].battlefield.filter(cardId => defOf(game, game.cards[cardId]).types.creature).length > mine).length;
+      break;
+    }
     case "playersLostLife": value = alive(game).filter(id => lifeLostThisTurn(game, id) > 0 && (q.who !== "opp" || id !== ctx.controller)).length; break;
     case "oppAttacked": value = game.turn.attackedOpponents?.[ctx.controller]?.length ?? 0; break;
     case "zone": value = (q.zone === "hand" ? me.hand : me.graveyard).filter(id => !q.type || (q.type === "instant and sorcery" ? defOf(game, game.cards[id]).types.instant || defOf(game, game.cards[id]).types.sorcery : typeMatches(defOf(game, game.cards[id]), q.type))).length; break;
@@ -2880,6 +2931,11 @@ function runEffect(game, rawEffect, ctx, rest) {
       const source = sourceCard ?? null;
       const to = effect.to;
       if (effect.nFromDamage) effect = { ...effect, n: Math.max(0, ctx.damage ?? 0) };
+      if (to.k === "defending" && source) {
+        const entry = game.combat?.attackers.find(a => a.id === source.id);
+        if (entry) dealDamage(game, source, attackTargetOwner(game, entry.target), effect.n);
+      }
+      if (to.k === "subject" && ctx.subject && game.players[ctx.subject]) dealDamage(game, source, ctx.subject, effect.n);
       if (to.k === "mayYes") for (const id of (ctx.mayYes ?? []).filter(p => !to.opponentsOnly || p !== (ctx.origController ?? ctx.controller))) dealDamage(game, source, id, effect.n);
       if (to.k === "eachOtherOpp") for (const id of alive(game).filter(p => p !== ctx.controller && p !== ctx.subject)) dealDamage(game, source, id, effect.n);
       if (to.k === "target") dealDamage(game, source, ctx.targets[to.t], effect.n);
@@ -3051,8 +3107,8 @@ function runEffect(game, rawEffect, ctx, rest) {
       return false;
     }
     case "reanimate": {
-      const card = targetCard;
-      const holder = card ? (effect.anyGraveyard ? game.seats.map(id => game.players[id]).find(p => p.graveyard.includes(card.id)) : controller.graveyard.includes(card.id) ? controller : null) : null;
+      const card = effect.subject ? (ctx.subjectCard ? game.cards[ctx.subjectCard] : null) : targetCard;
+      const holder = card ? (effect.anyGraveyard || effect.subject ? game.seats.map(id => game.players[id]).find(p => p.graveyard.includes(card.id)) : controller.graveyard.includes(card.id) ? controller : null) : null;
       if (!card || !holder) return false;
       holder.graveyard.splice(holder.graveyard.indexOf(card.id), 1);
       if (effect.to === "top") {
@@ -3065,10 +3121,13 @@ function runEffect(game, rawEffect, ctx, rest) {
         addLog(game, `${nameOf(game, card.id)} kommt aus dem Friedhof auf die Hand (${name}).`);
         return false;
       }
-      controller.battlefield.push(card.id);
-      card.owner = ctx.controller; // der Besitzer bleibt (origOwner); du kontrollierst die Karte
+      const newController = effect.ownerControl ? card.origOwner ?? card.owner : ctx.controller;
+      game.players[newController].battlefield.push(card.id);
+      card.owner = newController; // der Besitzer bleibt (origOwner)
+      if (effect.counterKind) card.counters[effect.counterKind] = (card.counters[effect.counterKind] ?? 0) + 1;
       enterBattlefield(game, card);
       if (effect.tapped) card.tapped = true;
+      ctx.lastControlled = card.id;
       const extra = (effect.counters ?? 0) + (rest.find(item => item.type === "reanimateCounters")?.n ?? 0);
       if (extra > 0) card.counters["+1/+1"] = (card.counters["+1/+1"] ?? 0) + extra;
       addLog(game, `${nameOf(game, card.id)} kehrt aus dem Friedhof aufs Schlachtfeld zurück${extra ? ` mit ${extra} +1/+1-Markern` : ""} (${name}).`);
@@ -3105,6 +3164,11 @@ function runEffect(game, rawEffect, ctx, rest) {
           }
           if (effect.mode === "exile") leaveTo(game, c, "exile");
           else destroyCard(game, c);
+          // „for each permanent destroyed this way“ (Unzerstörbares/Regeneriertes zählt nicht)
+          if (!onBattlefield(game, c.id)) {
+            ctx.destroyedCount = (ctx.destroyedCount ?? 0) + 1;
+            if (defOf(game, c)?.types?.creature && !defOf(game, c).types.artifact) ctx.destroyedNonartifactCreatures = (ctx.destroyedNonartifactCreatures ?? 0) + 1;
+          }
         }
       }
       return false;
@@ -3146,6 +3210,7 @@ function runEffect(game, rawEffect, ctx, rest) {
       const player = game.players[id];
       if (!player) return false;
       const count = player.graveyard.length;
+      ctx.exiledCards = [...(ctx.exiledCards ?? []), ...player.graveyard];
       player.exile.push(...player.graveyard);
       player.graveyard = [];
       addLog(game, `Der Friedhof von ${player.name} wird ins Exil geschickt (${count} Karte${count === 1 ? "" : "n"}, ${name}).`);
@@ -3783,6 +3848,40 @@ function runEffect(game, rawEffect, ctx, rest) {
       addLog(game, `${nameOf(game, gear.id)} wird an ${nameOf(game, sourceCard.id)} angehängt (${name}).`);
       return false;
     }
+    case "discover": {
+      // Discover N: oben exilieren bis Nichtland mit Manawert ≤ N; kostenlos wirken (in diesem Zug) oder auf die Hand; Rest zufällig unter die Bibliothek
+      const revealed = [];
+      let found = null;
+      while (controller.library.length > 0) {
+        const id = controller.library.pop();
+        const def = defOf(game, game.cards[id]);
+        if (!def.types.land && (def.manaValue ?? 0) <= effect.n) {
+          found = id;
+          break;
+        }
+        revealed.push(id);
+      }
+      shuffle(revealed);
+      controller.library.unshift(...revealed);
+      if (!found) {
+        addLog(game, `${controller.name}: Discover ${effect.n} findet nichts (${name}).`);
+        return false;
+      }
+      controller.exile.push(found);
+      addLog(game, `${controller.name} entdeckt ${nameOf(game, found)} (Discover ${effect.n}, ${name}).`);
+      return openChoice(game, {
+        userId: ctx.controller,
+        kind: "yesno",
+        prompt: `Discover: ${nameOf(game, found)} ohne Manakosten wirken? (Nein = auf die Hand)`,
+        options: ["yes", "no"],
+        labels: { yes: "Kostenlos wirken", no: "Auf die Hand" },
+        min: 1,
+        max: 1,
+        step: { type: "discover", cardId: found },
+        queue: rest,
+        ctx
+      });
+    }
     case "freeCast":
     case "freeCastFromHand":
     case "freeCastLast": {
@@ -3951,6 +4050,7 @@ function runEffect(game, rawEffect, ctx, rest) {
         const card = game.cards[id];
         if (!card || !onBattlefield(game, id)) continue;
         if (effect.what === "sacrifice") card.sacEnd = true;
+        else if (effect.what === "bottom") card.bottomEnd = true;
         else card.exileEnd = true;
       }
       return false;
@@ -4536,6 +4636,19 @@ function chooseAction(game, userId, action, random, now) {
       ctx.didMay = ids[0] === "yes";
       if (ctx.didMay) choice.queue = [...step.effects, ...choice.queue];
       break;
+    case "discover": {
+      const card = game.cards[step.cardId];
+      if (!card || !player.exile.includes(card.id)) break;
+      if (ids[0] === "yes") {
+        card.freeCast = { by: userId, turn: game.turn.number, group: newId(game, "f") };
+        addLog(game, `${player.name} darf ${nameOf(game, card.id)} jetzt ohne Manakosten wirken.`);
+      } else {
+        player.exile.splice(player.exile.indexOf(card.id), 1);
+        player.hand.push(card.id);
+        addLog(game, `${player.name} nimmt ${nameOf(game, card.id)} auf die Hand.`);
+      }
+      break;
+    }
     case "mayAs": {
       const orig = ctx.origController ?? ctx.controller;
       if (ids[0] === "yes") {

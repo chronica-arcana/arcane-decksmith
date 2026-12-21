@@ -350,7 +350,7 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     const dispatch = parse("Instant", "Tap target creature. Metalcraft — If you control three or more artifacts, exile that creature.").spell;
     expect(dispatch.unparsed).toEqual([]);
     expect(dispatch.effects[1]).toMatchObject({ type: "ifCond", cond: { kind: "controls", n: 3 }, effects: [{ type: "exile", t: 0 }] });
-    expect(parse("Sorcery", "You may cast target instant card from your graveyard without paying its mana cost.").spell.specs[0]).toMatchObject({ kind: "gyInstSorc", onlyInstant: true });
+    expect(parse("Sorcery", "You may cast target instant card from your graveyard without paying its mana cost.").spell.specs[0]).toMatchObject({ kind: "gyFilter", zone: "you", filter: { anyTypes: ["instant"] } });
   });
 
   it("Overload nur bei genau einem Ziel; Auslöser anderer Spieler", () => {
@@ -443,6 +443,22 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Artifact", "{3}, {T}: Exile any number of target players' graveyards.").activated[0].effects).toHaveLength(6);
     expect(parse("Instant", "Exile target artifact. If you cast this spell during your main phase, you may exile up to one other target artifact.").spell.effects[1]).toMatchObject({ type: "ifCond", cond: { kind: "castInMain" } });
     expect(parse("Instant", "Draw a card. If this spell was cast from exile, prevent all damage that would be dealt to you this turn.").spell.effects[1].effects).toEqual([{ type: "preventAllToYou" }]);
+  });
+
+  it("Fokus-Paket C: Friedhofsziele mit Filter, Rückkehr mit Marke, Zählungen „this way“, Bedingungen, Discover, Angriff auf dich", () => {
+    expect(parse("Creature — X", "When ~ enters, return target non-Assassin historic card from your graveyard to your hand.").triggers[0].specs[0]).toEqual({ kind: "gyFilter", zone: "you", filter: { nonSubtypes: ["assassin"], historic: true } });
+    expect(parse("Creature — Insect", "Whenever a creature you control without flying dies, return it to the battlefield under its owner's control with a flying counter on it.").triggers[0].effects[0]).toMatchObject({ type: "reanimate", subject: true, ownerControl: true, counterKind: "flying" });
+    expect(parse("Creature — X", "When ~ enters, destroy all artifacts and enchantments. Put a +1/+1 counter on ~ for each permanent destroyed this way.").triggers[0].effects[1].perQ).toEqual({ kind: "destroyedThisWay" });
+    expect(parse("Creature — X", "At the beginning of your end step, create a number of 1/1 white Soldier creature tokens equal to the number of opponents who control more creatures than you.").triggers[0].effects[0].xRef).toEqual({ kind: "oppsMoreCreatures" });
+    expect(parse("Creature — X", "At the beginning of each end step, if a card left your graveyard this turn, ~ deals damage equal to its power to each opponent.").triggers[0].unparsed).toEqual([]);
+    expect(parse("Creature — X", "At the beginning of your end step, put a time counter on ~. Then if she has nine or more time counters on her, sacrifice her.").triggers[0].effects[1]).toMatchObject({ type: "ifCond", cond: { kind: "selfCounters", counter: "time", n: 9 }, effects: [{ type: "sacrificeSelf" }] });
+    expect(parse("Artifact", "{4}, {T}: Each opponent who lost life this turn sacrifices a creature with the greatest power among creatures they control.").activated[0].effects[0]).toMatchObject({ who: { k: "eachOppLostLife" }, greatest: true });
+    expect(parse("Creature — X", "Whenever you draw your second card each turn, discover 4.").triggers[0].effects).toEqual([{ type: "discover", n: 4 }]);
+    const lulu = parse("Creature — X", "Whenever an opponent attacks you, choose target creature attacking you. Put a stun counter on that creature.").triggers[0];
+    expect(lulu).toMatchObject({ event: "youAttack", attacksYou: true, specs: [{ kind: "creature", attacking: true, attackingYou: true, chosenRef: true }] });
+    expect(lulu.effects[1]).toEqual({ type: "counters", n: 1, kind: "stun", t: 0 });
+    expect(parse("Creature — X", "Whenever ~ attacks, it deals damage equal to the number of equipped creatures you control to defending player.").triggers[0].effects[0]).toMatchObject({ to: { k: "defending" }, xRef: { spec: { equipped: true } } });
+    expect(parse("Enchantment — Saga", "I — Each opponent sacrifices a nontoken creature of their choice.\nII — Draw a card.").notes).toEqual([]);
   });
 
   it("Goad-Sätze", () => {
