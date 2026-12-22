@@ -199,6 +199,8 @@ function staticEffects(game, card) {
   for (const userId of game.seats) {
     for (const id of game.players[userId].battlefield) {
       const source = game.cards[id];
+      // Abgeleitete Fassungen (Landtyp, Raumschiff …) bringen nie eigene Dauereffekte mit: ohne sie ist die Karte schnell erledigt
+      if (!(game.xdefs[source.def] ?? game.defs[source.def])?.rules?.statics?.length) continue;
       for (const effect of defOf(game, source).rules?.statics ?? []) {
         if (!isCreature && !effect.permanents) continue; // „Other permanents you control have indestructible“
         if (!tierOn(source, { minCharge: effect.minCharge })) continue;
@@ -316,20 +318,26 @@ const goadersOf = (game, card) => [
   ...(card.goadWhile ?? []).filter(entry => game.cards[entry.source]?.owner === entry.controller && onBattlefield(game, entry.source)).map(entry => entry.controller)
 ];
 const keywordsOfCard = (game, card) => {
+  // Meistgerufene Funktion der Engine: Listen nur anlegen, wenn es dafür etwas einzutragen gibt
   const def = defOf(game, card);
-  const condGrants = condGrantsOf(game, card, def);
-  const base = [...(def.keywords ?? []), ...condGrants, ...(def.rules?.selfGrants ?? []), ...(def.rules?.selfGrantsYourTurn && game.turn?.active === card.owner ? def.rules.selfGrantsYourTurn : []), ...(def.rules?.tiers ?? []).filter(tier => tierOn(card, { minCharge: tier.n })).flatMap(tier => tier.kws)];
+  const { rules } = def;
+  const all = [...(def.keywords ?? [])];
+  if (rules?.condGrants) all.push(...condGrantsOf(game, card, def));
+  if (rules?.selfGrants) all.push(...rules.selfGrants);
+  if (rules?.selfGrantsYourTurn && game.turn?.active === card.owner) all.push(...rules.selfGrantsYourTurn);
+  for (const tier of rules?.tiers ?? []) if (tierOn(card, { minCharge: tier.n })) all.push(...tier.kws);
   const effects = staticEffects(game, card);
-  const counterKeywords = Object.keys(card.counters ?? {}).filter(kind => card.counters[kind] > 0 && KEYWORD_COUNTERS.has(kind));
-  const goaded = goadersOf(game, card).length > 0 ? ["must-attack", "goaded"] : [];
+  all.push(...effects.grants);
+  if (card.tk) all.push(...card.tk);
+  if (card.keepKws) all.push(...card.keepKws);
+  for (const kind in card.counters) if (card.counters[kind] > 0 && KEYWORD_COUNTERS.has(kind)) all.push(kind);
+  if ((card.goadedBy?.length || card.goadWhile?.length) && goadersOf(game, card).length > 0) all.push("must-attack", "goaded");
   // „gains indestructible for as long as you control ~“
-  const whileGrants = (card.whileGrants ?? []).filter(grant => game.cards[grant.source] && onBattlefield(game, grant.source) && game.cards[grant.source].owner === grant.controller).flatMap(grant => grant.kws);
-  goaded.push(...whileGrants);
-  const grants = [...effects.grants, ...(card.tk ?? []), ...(card.keepKws ?? []), ...counterKeywords, ...goaded];
-  let all = grants.length > 0 ? [...base, ...grants] : base;
-  if (all.includes("ignore-defender")) all = all.filter(keyword => keyword !== "defender");
+  for (const grant of card.whileGrants ?? []) if (game.cards[grant.source] && onBattlefield(game, grant.source) && game.cards[grant.source].owner === grant.controller) all.push(...grant.kws);
+  const keywords = all.includes("ignore-defender") ? all.filter(keyword => keyword !== "defender") : all;
+  if (effects.revokes.length === 0 && !card.lostKws?.length) return keywords;
   const revokes = [...effects.revokes, ...(card.lostKws ?? [])]; // „lose hexproof and indestructible until end of turn“
-  return revokes.length > 0 ? all.filter(keyword => !revokes.includes(keyword)) : all;
+  return keywords.filter(keyword => !revokes.includes(keyword));
 };
 const hasKeyword = (game, card, keyword) => keywordsOfCard(game, card).includes(keyword);
 
@@ -678,7 +686,7 @@ function onBattlefield(game, id) {
 /** Beschwörungsmüdigkeit: Kreatur steht nicht seit Beginn des letzten eigenen Zuges unter Kontrolle. */
 function isSick(game, card) {
   const def = defOf(game, card);
-  return def.types.creature && !hasKeyword(game, card, "haste") && card.sinceSeq > game.players[card.owner].turnStartSeq;
+  return def.types.creature && card.sinceSeq > game.players[card.owner].turnStartSeq && !hasKeyword(game, card, "haste");
 }
 
 function resetCardState(card) {
@@ -2825,7 +2833,7 @@ function validTargets(game, spec, controller, src = { colors: [], id: null }, { 
     for (const id of game.players[userId].battlefield) {
       const card = game.cards[id];
       const def = defOf(game, card);
-      if (!counting && card.owner !== controller && (hasKeyword(game, card, "hexproof") || hasKeyword(game, card, "shroud"))) continue; // Zählen ist kein Anvisieren
+      if (!counting && card.owner !== controller && keywordsOfCard(game, card).some(keyword => keyword === "hexproof" || keyword === "shroud")) continue; // Zählen ist kein Anvisieren
       if (!counting && card.owner !== controller && guardsOf(game, card.owner).some(guard => guard.ids?.includes(id) && guard.hexColors?.some(color => src?.colors?.includes(color)))) continue; // „hexproof from blue“
       if ((src?.def || (src?.colors?.length ?? 0) > 0) && protectedFrom(game, card, src.colors ?? [], src.def)) continue;
       battlefield.push({ id, def });
@@ -7586,6 +7594,7 @@ function cardView(game, id, viewerId, { hideFace = false } = {}) {
   };
   if (hideFace) return { ...view, kind: "other" };
   const creature = def.types.creature;
+  const mana = effectiveMana(game, card);
   return {
     ...view,
     name: def.name,
@@ -7609,8 +7618,8 @@ function cardView(game, id, viewerId, { hideFace = false } = {}) {
     mutate: card.owner === viewerId ? mutateOptions(game, viewerId, card) : null,
     mutated: card.mutStack ? card.mutStack.length : 0,
     rulesNotes: (def.rules?.notes ?? []).slice(0, 4).map(note => note.replace(/~/g, def.name)),
-    mana: Boolean(effectiveMana(game, card)),
-    manaColors: effectiveMana(game, card) ? [...new Set(effectiveMana(game, card).flat())] : [],
+    mana: Boolean(mana),
+    manaColors: mana ? [...new Set(mana.flat())] : [],
     ...(card.owner === viewerId ? { play: playOptions(game, viewerId, id) } : {})
   };
 }
