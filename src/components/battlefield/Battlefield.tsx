@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { DragEvent, MouseEvent } from "react";
 import type { CardAbility, GameAction, GameCard, GameView, GameZone, PayRequirement, TargetOption } from "../../gameClient";
+import { blockLimit } from "../../gameClient";
 import tableImage from "../../assets/game/table.webp";
 import ActionBar, { passInfo, type ActionBarProps } from "./ActionBar";
 import { BattlefieldContext, type BattlefieldApi, type Mark } from "./BattlefieldContext";
@@ -70,9 +71,9 @@ export default function Battlefield({
   const [attackPick, setAttackPick] = useState<string[]>([]);
   const [attackTarget, setAttackTarget] = useState("");
   const [blockPick, setBlockPick] = useState<string | null>(null);
-  const [blockState, setBlockState] = useState<{ turn: number; map: Record<string, string> }>({ turn: -1, map: {} });
+  const [blockState, setBlockState] = useState<{ turn: number; map: Record<string, string[]> }>({ turn: -1, map: {} });
   // Die Auswahl gilt nur für diesen Zug und bleibt stehen, bis der Server den Block angenommen hat (bei Ablehnung geht sie nicht verloren).
-  const setBlocks = (update: (current: Record<string, string>) => Record<string, string>) =>
+  const setBlocks = (update: (current: Record<string, string[]>) => Record<string, string[]>) =>
     setBlockState(current => ({ turn: game.turn.number, map: update(current.turn === game.turn.number ? current.map : {}) }));
   const [castX, setCastX] = useState<{ id: string; name: string; value: number; ability?: number } | null>(null);
   const [drawer, setDrawer] = useState<"chat" | "log" | null>(null);
@@ -523,8 +524,15 @@ export default function Battlefield({
     const zone = own ? zoneOf(card) : null;
     if (!own) {
       if (awaitingMe && blockPick && attackedMe.some(attacker => attacker.id === card.id)) {
-        setBlocks(current => ({ ...current, [blockPick]: card.id }));
-        setBlockPick(null);
+        // „can block an additional creature“: derselbe Blocker darf mehrere Angreifer nehmen; ein zweiter Klick hebt den Block auf
+        const limit = blockLimit(allCards.get(blockPick));
+        const chosen = blocks[blockPick] ?? [];
+        const next = limit === 1 ? [card.id] : chosen.includes(card.id) ? chosen.filter(id => id !== card.id) : [...chosen, card.id].slice(-limit);
+        setBlocks(current => {
+          const rest = Object.fromEntries(Object.entries(current).filter(([blocker]) => blocker !== blockPick));
+          return next.length > 0 ? { ...rest, [blockPick]: next } : rest;
+        });
+        if (next.length >= limit) setBlockPick(null);
       }
       return;
     }

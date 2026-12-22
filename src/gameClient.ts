@@ -528,3 +528,7 @@ export function createGameApi(options: {
     kickPlayer: (userId: string) => call<{ ok: true }>("POST", "/api/rooms/kick", { userId })
   };
 }
+
+/** Wie viele Angreifer darf diese Kreatur zugleich blocken („can block an additional creature“)? */
+export const blockLimit = (card: Pick<GameCard, "keywords"> | undefined): number =>
+  1 + (card?.keywords ?? []).reduce((sum, word) => sum + (word.startsWith("extra-block:") ? Number(word.slice(12)) || 0 : 0), 0);

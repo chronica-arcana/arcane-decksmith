@@ -1,13 +1,13 @@
 {
-  "measuredAt": "2026-12-22T16:29:29.261Z",
+  "measuredAt": "2026-12-22T19:20:31.124Z",
   "focus": {
     "cards": 545,
-    "automated": 513,
-    "rate": 94.1,
+    "automated": 515,
+    "rate": 94.5,
     "decks": [
       {
         "name": "FIC Counter Blitz (FINAL FANTASY X)",
-        "rate": 97
+        "rate": 96
       },
       {
         "name": "FIC Limit Break (FINAL FANTASY VII)",
@@ -19,7 +19,7 @@
       },
       {
         "name": "FIC Scions & Spellcraft (FINAL FANTASY XIV)",
-        "rate": 92
+        "rate": 93
       },
       {
         "name": "TRC Federation Fleet",
@@ -31,17 +31,17 @@
       },
       {
         "name": "TRC Landing Party",
-        "rate": 96
+        "rate": 97
       },
       {
         "name": "TRC We Are the Borg",
-        "rate": 95
+        "rate": 97
       }
     ]
   },
   "all": {
     "cards": 2006,
-    "automated": 1263,
-    "rate": 63
+    "automated": 1376,
+    "rate": 68.6
   }
 }

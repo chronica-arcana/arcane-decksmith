@@ -21,7 +21,7 @@ export type ActionBarProps = {
   target: string;
   setAttackTarget: (userId: string) => void;
   blockPick: string | null;
-  blocks: Record<string, string>;
+  blocks: Record<string, string[]>;
   resetBlocks: () => void;
   discardPick: string[];
   clearDiscardPick: () => void;
@@ -228,7 +228,7 @@ export default function ActionBar(props: ActionBarProps) {
   }
 
   if (props.awaitingMe && step === "blockers" && game.stack.length === 0) {
-    const count = Object.keys(props.blocks).length;
+    const count = Object.values(props.blocks).flat().length;
     return (
       <div className="action-bar" role="status">
         <strong>
@@ -240,7 +240,7 @@ export default function ActionBar(props: ActionBarProps) {
           className="primary"
           onClick={() => {
             // Die Auswahl bleibt stehen, bis der Server den Block annimmt (dann endet „awaitingMe“); bei Ablehnung erscheint die Meldung.
-            act({ type: "declareBlockers", blocks: Object.entries(props.blocks).map(([blocker, attacker]) => ({ blocker, attacker })) });
+            act({ type: "declareBlockers", blocks: Object.entries(props.blocks).flatMap(([blocker, attackers]) => attackers.map(attacker => ({ blocker, attacker }))) });
           }}
         >
           {count === 0 ? "Nicht blocken" : "Blocken bestätigen"}
