@@ -20,6 +20,8 @@ export default function Hud({ player, own }: { player: GamePlayer; own: boolean 
   if (player.poison > 0) chips.push(`Gift ${player.poison}`);
   if (player.energy > 0) chips.push(`Energie ${player.energy}`);
   if (player.experience > 0) chips.push(`Erfahrung ${player.experience}`);
+  if (game.initiative === player.userId) chips.push("Initiative");
+  if (player.dungeon) chips.push(`${player.dungeon.name}: ${player.dungeon.room}`);
   if (player.speed) chips.push(`Tempo ${player.speed}/4`);
   if (player.ring) chips.push(`Ring Stufe ${player.ring.level}`);
   for (const other of game.players) {

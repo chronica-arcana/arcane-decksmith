@@ -9,7 +9,7 @@ export const SUBTYPES = new Set(
     "detective devil dinosaur djinn doctor dog dragon drake dreadnought drix drone druid dryad dwarf echidna edosian " +
     "efreet egg elder eldrazi elemental elephant elf elk employee equipment eternal excalbian eye faerie ferengi ferret " +
     "fish flagbearer food forest fortification fox fractal frog fungus gamer gamma gargoyle germ giant giraffe gith " +
-    "glimmer gnoll gnome goat goblin god golem gorgon gorn gremlin griffin guest hag halfling hamster harpy " +
+    "facedown glimmer gnoll gnome goat goblin god golem gorgon gorn gremlin griffin guest hag halfling hamster harpy " +
     "hedgehog hellion hero hippo hippogriff hirogen homarid homunculus horror horse human hydra hyena illusion illyrian imp " +
     "incarnation infinity inhuman inkling inquisitor insect jackal jellyfish juggernaut kangaroo kavu kelpien kirin kithkin klingon knight " +
     "kobold kor kraken kree kwejian lamia lammasu lanthanite leech lemur lesson leviathan lhurgoyf licid lizard lobster " +

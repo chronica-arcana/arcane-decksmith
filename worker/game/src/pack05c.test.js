@@ -231,3 +231,33 @@ describe("Flüche im Kampf und Verteilen", () => {
     expect([kit.power(a), kit.power(b)]).toEqual([4, 3]);
   });
 });
+
+describe("Verdeckte Karten", () => {
+  it("„face-down creature“: Auslöser beim Eintritt, Bonus nur solange verdeckt, gezieltes Aufdecken", () => {
+    const kit = newGame([
+      { name: "Wache", type: "Enchantment", text: "Face-down creatures you control get +1/+1.\nWhenever a face-down creature you control enters, draw a card." },
+      { name: "Morphling", type: "Creature — Shapeshifter", cost: "{4}{G}", mv: 5, power: 3, toughness: 3, text: "Morph {4}{G}" },
+      spell("Turn target face-down creature face up."), BEAR
+    ]);
+    kit.put("u0", "Wache");
+    const id = kit.put("u0", "Morphling", "hand");
+    kit.lands("u0", 3);
+    kit.cast(id, { alt: 0 });
+    expect([kit.power(id), kit.me.hand.length]).toEqual([3, 1]);
+    const bear = kit.put("u0", "Bär");
+    expect(kit.power(bear)).toBe(2);
+    play(kit, { targets: [id] });
+    expect([kit.def(id).name, kit.power(id)]).toEqual(["Morphling", 3]);
+  });
+
+  it("Morph mit Vorzeigekosten", () => {
+    const kit = newGame([{ name: "Räuber", type: "Creature — Rogue", cost: "{G}", mv: 1, power: 1, toughness: 1, text: "Morph—Reveal a green card in your hand." }, BEAR]);
+    const id = kit.put("u0", "Räuber", "hand");
+    kit.lands("u0", 3);
+    kit.cast(id, { alt: 0 });
+    expect(kit.act("u0", { type: "activate", id, index: 0, targets: [] }).ok).toBe(false);
+    const bear = kit.put("u0", "Bär", "hand");
+    expect(kit.act("u0", { type: "activate", id, index: 0, targets: [], pay: [bear] })).toMatchObject({ ok: true });
+    expect(kit.def(id).name).toBe("Räuber");
+  });
+});

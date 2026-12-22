@@ -119,6 +119,8 @@ export type GamePlayer = {
   poison: number;
   energy: number;
   experience: number;
+  /** Aktuelles Verlies und Raum. */
+  dungeon?: { name: string; room: string };
   /** Tempo („Start your engines!“), höchstens 4. */
   speed?: number;
   /** Der Ring: Stufe und Ringträger. */
@@ -194,6 +196,7 @@ export type GameView = {
   /** Ein Kartentext, den das Spiel nicht umsetzen kann: Nur dieser Spieler darf jetzt von Hand eingreifen. */
   manual: { userId: string; text: string; source: string; hints?: { label: string; action?: GameAction; repeat?: number }[]; cardId?: string | null; imageUri?: string | null } | null;
   monarch?: string | null;
+  initiative?: string | null;
   winner: string | null;
   startedAt: number;
   endedAt: number | null;

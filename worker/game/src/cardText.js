@@ -2143,6 +2143,8 @@ function describeBase(effect) {
     case "perVote": return `Je Stimme für ${effect.option}: ${effect.effects.map(describeEffect).join(" ")}`;
     case "handFree": return "Du darfst einen passenden Zauber aus deiner Hand kostenlos wirken.";
     case "mustBlock": return effect.me ? "Das Ziel muss diese Kreatur blocken, wenn möglich." : "Das Ziel muss in diesem Zug blocken, wenn möglich.";
+    case "turnUpTarget": return "Verdeckte Zielkreatur aufdecken.";
+    case "turnDown": return "Diese Karte verdecken.";
     case "forage": return "Futtersuche: drei Friedhofskarten ins Exil oder ein Food opfern.";
     case "attackerToo": return "Ein Gegner, der diesen Spieler angreift, ebenso.";
     case "collect": return `Beweise sammeln ${effect.n} (Friedhofskarten mit Gesamtmanawert ${effect.n} ins Exil).`;

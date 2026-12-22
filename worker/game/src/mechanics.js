@@ -294,6 +294,19 @@ export function runMechanic(game, effect, ctx, rest, k) {
     case "mustBlock":
       if (inPlay(target)) target.mustBlock = { turn: game.turn.number, ...(effect.me ? { id: ctx.source } : {}) };
       return false;
+    case "turnUpTarget": {
+      const base = target && (game.xdefs[target.def] ?? game.defs[target.def]);
+      if (base?.types.instant || base?.types.sorcery) say(`${name}: ${base.name} bleibt verdeckt (keine bleibende Karte).`);
+      else if (inPlay(target)) k.turnFaceUp(game, target);
+      return false;
+    }
+    case "turnDown":
+      if (inPlay(source) && !source.mask && !source.token) {
+        source.mask = "down";
+        k.refreshShapes(game);
+        say(`${name} wird verdeckt.`);
+      }
+      return false;
     case "forage": {
       const found = forageWith(game, ctx.controller, k.defOf, k.hasSubtype);
       ctx.didMay = Boolean(found);

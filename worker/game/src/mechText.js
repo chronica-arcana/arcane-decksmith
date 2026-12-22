@@ -6,6 +6,7 @@
  */
 import { KEYWORDS } from "./cardFacts.js";
 import { addAlt } from "./keywordText.js";
+import { stapleAbilityCost } from "./stapleText.js";
 import { parseCondition } from "./quantity.js";
 import { watchSubject } from "./watchEvents.js";
 
@@ -152,7 +153,14 @@ export function mechSentence(raw, specs, h) {
     const who = actor(m[1], specs, h);
     return who && [{ type: "discoverX", n: "X", ...(m[1] ? { who } : {}) }];
   }
-  if (/^turn (~|target face-down creature(?: you control)?|target creature) face up$/.test(lower)) return null;
+  if ((m = lower.match(/^turn (target facedown (?:attacking )?creature(?: you control| an opponent controls)?) face up$/))) {
+    const attacking = m[1].includes("attacking ");
+    const t = h.addTarget(specs, m[1].replace("attacking ", ""));
+    if (t === null) return null;
+    if (attacking) specs[t] = { ...specs[t], attacking: true };
+    return [{ type: "turnUpTarget", t }];
+  }
+  if (lower === "turn ~ face down") return [{ type: "turnDown" }];
   return null;
 }
 
@@ -203,6 +211,19 @@ export function mechLine(line, result, h) {
   const s = line.trim().replace(/\.$/, "");
   let m;
   // „As ~ is turned face up, put five +1/+1 counters on it“: ohne Stapel, direkt beim Aufdecken
+  if ((m = s.match(/^(?:Mega)?Morph—(?:Reveal an? (.+) card in your hand|(Return .+ to their owner's hand|Sacrifice .+))$/i))) {
+    const colors = { white: "W", blue: "U", black: "B", red: "R", green: "G" };
+    let extra = m[1] && colors[m[1].toLowerCase()] ? { kind: "reveal", n: 1, filter: { colors: [colors[m[1].toLowerCase()]] } } : null;
+    const word = m[2]?.match(/^Return (two|three) (.+?)s you control to their owner's hand$/i);
+    if (word) {
+      const spec = h.groupSpec(word[2]);
+      if (spec) extra = { kind: "return", n: numberOf(word[1].toLowerCase()), spec };
+    } else if (m[2]) extra = stapleAbilityCost(m[2], h)?.extra ?? null;
+    if (!extra) return false;
+    result.morph = { mana: "", extra: [extra] };
+    addAlt(result, { mana: "{3}", face: "down", label: "Verdeckt als 2/2 wirken (Morph) {3}" });
+    return true;
+  }
   if ((m = s.match(/^As ~ is turned face up, (.+)$/i))) {
     const parsed = h.parseEffectText(m[1].replace(/\bon it$/, "on ~"));
     if (parsed.unparsed.length > 0 || parsed.specs.length > 0) return false;
@@ -313,7 +334,11 @@ export const mechSpellLine = (line, result, h) =>
   /^(?:Bargain|Splice onto .+|You may cast ~ as though it had flash.*|.+, you may cast ~ as though it had flash|Teamwork \d+|Dredge \d+|Demonstrate|As an additional cost to cast ~, (?:you may )?collect evidence \d+)\.?$/i.test(line.trim()) && mechLine(line, result, h);
 
 /** „gains firebending 2“, „with firebending 1“ → verliehene Fähigkeit in Anführungszeichen. */
-export const mechRewrite = line => line.replace(/\b(gains?|with|has|have) firebending (\d+)/gi, '$1 "Firebending $2"');
+export function mechRewrite(line) {
+  const text = line.replace(/\b(gains?|with|has|have) firebending (\d+)/gi, '$1 "Firebending $2"').replace(/\b(creature|permanent)( you control)? is turned face up, if it's a creature, /i, "creature$2 is turned face up, ");
+  // Verdeckte Karten gelten intern als Untertyp „Facedown“ (siehe hasSubtype)
+  return /look at|dies\b|creature spell/i.test(text) ? text : text.replace(/\bface-down (creatures?|permanents?|(?:attacking|blocking) creatures?)\b/gi, (_, noun) => `Facedown ${noun.toLowerCase().replace("permanent", "creature")}`);
+}
 
 /** Auslösebedingung → Ereignis oder `null`. */
 export function mechEvent(condition, h) {

@@ -198,6 +198,7 @@ const nameOf = (game, id) => game.players?.[id]?.name ?? defOf(game, game.cards[
 const subtypesOf = def => String(def.typeLine ?? "").split("—")[1]?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
 /** Passt der (ggf. pluralisierte) Untertyp „Knights“/„Elves“ auf die Karte? */
 function hasSubtype(def, word) {
+  if (/^facedowns?$/i.test(word)) return Boolean(def.masked);
   if (def.rules?.changeling && def.types?.creature) return true;
   const types = subtypesOf(def);
   const w = word.toLowerCase() === "plain" ? "plains" : word.toLowerCase();
@@ -4574,7 +4575,7 @@ const FACT_TOOLS = {
 };
 /** Werkzeuge für mechanics.js. */
 const MECH = {
-  castFilterOk: (def, filter) => castFilterOk(def, filter), hasSubtype, applyPay: (...args) => applyPay(...args), shuffle,
+  castFilterOk: (def, filter) => castFilterOk(def, filter), hasSubtype, turnFaceUp: (...args) => turnFaceUp(...args), applyPay: (...args) => applyPay(...args), shuffle,
   addLog, tick, newId, nameOf, defOf, powerOf, toughnessOf, isSick, onBattlefield: (game, id) => onBattlefield(game, id), leaveTo, tapCard, putCounters: (...args) => putCounters(...args), createToken,
   openChoice, runEffects, emit, fireTriggers, evalQuantity, playersOf, refreshShapes, queueCopies: (...args) => queueCopies(...args),
   matches: (game, card, spec, source) => FACT_TOOLS.fitsSpec(game, card.id, spec, card.owner, source),
