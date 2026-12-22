@@ -294,3 +294,47 @@ export function backupCard({ name, typeLine, oracleText }, parse) {
   result.watches = [...new Set([...(result.watches ?? []), "etb"])];
   return result;
 }
+
+// ---------- Flüche: Auren an Spielern ----------
+const patchCurse = trigger => {
+  const next = { ...trigger, enchanted: true };
+  if (next.who === "opp") next.who = "enchanted";
+  if (next.toWho === "opp") next.toWho = "enchanted";
+  return next;
+};
+/** „Enchant player“: Zeilen über den verzauberten Spieler werden wie Zeilen über einen Gegner gelesen und danach auf ihn eingeschränkt. */
+export function curseCard({ name, typeLine, oracleText }, parse) {
+  if (!/\bAura\b/.test(typeLine ?? "")) return null;
+  const lines = String(oracleText ?? "").replace(/ ?\([^()]*\)/g, "").split("\n").map(line => line.trim()).filter(Boolean);
+  const at = lines.findIndex(line => /^Enchant (?:player|opponent)$/i.test(line));
+  if (at === -1) return null;
+  const mine = lines.filter((line, i) => i !== at && !/\benchanted (?:player|opponent)\b/i.test(line));
+  const result = parse({ name, typeLine: "Enchantment", oracleText: mine.join("\n") });
+  for (const line of lines.filter(item => /\benchanted (?:player|opponent)\b/i.test(item))) {
+    let text = line;
+    const same = text.match(/^(Whenever enchanted player is attacked, )(.+?\.) Each opponent attacking that player (?:does the same|.+)\.$/i);
+    if (same) text = same[1] + same[2];
+    text = text
+      .replace(/^At the beginning of (?:each of )?enchanted (?:player|opponent)'s/i, "At the beginning of each opponent's")
+      .replace(/^At the beginning of combat on enchanted (?:player|opponent)'s turn/i, "At the beginning of combat on each opponent's turn")
+      .replace(/^((?:Nonlegendary )?creatures) enchanted (?:player|opponent) controls/i, "$1 your opponents control")
+      .replace(/^Enchanted (?:player|opponent) can't/i, "Your opponents can't")
+      .replace(/^Creatures attacking enchanted (?:player|opponent)/i, "Creatures attacking your opponents")
+      .replace(/\benchanted (?:player|opponent)\b/gi, "an opponent");
+    const sub = parse({ name, typeLine: "Enchantment", oracleText: text });
+    const other = Object.keys(sub).filter(key => !["triggers", "statics", "notes", "watches", "spell", "activated"].includes(key) && sub[key] && !(Array.isArray(sub[key]) && sub[key].length === 0));
+    const open = sub.notes.length + sub.triggers.reduce((sum, item) => sum + item.unparsed.length, 0) + sub.activated.length + other.length > 0 || sub.triggers.length + sub.statics.length === 0 || sub.triggers.some(item => item.event === "state");
+    const plain = sub.statics.every(rule => rule.scope === "opp");
+    if (open || !plain) {
+      result.notes = [...result.notes, line];
+      continue;
+    }
+    result.triggers.push(...sub.triggers.map(patchCurse).map(item => ({ ...item, text: line, ...(same ? { effects: [...item.effects, { type: "attackerToo", effects: item.effects }] } : {}) })));
+    result.statics.push(...sub.statics.map(rule => ({ ...rule, enchanted: true })));
+    result.watches = [...new Set([...(result.watches ?? []), ...(sub.watches ?? [])])];
+  }
+  result.aura = true;
+  result.enchantsPlayer = true;
+  result.spell = { effects: [], specs: [{ kind: /opponent/i.test(lines[at]) ? "opponent" : "player" }], unparsed: [], summary: "Verzaubert einen Spieler." };
+  return result;
+}

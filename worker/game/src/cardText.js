@@ -1,5 +1,5 @@
-import { mechLine, mechRewrite, mechSpellLine, mechSentence } from "./mechText.js";
-import { backupCard, cardVersions, copyKeyword, stagedCard } from "./keywordText.js";
+import { foldTables, unfoldTables, mechLine, mechRewrite, mechSpellLine, mechSentence } from "./mechText.js";
+import { backupCard, cardVersions, copyKeyword, curseCard, stagedCard } from "./keywordText.js";
 import { laterCost, laterLine, laterSentence } from "./laterText.js";
 import { searchSentence } from "./searchText.js";
 import { costLine, emblemSentence } from "./costText.js";
@@ -2073,7 +2073,8 @@ function parseAbilityCost(text) {
       if (staple.extra) cost.extra = [...(cost.extra ?? []), staple.extra];
       if (staple.discardHand) cost.discardHand = true;
       if (staple.exileFromHand) Object.assign(cost, { exileSelf: true, fromHand: true });
-    } else if (/^Collect evidence \d+$/i.test(part)) cost.extra = [...(cost.extra ?? []), { kind: "evidence", n: Number(part.match(/\d+/)[0]) }];
+    } else if (/^Forage$/i.test(part)) cost.extra = [...(cost.extra ?? []), { kind: "forage", n: 1 }];
+    else if (/^Collect evidence \d+$/i.test(part)) cost.extra = [...(cost.extra ?? []), { kind: "evidence", n: Number(part.match(/\d+/)[0]) }];
     else if (laterCost(part, COMMON_HELPERS)) cost.extra = [...(cost.extra ?? []), ...laterCost(part, COMMON_HELPERS)];
     else return null;
   }
@@ -2134,6 +2135,16 @@ function describeBase(effect) {
     case "manifest": return `${effect.how === "cloak" ? "Verhüllt" : "Manifestiert"} ${effect.n === 1 ? "die oberste Karte" : `die obersten ${effect.n} Karten`} der Bibliothek (verdeckte 2/2-Kreatur${effect.how === "cloak" ? " mit Ward {2}" : ""}).`;
     case "earthbend": return `Erdbändigen ${effect.n}: eigenes Land wird 0/0-Kreatur mit Eile und ${effect.n} +1/+1-Marker(n).`;
     case "combatMana": return `${effect.n} rotes Mana bis zum Ende des Kampfes.`;
+    case "roll": return `Wirf einen W${effect.sides}${effect.plus ? (effect.minus ? " (mit Abzug)" : " (mit Bonus)") : ""}${effect.rows ? `: ${effect.rows.map(row => `${row.min < 0 ? `bis ${row.max}` : row.max > 900 ? `${row.min}+` : row.min === row.max ? row.min : `${row.min}–${row.max}`} → ${row.effects.map(describeEffect).join(" ")}`).join(" | ")}` : "."}`;
+    case "venture": return "Betritt den nächsten Raum des Verlieses.";
+    case "initiative": return "Du erhältst die Initiative.";
+    case "clash": return "Kräftemessen (Clash) mit einem Gegner.";
+    case "vote": return `Abstimmung: ${effect.options.join(" oder ")}.`;
+    case "perVote": return `Je Stimme für ${effect.option}: ${effect.effects.map(describeEffect).join(" ")}`;
+    case "handFree": return "Du darfst einen passenden Zauber aus deiner Hand kostenlos wirken.";
+    case "mustBlock": return effect.me ? "Das Ziel muss diese Kreatur blocken, wenn möglich." : "Das Ziel muss in diesem Zug blocken, wenn möglich.";
+    case "forage": return "Futtersuche: drei Friedhofskarten ins Exil oder ein Food opfern.";
+    case "attackerToo": return "Ein Gegner, der diesen Spieler angreift, ebenso.";
     case "collect": return `Beweise sammeln ${effect.n} (Friedhofskarten mit Gesamtmanawert ${effect.n} ins Exil).`;
     case "saddle": return "Wird bis zum Zugende gesattelt.";
     case "airbend": return "Luftbändigen: ins Exil; der Besitzer darf die Karte für {2} wirken.";
@@ -2920,9 +2931,23 @@ function watchesOf(value, found = new Set()) {
 }
 
 /** Overload wird nur für Zauber mit genau einem Ziel automatisiert (aus „target“ wird „each“); sonst bleibt es ein Hinweis. */
-function checkOverload(result) {
+/** Würfeltabellen in Anzeigetexten wieder lesbar machen. */
+function readable(value) {
+  if (typeof value === "string") return value.includes("⟦") ? unfoldTables(value) : value;
+  if (Array.isArray(value)) return value.map(readable);
+  return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, readable(item)])) : value;
+}
+function checkOverload(parsed) {
+  const result = /\u27e6/.test(JSON.stringify([parsed.spell, parsed.triggers, parsed.activated, parsed.notes])) ? readable(parsed) : parsed;
   const watches = watchesOf(result);
   if (watches.length > 0) result.watches = watches;
+  if (result.splice && result.spell && !result.spell.modes && result.spell.unparsed.length === 0) {
+    const { specs, summary } = result.spell;
+    result.activated.push({
+      index: result.activated.length, text: "Splice", zone: "hand", special: true, sorcery: false, specs, unparsed: [], cost: { mana: result.splice.mana, tap: false, sacrifice: false },
+      activateIf: { kind: "spliceable", onto: result.splice.onto }, effects: [{ type: "splice" }], summary: `Splice ${result.splice.mana}: dem eigenen Zauber auf dem Stapel hinzufügen – ${summary}`
+    });
+  } else if (result.splice) result.notes.push("Splice");
   // Tribut wird vor den übrigen Auslösern entschieden: zuletzt auf den Stapel
   const isTribute = trigger => trigger.effects?.[0]?.type === "tribute";
   if (result.triggers.some(isTribute)) result.triggers = [...result.triggers.filter(trigger => !isTribute(trigger)), ...result.triggers.filter(isTribute)];
@@ -2934,12 +2959,12 @@ function checkOverload(result) {
 }
 
 export function parseCardText({ name, typeLine, oracleText }) {
-  const versions = [stagedCard, backupCard, cardVersions].reduce((found, read) => found ?? read({ name, typeLine, oracleText }, parseCardText), null);
+  const versions = [stagedCard, backupCard, curseCard, cardVersions].reduce((found, read) => found ?? read({ name, typeLine, oracleText }, parseCardText), null);
   if (versions) return versions;
   const types = typesOf(typeLine);
   // „Power-up — {6}{G}: …“: nur einmal aktivierbar, und günstiger im Zug des Eintritts (steht nur im Erinnerungstext)
   const powerUps = new Set([...String(oracleText ?? "").matchAll(/^Power-up — ([^:\n]+):/gm)].map(match => match[1]));
-  let rawLines = normalizeText(oracleText, name, /\bLegendary\b/.test(typeLine ?? "")).map(mechRewrite);
+  let rawLines = foldTables(normalizeText(oracleText, name, /\bLegendary\b/.test(typeLine ?? "")).map(mechRewrite));
   // Raumschiffe: Zeilen „N+ | …“ gehören zu Ladungsstufen; sie werden getrennt ausgewertet und mit Schwelle versehen.
   const tiers = [];
   let stationAt = null;
@@ -3032,13 +3057,18 @@ export function parseCardText({ name, typeLine, oracleText }) {
   // Cycling (Abwerfen aus der Hand gegen Mana: eine Karte ziehen oder nach Land suchen)
   for (const line of rawLines) {
     const cycling = line.match(/^(basic land|land|plains|island|swamp|mountain|forest)?cycling (\{[^}]+\}(?:\{[^}]+\})*)$/i);
+    const typed = cycling ? null : line.match(/^([A-Z][a-z]+)cycling (\{[^}]+\}(?:\{[^}]+\})*)$/);
+    if (typed) {
+      const found = parseEffectText(`Search your library for a ${typed[1].charAt(0).toUpperCase()}${typed[1].slice(1)} card, reveal it, put it into your hand, then shuffle.`);
+      if (found.unparsed.length === 0) result.cycling = { cost: typed[2], search: typed[1].toLowerCase(), effects: found.effects };
+    }
     if (cycling) result.cycling = { cost: cycling[2], search: cycling[1] ? cycling[1].toLowerCase() : null };
   }
   rawLines = expandKeywords(rawLines, result);
   // „Whenever you cast an Aura, Equipment, or Vehicle spell, …“: Aufzählung ohne Kommas, damit die Bedingung ganz bleibt
   rawLines = rawLines.map(line => line.replace(/^(whenever (?:you cast|an opponent casts|a player casts) an? )((?:[a-z]+, )+or [a-z]+)(?= spell)/i, (all, head, list) => head + list.replace(/, or |, /g, " or ")));
   const lines = rawLines
-    .filter(line => !/^(basic land|land|plains|island|swamp|mountain|forest)?cycling \{/i.test(line))
+    .filter(line => !/^(basic land|land|plains|island|swamp|mountain|forest)?cycling \{/i.test(line) && !(result.cycling?.effects && /^[A-Z][a-z]+cycling (?:\{[^}]+\})+$/.test(line)))
     .map(stripPrefix)
     // „Artifact creatures you control have menace and "Whenever …"“: Schlüsselwort und verliehene Fähigkeit getrennt
     .flatMap(line => {
@@ -4229,7 +4259,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
         } finally {
           pronoun = null;
         }
-        if (parsed.specs.filter(spec => spec.limitGroup === undefined).length <= 3) {
+        if (parsed.specs.filter(spec => spec.limitGroup === undefined && spec.share === undefined).length <= 3) {
           for (const event of events) result.triggers.push({ ...event, text: line, ...parsed });
           continue;
         }

@@ -150,7 +150,7 @@ export function rewriteEqualTo(sentence) {
     [/^(you|target player|each opponent|each player|that player) (gains?|loses?) life equal to (.+)$/i, mm => [`${mm[1]} ${mm[2]} X life`, mm[3]]],
     [/^(you |target player |that player )?draws? cards equal to (.+)$/i, mm => [`${mm[1] ?? ""}draw X cards`, mm[2]]],
     [/^(you |target player |that player |each opponent )?mills? cards equal to (.+)$/i, mm => [`${mm[1] ?? ""}mill X cards`, mm[2]]],
-    [/^create a number of (.+?) equal to (.+)$/i, mm => [`create X ${mm[1]}`, mm[2]]],
+    [/^(?:you )?create a number of (.+?) equal to (.+)$/i, mm => [`create X ${mm[1]}`, mm[2]]],
     [/^put a number of (.+?) counters on (.+?) equal to (.+)$/i, mm => [`put X ${mm[1]} counters on ${mm[2]}`, mm[3]]],
     [/^put a number of (.+?) counters equal to (.+?) on (.+)$/i, mm => [`put X ${mm[1]} counters on ${mm[3]}`, mm[2]]],
     [/^(.+?) gets? \+x\/\+0 until end of turn, where x is (.+)$/i, mm => [`${mm[1]} gets +X/+0 until end of turn`, mm[2]]]

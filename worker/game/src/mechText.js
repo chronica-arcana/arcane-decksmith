@@ -6,6 +6,7 @@
  */
 import { KEYWORDS } from "./cardFacts.js";
 import { addAlt } from "./keywordText.js";
+import { parseCondition } from "./quantity.js";
 import { watchSubject } from "./watchEvents.js";
 
 const NUMBERS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
@@ -26,6 +27,58 @@ export function mechSentence(raw, specs, h) {
   let lower = s.toLowerCase();
   let m;
 
+  // Würfeltabelle (siehe foldTables)
+  if ((m = s.match(/^(?:you )?roll (?:a|(\w+)) d(\d+)(?: and (add|subtract) (.+?))?(?: ⟦(.+)⟧)?$/i)) && (!m[1] || /^a$/i.test(m[1]))) {
+    const effect = { type: "roll", sides: Number(m[2]) };
+    if (m[4]) {
+      effect.plus = h.parseQuantity(m[4], phrase => h.parseTargetSpec(phrase));
+      if (!effect.plus) return null;
+      if (/subtract/i.test(m[3])) effect.minus = true;
+    }
+    if (m[5]) {
+      effect.rows = readTable(m[5], specs, h);
+      if (!effect.rows) return null;
+    }
+    return [effect];
+  }
+  // Verlies, Initiative, Clash, Abstimmungen
+  if ((m = s.match(/^put x ([a-z]+|\+1\/\+1) counters on ~, where x is the result$/i))) return [{ type: "counters", kind: m[1].toLowerCase(), n: "X", self: true, xRef: { kind: "rolled" } }];
+  if (lower === "venture into the dungeon") return [{ type: "venture" }];
+  if (/^(?:you )?take the initiative$/.test(lower)) return [{ type: "initiative" }];
+  if (/^(?:you )?clash with an opponent$/.test(lower)) return [{ type: "clash" }];
+  if ((m = lower.match(/^(?:.+? — )?(?:starting with you, )?each player (?:secretly )?votes for (.+?)(?:, then those votes are revealed)?$/)) && /^[a-z' ]+(?:, [a-z' ]+)*,? or [a-z' ]+$/.test(m[1]) && !/\b(?:an?|another|target|player|card)\b/.test(m[1])) {
+    return [{ type: "vote", options: m[1].split(/, (?:or )?| or /) }];
+  }
+  if ((m = s.match(/^for each ([a-z' ]+?) vote, (.+)$/i))) {
+    const parsed = h.parseEffectText(m[2]);
+    return parsed.unparsed.length + parsed.specs.length > 0 ? null : [{ type: "perVote", option: m[1].toLowerCase(), effects: parsed.effects }];
+  }
+  if ((m = s.match(/^(.+?) for each ([a-z']+) vote(?: and (.+?) for each ([a-z']+) vote)?$/i))) {
+    const parts = [[m[1], m[2]], ...(m[3] ? [[m[3], m[4]]] : [])].map(([text, option]) => ({ option: option.toLowerCase(), parsed: h.parseEffectText(text) }));
+    return parts.some(({ parsed }) => parsed.unparsed.length + parsed.specs.length > 0) ? null : parts.map(({ option, parsed }) => ({ type: "perVote", option, effects: parsed.effects }));
+  }
+  if ((m = lower.match(/^(you may )?cast an? (?:(.+?) )?spell (.*?)without paying its mana cost$/)) && /\bfrom your hand /.test(m[3])) {
+    const rest = m[3].replace("from your hand ", "").trim();
+    const filter = m[2] ? h.castFilter(`${m[2]} spell`) : null;
+    if (m[2] && !filter) return null;
+    const most = rest.match(/^with mana value (?:(\d+|x) or less|less than or equal to (.+))$/);
+    const q = most?.[2] ? (most[2] === "that damage" ? { kind: "eventAmount" } : h.parseQuantity(most[2], phrase => h.parseTargetSpec(phrase))) : null;
+    if ((rest && !most) || (most?.[2] && !q)) return null;
+    return [{ type: "handFree", ...(filter ? { filter } : {}), ...(most?.[1] ? { n: most[1] === "x" ? "X" : Number(most[1]) } : q ? { n: "X", xRef: q } : {}) }];
+  }
+  // Blocken müssen
+  if ((m = lower.match(/^(?:up to one )?(?:other )?target creature(?: defending player controls| an opponent controls)? blocks (?:(~|it) )?this (?:turn|combat) if able$/))) {
+    const probe = h.parseSentence(`Tap ${lower.replace(/ blocks .*$/, "")}`, specs);
+    return probe?.length === 1 && probe[0].type === "tap" ? [{ type: "mustBlock", t: probe[0].t, ...(m[1] ? { me: true } : {}) }] : null;
+  }
+  if (/^that creature blocks ~ this (?:turn|combat) if able$/.test(lower)) return specs.length === 1 ? [{ type: "mustBlock", t: 0, me: true }] : null;
+  if (lower === "sacrifice it unless it escaped") return [{ type: "ifCond", cond: { kind: "not", cond: { kind: "escaped" } }, effects: [{ type: "sacrificeSelf" }] }];
+  if ((m = lower.match(/^(you may )?forage$/))) return [m[1] ? { type: "may", effects: [{ type: "forage" }] } : { type: "forage" }];
+  // Phasing
+  if ((m = lower.match(/^(any number of|up to (?:one|two|three|four|five)) ((?:other )?target .+?) phases? out$/))) {
+    const probe = h.parseSentence(`Exile ${m[1] === "any number of" ? "up to five" : m[1]} ${m[2]}`, specs);
+    return probe?.length && probe.every(effect => effect.type === "exile" && effect.t !== undefined) ? probe.map(({ t }) => ({ type: "phaseOut", t })) : null;
+  }
   // Manifest, Manifest dread, Cloak
   if (/\b(?:manifest|cloak)s? /.test(lower)) {
     const attach = attachTail.test(lower) ? [{ type: "attachToLast" }] : [];
@@ -103,6 +156,48 @@ export function mechSentence(raw, specs, h) {
   return null;
 }
 
+/** Zeilen einer Würfeltabelle: `null`, wenn eine nicht verstanden wird. */
+function readTable(code, specs, h) {
+  const list = code.split("%0A").map(decodeURIComponent);
+  const first = list[0]?.replace(/^[^|]+\| /, "").match(/^create an? (.+?)\.?$/i)?.[1];
+  const rows = [];
+  for (const line of list) {
+    const m = line.match(/^(\d+)(?:[—–-](\d+)|(\+)| or less)? \| (.+)$/);
+    if (!m) return null;
+    const min = / or less \|/.test(line) ? -99 : Number(m[1]);
+    const max = min === -99 ? Number(m[1]) : m[3] ? 999 : Number(m[2] ?? m[1]);
+    const text = m[4].replace(/^[A-Z][^.—|]{2,30} — /, "").replace(/ of (?:those tokens|them)(?=\.|$)/, first ? ` ${first}s`.replace(/\btoken\b(?=.*s$)/, "token").replace(/ss$/, "s") : "$&");
+    const parsed = h.parseEffectText(text);
+    if (parsed.unparsed.length === 0 && parsed.specs.length === 0) {
+      rows.push({ min, max, effects: parsed.effects });
+      continue;
+    }
+    const effects = [];
+    const size = specs.length;
+    for (const sentence of text.split(/(?<=\.)\s+|, then | and (?=you |put )/)) {
+      const part = h.parseSentence(sentence.replace(/^it\b/i, "That creature").replace(/ it$/, " that creature"), specs);
+      if (!part || specs.length > size) return null;
+      effects.push(...part);
+    }
+    rows.push({ min, max, effects });
+  }
+  return rows;
+}
+/** Tabellenzeilen („1—9 | …“) hängen verschlüsselt am Würfelsatz davor, damit ein Satz ein Satz bleibt. */
+export function foldTables(lines) {
+  if (!lines.some(line => /^\d+[^|]{0,9} \| /.test(line))) return lines;
+  const out = [];
+  for (const line of lines) {
+    const at = out.length - 1;
+    if (/^\d+(?:[—–-]\d+|\+| or less)? \| /.test(line) && at >= 0 && /\broll a d\d+/i.test(out[at])) {
+      const row = encodeURIComponent(line).replace(/\./g, "%2E").replace(/'/g, "%27");
+      out[at] = /⟧/.test(out[at]) ? out[at].replace("⟧", `%0A${row}⟧`) : out[at].replace(/(\broll a d\d+(?: and (?:add|subtract) [^.]+?)?)(?=\.|$)/i, `$1 ⟦${row}⟧`);
+    } else out.push(line);
+  }
+  return out;
+}
+export const unfoldTables = text => text.replace(/⟦(.+?)⟧/g, (_, code) => `(${code.split("%0A").map(decodeURIComponent).join(" / ")})`);
+
 /** Eigene Zeilen bleibender Karten. */
 export function mechLine(line, result, h) {
   const s = line.trim().replace(/\.$/, "");
@@ -157,6 +252,40 @@ export function mechLine(line, result, h) {
     addAlt(result, { addMana: "", extras: [{ kind: "evidence", n: Number(m[1]) }], kick: true, label: `Beweise sammeln ${m[1]}` });
     return true;
   }
+  if ((m = s.match(/^~ escapes with (an?|\w+) (\+1\/\+1|[a-z]+) counters? on it$/i)) && numberOf(m[1].toLowerCase().replace(/^an?$/, "one"))) {
+    result.enterCountersIf = [...(result.enterCountersIf ?? []), { kind: m[2].toLowerCase(), n: numberOf(m[1].toLowerCase().replace(/^an?$/, "one")), cond: { kind: "escaped" } }];
+    return true;
+  }
+  if (/^Phasing$/i.test(s)) {
+    result.phasing = true;
+    return true;
+  }
+  if ((m = s.match(/^Amplify (\d+)$/i))) {
+    result.enterCountersIf = [...(result.enterCountersIf ?? []), { kind: "+1/+1", n: Number(m[1]), q: { kind: "amplify" } }];
+    return true;
+  }
+  if (/^Provoke$/i.test(s)) {
+    result.triggers.push({ event: "attacks", text: s, unparsed: [], specs: [{ kind: "creature", ctrl: "opp", defending: true, optional: true }], effects: [{ type: "untap", t: 0 }, { type: "mustBlock", t: 0, me: true }], summary: "Provoke: Zielkreatur enttappen, sie muss diese Kreatur blocken, wenn möglich." });
+    return true;
+  }
+  if ((m = s.match(/^You may cast ~ as though it had flash if you pay ((?:\{[^}]+\})+) more to cast it$/i))) {
+    addAlt(result, { addMana: m[1], extras: [], timing: "flash", label: `Blitz (${m[1]} mehr)` });
+    return true;
+  }
+  if (/^You may cast ~ as though it had flash\. If you cast it any time a sorcery couldn't have been cast, the controller of the permanent it becomes sacrifices it at the beginning of the next cleanup step$/i.test(s)) {
+    addAlt(result, { addMana: "", extras: [], timing: "flash", after: "fleeting", label: "Blitz (am Zugende opfern)" });
+    return true;
+  }
+  if ((m = s.match(/^(?:.+? — )?(?:If|As long as) (.+), you may cast ~ as though it had flash$/i) ?? s.match(/^You may cast ~ as though it had flash if (.+)$/i)) && !result.flashIf) {
+    const cond = parseCondition(m[1], phrase => h.parseTargetSpec(phrase));
+    if (!cond) return false;
+    result.flashIf = cond;
+    return true;
+  }
+  if ((m = s.match(/^Splice onto (Arcane|instant or sorcery) ((?:\{[^}]+\})+)$/i))) {
+    result.splice = { onto: m[1].toLowerCase(), mana: m[2] };
+    return true;
+  }
   if (/^Bargain$/i.test(s)) {
     addAlt(result, { addMana: "", extras: [{ kind: "sacrifice", n: 1, what: "permanent", bargain: true }], kick: true, label: "Bargain: Artefakt, Verzauberung oder Spielstein opfern" });
     return true;
@@ -181,7 +310,7 @@ export function mechLine(line, result, h) {
 
 /** Schlüsselwortzeilen, die auch auf Spontanzaubern und Hexereien stehen. */
 export const mechSpellLine = (line, result, h) =>
-  /^(?:Bargain|Teamwork \d+|Dredge \d+|Demonstrate|As an additional cost to cast ~, (?:you may )?collect evidence \d+)\.?$/i.test(line.trim()) && mechLine(line, result, h);
+  /^(?:Bargain|Splice onto .+|You may cast ~ as though it had flash.*|.+, you may cast ~ as though it had flash|Teamwork \d+|Dredge \d+|Demonstrate|As an additional cost to cast ~, (?:you may )?collect evidence \d+)\.?$/i.test(line.trim()) && mechLine(line, result, h);
 
 /** „gains firebending 2“, „with firebending 1“ → verliehene Fähigkeit in Anführungszeichen. */
 export const mechRewrite = line => line.replace(/\b(gains?|with|has|have) firebending (\d+)/gi, '$1 "Firebending $2"');
@@ -196,6 +325,12 @@ export function mechEvent(condition, h) {
     const { many, ...rest } = sub;
     return { event: "w:turnedUp", sub: rest, ...(many ? { batch: true } : {}) };
   }
+  if (condition === "you clash") return { event: "w:clash", who: "you" };
+  if (condition === "you win a clash") return { event: "w:clashWon", who: "you" };
+  if (condition === "you forage") return { event: "w:forage", who: "you" };
+  if (condition === "players finish voting") return { event: "w:voted" };
+  if (condition === "~ phases in" || condition === "~ phases out") return { event: condition === "~ phases in" ? "phasesIn" : "phasesOut" };
+  if (/^an? opponent is attacked$/.test(condition)) return { event: "w:wasAttacked", who: "opp" };
   if (condition === "you collect evidence") return { event: "w:evidence", who: "you" };
   if (condition === "the ring tempts you") return { event: "w:ring", who: "you" };
   if (/^~ becomes level \d$/.test(condition)) return { event: "classLevel" };
@@ -205,6 +340,7 @@ export function mechEvent(condition, h) {
 
 /** Bedingung → { kind } oder `null`. */
 export function mechCondition(text) {
+  let m;
   const t = text.trim().toLowerCase();
   if (t === "the gift was promised") return { kind: "gifted" };
   if (t === "the gift wasn't promised") return { kind: "not", cond: { kind: "gifted" } };
@@ -220,6 +356,13 @@ export function mechCondition(text) {
   if (t === "you control a ring-bearer" || t === "you have a ring-bearer") return { kind: "hasBearer" };
   const tempted = t.match(/^the ring has tempted you (\w+) or more times(?: this game)?$/);
   if (tempted && numberOf(tempted[1])) return { kind: "ringTimes", n: numberOf(tempted[1]) };
+  if (/^you(?:'ve| have) completed a dungeon$/.test(t)) return { kind: "dungeonDone" };
+  if ((m = t.match(/^you haven't completed (.+)$/))) return { kind: "not", cond: { kind: "dungeonDone", ...(m[1] === "a dungeon" ? {} : { name: m[1] }) } };
+  if (t === "you have the initiative") return { kind: "hasInitiative" };
+  if (t === "you win" || t === "you won") return { kind: "clashWon" };
+  if (t === "~ escaped" || t === "it escaped") return { kind: "escaped" };
+  if ((m = t.match(/^([a-z' ]+?) gets more votes( or the vote is tied)?$/))) return { kind: "voteMost", option: m[1], tie: Boolean(m[2]) };
+  if ((m = t.match(/^the result is (\d+)(?: or (less|more|greater|higher))?$/))) return { kind: "rolledIs", n: Number(m[1]), way: m[2] === "less" ? "max" : m[2] ? "min" : "is" };
   if (t === "tribute wasn't paid") return { kind: "tributeUnpaid" };
   if (t === "evidence was collected" || /^(?:it|~) was bargained$/.test(t) || /^it's bargained$/.test(t) || t === "~ was cast using teamwork") return { kind: "kicked" };
   if (t === "evidence wasn't collected" || t === "~ wasn't bargained") return { kind: "not", cond: { kind: "kicked" } };
@@ -228,6 +371,9 @@ export function mechCondition(text) {
 
 /** Mengen: „your speed“, „your Ring-bearer's power“. */
 export function mechQuantity(text) {
+  if (text === "the result") return { kind: "rolled" };
+  const votes = text.match(/^the number of ([a-z']+) votes$/);
+  if (votes) return { kind: "votes", option: votes[1] };
   if (text === "your speed") return { kind: "speed" };
   if (text === "your ring-bearer's power") return { kind: "bearerPower" };
   return null;
