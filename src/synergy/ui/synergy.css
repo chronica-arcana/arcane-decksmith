@@ -36,6 +36,10 @@
 .synergy-sim-button { position: absolute; z-index: 6; top: 16px; right: 16px; padding: 12px 20px; border: 1px solid #d946ef; border-radius: 12px; background: rgba(217, 70, 239, 0.16); color: #fbd5ff; font-weight: 700; cursor: pointer; }
 .synergy-sim-button:hover { background: rgba(217, 70, 239, 0.3); }
 .synergy-sim-button[aria-pressed="true"] { background: #a21caf; color: #fff; }
+.synergy-import-button { position: absolute; z-index: 6; top: 70px; right: 16px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 10px; background: rgba(9, 15, 26, 0.7); color: var(--text-soft); cursor: pointer; }
+.synergy-import-button:hover { color: var(--text); background: var(--bg-hover); }
+.synergy-file { display: block; margin: 10px 0; font-size: 0.86rem; }
+.synergy-dialog > ul { margin: 0; padding-left: 20px; font-size: 0.86rem; }
 
 .synergy-legend, .synergy-hand, .synergy-incomplete { position: absolute; z-index: 4; margin: 0; padding: 9px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-panel); font-size: 0.8rem; pointer-events: none; }
 .synergy-legend { left: 16px; bottom: 16px; display: grid; gap: 4px; list-style: none; }
@@ -100,6 +104,7 @@
   .synergy-hud h1 { display: none; }
   .synergy-filter { top: 170px; }
   .synergy-sim-button { top: auto; right: 12px; bottom: 12px; }
+  .synergy-import-button { top: auto; right: auto; left: 12px; bottom: 12px; }
   .synergy-hand { bottom: 70px; }
   .synergy-legend { bottom: 70px; left: 12px; }
 }

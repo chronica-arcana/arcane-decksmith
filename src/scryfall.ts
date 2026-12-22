@@ -1645,3 +1645,18 @@ export async function getScryfallCardsByIds(
     notFound: uniqueIds.filter(id => !found.has(id))
   };
 }
+
+/** Lädt Karten über ihren exakten englischen Namen; unbekannte Namen fehlen im Ergebnis. */
+export async function getCardsByNames(names: string[]): Promise<CardRecord[]> {
+  // Der Collection-Endpoint kennt doppelseitige Karten nur unter dem Namen der Vorderseite
+  const fronts = Array.from(new Set(names.map(name => name.split(" // ")[0].trim()).filter(Boolean)));
+  const cards: CardRecord[] = [];
+  for (let index = 0; index < fronts.length; index += 75) {
+    const response = await postJson<CollectionResponse>(
+      `${API}/cards/collection`,
+      { identifiers: fronts.slice(index, index + 75).map(name => ({ name })) }
+    );
+    cards.push(...response.data.map(card => normalizeCard(card)));
+  }
+  return cards;
+}

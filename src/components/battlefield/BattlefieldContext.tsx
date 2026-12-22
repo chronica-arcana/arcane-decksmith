@@ -10,6 +10,8 @@ export type BattlefieldApi = {
   me: GamePlayer;
   opponents: GamePlayer[];
   canAct: boolean;
+  /** Ungenutztes Mana darf gerade zurückgetappt werden (nichts anderes ist zu erledigen). */
+  canUntapMana: boolean;
   iHavePriority: boolean;
   isActive: boolean;
   discarding: boolean;

@@ -24,13 +24,15 @@ export type SimAction =
   | { type: "add"; card: SynergyCard }
   | { type: "remove"; id: string }
   | { type: "replace"; id: string; card: SynergyCard; commander?: boolean }
+  /** Übernimmt eingelesene Änderungen als einen rückgängig machbaren Schritt; startet die Simulation bei Bedarf. */
+  | { type: "import"; changes: SimChanges }
   | { type: "undo" }
   | { type: "redo" };
 
 export const NO_CHANGES: SimChanges = { added: [], removed: {}, swaps: [] };
 export const INITIAL_SIM: SimState = { active: false, present: NO_CHANGES, past: [], future: [] };
 
-function addCard(changes: SimChanges, card: SynergyCard): SimChanges {
+export function addCard(changes: SimChanges, card: SynergyCard): SimChanges {
   // Eine zuvor entfernte Karte kommt einfach zurück
   if ((changes.removed[card.id] ?? 0) > 0) {
     const removed = { ...changes.removed, [card.id]: changes.removed[card.id] - 1 };
@@ -46,7 +48,7 @@ function addCard(changes: SimChanges, card: SynergyCard): SimChanges {
   };
 }
 
-function removeCard(changes: SimChanges, id: string): SimChanges {
+export function removeCard(changes: SimChanges, id: string): SimChanges {
   const added = changes.added.find(item => item.id === id);
   if (added) {
     const last = added.count === 1;
@@ -64,6 +66,8 @@ export function simReducer(state: SimState, action: SimAction): SimState {
   switch (action.type) {
     case "start":
       return { ...INITIAL_SIM, active: true };
+    case "import":
+      return state.active ? commit(action.changes) : { ...INITIAL_SIM, active: true, present: action.changes, past: [NO_CHANGES] };
     case "stop":
       return INITIAL_SIM;
     case "undo":

@@ -121,6 +121,8 @@ export type GamePlayer = {
   mulligans: number;
   kept: boolean;
   pool: ManaPool;
+  /** Nur für mich: von Hand getappte Quellen, deren Mana noch da ist (älteste zuerst; fehlt bei älterem Spielserver). */
+  manaUndo?: string[];
   /** Nachfragen, wenn ich auf einen Zauber des Gegners antworten kann. */
   askResponse?: boolean;
   /** Karte zu Zugbeginn automatisch ziehen. */
@@ -217,6 +219,8 @@ export type GameAction =
   | { type: "autoStart"; value: boolean }
   | { type: "drawStep" }
   | { type: "tapMana"; id: string; color?: string }
+  | { type: "untapMana"; id: string }
+  | { type: "untapMana"; all: true }
   | { type: "pool"; color: "W" | "U" | "B" | "R" | "G" | "C"; delta: number }
   | { type: "playLand"; id: string }
   | { type: "cast"; id: string; x?: number; free?: boolean; targets?: string[]; mode?: number; tap?: string[]; pay?: string[]; evoke?: boolean; overload?: boolean; altLife?: boolean; kicked?: boolean | number; payLife?: boolean; mutate?: string; over?: boolean; modes?: number[] }

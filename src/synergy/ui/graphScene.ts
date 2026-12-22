@@ -71,6 +71,9 @@ export class GraphScene {
   private links: SceneLink[] = [];
   private input: SceneInput | null = null;
   private structure = "";
+  private visible = "";
+  /** Nach neuem Aufbau einmal einpassen, sobald die Wolke ruht; spätere Pausen der Engine lassen die Kamera in Ruhe. */
+  private fitPending = false;
   private tweens: Tween[] = [];
   private handKey = "";
   private frame = 0;
@@ -143,7 +146,10 @@ export class GraphScene {
       })
       .cooldownTime(9000)
       .d3VelocityDecay(0.32)
-      .onEngineStop(() => this.autoFit());
+      .onEngineStop(() => {
+        if (this.fitPending) this.autoFit();
+        this.fitPending = false;
+      });
 
     this.graph.d3Force("center", null); // würde die Wolke verschieben, sobald Karten auf der Hand liegen
     this.graph.d3Force("charge")?.strength(-150).distanceMax(320);
@@ -205,7 +211,20 @@ export class GraphScene {
       const line = (link as SceneLink & { __lineObj?: Line<BufferGeometry, LineDashedMaterial> }).__lineObj;
       if (link.data.kind === "conflict" && line?.material) line.material.opacity = Math.min(1, EDGE_ALPHA[input.display.edges.get(link.id) ?? "hidden"] * 2.2);
     }
+    // Neu eingeblendete Karten und Linien legt die Bibliothek neu an, positioniert sie aber nur, solange die Engine
+    // rechnet. In einer zur Ruhe gekommenen Wolke blieben sie sonst unsichtbar im Mittelpunkt liegen.
+    const visible = JSON.stringify([input.display.nodes, input.display.edges].map(states => [...states].filter(([, state]) => state !== "hidden").map(([id]) => id)));
+    if (visible !== this.visible) {
+      this.visible = visible;
+      this.resumeEngine();
+    }
     this.syncHand(input.view.hand);
+  }
+
+  /** Lässt die Engine weiterrechnen, ohne die Kräfte neu aufzuwärmen: Die Karten bleiben praktisch, wo sie sind. */
+  private resumeEngine() {
+    const inner = this.graph.scene().children.find(child => "resetCountdown" in child) as unknown as { resetCountdown: () => void } | undefined;
+    inner?.resetCountdown();
   }
 
   private controls(): OrbitLike {
@@ -275,8 +294,7 @@ export class GraphScene {
     } catch {
       // three-forcegraph ruft hier intern eine fehlende Funktion auf; die Kräfte sind da bereits
       // aufgewärmt, nur der Countdown muss am inneren Graph-Objekt der Szene neu starten
-      const inner = this.graph.scene().children.find(child => "resetCountdown" in child) as unknown as { resetCountdown: () => void } | undefined;
-      inner?.resetCountdown();
+      this.resumeEngine();
     }
   }
 
@@ -436,6 +454,7 @@ export class GraphScene {
 
   private scheduleFit() {
     this.userMoved = false;
+    this.fitPending = true;
     clearTimeout(this.fitTimer);
     this.fitTimer = window.setTimeout(() => this.autoFit(), 2200); // bis dahin hat sich die Wolke grob sortiert
   }
