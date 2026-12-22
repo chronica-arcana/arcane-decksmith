@@ -54,7 +54,7 @@ export type PlayerCounterKind = "poison" | "energy" | "experience";
 /** Ziel einer Fähigkeit; `optional` („up to …“) darf übersprungen werden, `group`/`max` begrenzen „up to X target …“. */
 export type TargetOption = { kind: string; options: string[]; optional?: boolean; group?: number; max?: number };
 
-export type PayRequirement = { kind: "sacrifice" | "discard" | "life" | "tap" | "removeCounter" | "energy" | "removeAnyCounter" | "exileHand" | "exileGrave" | "return"; what?: string; n: number | "X"; options: string[]; orLife?: number };
+export type PayRequirement = { kind: "sacrifice" | "discard" | "life" | "tap" | "removeCounter" | "energy" | "removeAnyCounter" | "exileHand" | "exileGrave" | "return" | "reveal" | "behold" | "blight" | "exileOwn"; what?: string; n: number | "X"; options: string[]; orLife?: number };
 export type CardAbility = { index: number; text: string; costLabel?: string; ok: boolean; pays?: PayRequirement[]; targets: TargetOption[]; manual: boolean };
 
 export type GameCard = {
@@ -528,3 +528,7 @@ export function createGameApi(options: {
     kickPlayer: (userId: string) => call<{ ok: true }>("POST", "/api/rooms/kick", { userId })
   };
 }
+
+/** Wie viele Angreifer darf diese Kreatur zugleich blocken („can block an additional creature“)? */
+export const blockLimit = (card: Pick<GameCard, "keywords"> | undefined): number =>
+  1 + (card?.keywords ?? []).reduce((sum, word) => sum + (word.startsWith("extra-block:") ? Number(word.slice(12)) || 0 : 0), 0);

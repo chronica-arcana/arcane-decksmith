@@ -21,8 +21,8 @@ export default function CenterZone({ children }: { children?: ReactNode }) {
         const blocker = allCards.get(block.blocker);
         if (blocker) blockers.push(blocker);
       }
-      for (const [blockerId, attackerId] of Object.entries(pendingBlocks)) {
-        if (attackerId !== attacker.id) continue;
+      for (const [blockerId, attackerIds] of Object.entries(pendingBlocks)) {
+        if (!attackerIds.includes(attacker.id)) continue;
         const blocker = allCards.get(blockerId);
         if (blocker && !blockers.some(item => item.id === blocker.id)) blockers.push(blocker);
       }

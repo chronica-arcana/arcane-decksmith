@@ -21,7 +21,7 @@ export type ActionBarProps = {
   target: string;
   setAttackTarget: (userId: string) => void;
   blockPick: string | null;
-  blocks: Record<string, string>;
+  blocks: Record<string, string[]>;
   resetBlocks: () => void;
   discardPick: string[];
   clearDiscardPick: () => void;
@@ -39,7 +39,7 @@ const TARGET_LABELS: Record<string, string> = {
   any: "ein beliebiges Ziel", player: "einen Spieler", opponent: "einen Gegner", creature: "eine Kreatur", planeswalker: "einen Planeswalker",
   artifact: "ein Artefakt", enchantment: "eine Verzauberung", land: "ein Land", permanent: "einen Permanent", nonland: "einen Nichtland-Permanent",
   creatureOrPlaneswalker: "eine Kreatur oder einen Planeswalker", artifactOrEnchantment: "ein Artefakt oder eine Verzauberung",
-  paySacrifice: "eine Karte, die du opferst", payDiscard: "eine Karte, die du abwirfst", payTap: "ein Permanent, das du tappst", payExileHand: "eine Handkarte, die du ins Exil schickst", payExileGrave: "eine Friedhofskarte, die du ins Exil schickst", payReturn: "ein Permanent, das du auf die Hand nimmst", payCounter: "ein Permanent, von dem ein Marker entfernt wird", spell: "einen Zauber", creatureSpell: "einen Kreaturenzauber", noncreatureSpell: "einen Nichtkreaturenzauber", instantOrSorcerySpell: "einen Spontan- oder Hexereizauber"
+  paySacrifice: "eine Karte, die du opferst", payDiscard: "eine Karte, die du abwirfst", payTap: "ein Permanent, das du tappst", payExileHand: "eine Handkarte, die du ins Exil schickst", payExileGrave: "eine Friedhofskarte, die du ins Exil schickst", payReturn: "ein Permanent, das du auf die Hand nimmst", payReveal: "eine Karte, die du vorzeigst", payBlight: "eine eigene Kreatur für die −1/−1-Marker", payExileOwn: "ein Permanent, das du ins Exil schickst", payCounter: "ein Permanent, von dem ein Marker entfernt wird", spell: "einen Zauber", creatureSpell: "einen Kreaturenzauber", noncreatureSpell: "einen Nichtkreaturenzauber", instantOrSorcerySpell: "einen Spontan- oder Hexereizauber"
 };
 
 /**
@@ -228,7 +228,7 @@ export default function ActionBar(props: ActionBarProps) {
   }
 
   if (props.awaitingMe && step === "blockers" && game.stack.length === 0) {
-    const count = Object.keys(props.blocks).length;
+    const count = Object.values(props.blocks).flat().length;
     return (
       <div className="action-bar" role="status">
         <strong>
@@ -240,7 +240,7 @@ export default function ActionBar(props: ActionBarProps) {
           className="primary"
           onClick={() => {
             // Die Auswahl bleibt stehen, bis der Server den Block annimmt (dann endet „awaitingMe“); bei Ablehnung erscheint die Meldung.
-            act({ type: "declareBlockers", blocks: Object.entries(props.blocks).map(([blocker, attacker]) => ({ blocker, attacker })) });
+            act({ type: "declareBlockers", blocks: Object.entries(props.blocks).flatMap(([blocker, attackers]) => attackers.map(attacker => ({ blocker, attacker }))) });
           }}
         >
           {count === 0 ? "Nicht blocken" : "Blocken bestätigen"}

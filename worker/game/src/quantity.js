@@ -6,6 +6,9 @@
  * Unbekannte Formulierungen ergeben `null` – dann bleibt der Satz unverstanden (kein stilles Raten).
  */
 
+import { broadQuantity } from "./amounts.js";
+import { broadCondition } from "./conditions.js";
+
 /** Plural → Singular für einfache Nomen („Vampires“ → „vampire“, „artifact creatures“ → „artifact creature“). */
 export function singular(phrase) {
   return phrase
@@ -81,7 +84,7 @@ export function parseQuantity(text, parseSpec) {
     const spec = parseSpec(`target ${singular(m[1])} ${m[2]}`);
     return spec ? done({ kind: "count", spec, who: "you" }) : null;
   }
-  if (/^the number of colors of mana spent to cast ~$/.test(t)) return done({ kind: "colorsSpent" });
+  if (/^the number of colors? of mana spent to cast (?:~|it)$/.test(t)) return done({ kind: "colorsSpent" });
   if (/^the number of your opponents who were dealt combat damage by ~ or a dragon this turn$/.test(t)) return done({ kind: "oppsHitBySelfOrDragon" });
   if (/^the number of differently named lands you control$/.test(t)) return done({ kind: "distinctLands" });
   if ((m = t.match(/^the number of (nonartifact creatures|permanents?|creatures?) destroyed this way$/))) return done({ kind: "destroyedThisWay", ...(/nonartifact/.test(m[1]) ? { nonartifactCreatures: true } : {}) });
@@ -100,7 +103,7 @@ export function parseQuantity(text, parseSpec) {
     if (!spec) return null;
     return done({ kind: "count", spec, who: { "you control": "you", "your opponents control": "opp", "on the battlefield": "all", "that player controls": "subject", "target player controls": "subject" }[m[2]] });
   }
-  return null;
+  return done(broadQuantity(t, { parseQuantity, parseSpec, singular }));
 }
 
 /** „… for each <Filter>“: Menge, mit der die Zahl der Effekte multipliziert wird. */
@@ -153,7 +156,8 @@ export function rewriteEqualTo(sentence) {
   ];
   for (const [re, build] of rules) {
     if ((m = s.match(re))) {
-      const [text, quantity] = build(m);
+      const [text, own] = build(m);
+      const quantity = /^~ deals/i.test(s) ? own.replace(/^its /i, "~'s ") : own; // „~ deals damage equal to its power to target …“
       return { text, quantity };
     }
   }
@@ -168,6 +172,10 @@ const countOf = word => (/^\d+$/.test(word) ? Number(word) : COUNT[word] ?? null
  * Rückgabe: Beschreibung für `evalCondition` in gameLogic.js oder `null` (unbekannt → Satz bleibt unverstanden).
  */
 export function parseCondition(text, parseSpec) {
+  return knownCondition(text, parseSpec) ?? broadCondition(String(text ?? ""), { parseCondition, parseQuantity, parseSpec, singular });
+}
+
+function knownCondition(text, parseSpec) {
   const t = String(text ?? "").toLowerCase().trim();
   let m;
   // „you control an Island or a Swamp“, „an opponent controls a Forest and you control a Plains“
@@ -294,6 +302,11 @@ export function parseCopyExceptions(text) {
       mods.addSubtypes.push(m[4]);
     } else if ((m = part.match(/^(?:it|they) (?:enters|enter) with (\w+) additional \+1\/\+1 counters? on (?:it|them)$/))) mods.plusCounters = m[1];
     else if (/^it's an artifact in addition to its other types$/.test(part)) mods.artifact = true;
+    else if (/^it's an enchantment in addition to its other types$/.test(part)) mods.enchantment = true;
+    else if (/^it's legendary$/.test(part)) mods.legendary = true;
+    else if (/^it has changeling$/.test(part)) mods.kws.push("changeling");
+    else if ((m = part.match(/^it's (?:a|an) ([a-z]+)(?: creature)? in addition to its other (?:creature|land) types$/))) mods.addSubtypes.push(m[1]);
+    else if ((m = part.match(/^it enters with an? ([a-z]+) counter on it$/))) mods.enterCounter = m[1];
     else return null;
   }
   return mods;

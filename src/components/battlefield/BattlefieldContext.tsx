@@ -48,7 +48,7 @@ export type BattlefieldApi = {
   /** Karten, die gerade im Kampf in der Mitte liegen (Angreifer, bestätigte Blocker) und nicht mehr auf dem Feld. */
   inCombat: Set<string>;
   allCards: Map<string, GameCard>;
-  pendingBlocks: Record<string, string>;
+  pendingBlocks: Record<string, string[]>;
 };
 
 export const BattlefieldContext = createContext<BattlefieldApi | null>(null);

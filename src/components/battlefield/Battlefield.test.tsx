@@ -379,6 +379,24 @@ describe("Spielraum", () => {
     expect(screen.getByRole("button", { name: "Blocken bestätigen" })).toBeTruthy();
   });
 
+  it("Blocken: „can block an additional creature“ nimmt zwei Angreifer", () => {
+    const game = view(
+      {
+        turn: { number: 3, active: "they", phase: "blockers", first: "me", landsPlayed: 0 },
+        priority: null,
+        combat: { attackers: [{ id: "a1", target: "me" }, { id: "a2", target: "me" }], blocks: [], awaiting: ["me"] }
+      },
+      { battlefield: [creature("b1", "Wächter", undefined, { keywords: ["extra-block:1"] })] },
+      { battlefield: [creature("a1", "Räuber", "they", { attacking: true }), creature("a2", "Dieb", "they", { attacking: true })] }
+    );
+    const { send } = setup(game);
+    fireEvent.click(screen.getByRole("button", { name: "Wächter" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Räuber/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Dieb/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Blocken bestätigen" }));
+    expect(send).toHaveBeenLastCalledWith({ type: "declareBlockers", blocks: [{ blocker: "b1", attacker: "a1" }, { blocker: "b1", attacker: "a2" }] });
+  });
+
   it("Kampfbahnen: Angreifer und Blocker liegen in der Mitte, nicht mehr auf dem Feld", () => {
     const game = view(
       {
