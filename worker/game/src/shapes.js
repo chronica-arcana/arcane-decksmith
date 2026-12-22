@@ -62,6 +62,8 @@ export function deriveDef(base, layers) {
     const rules = def.rules ?? EMPTY_RULES;
     const activated = [...(rules.activated ?? [])];
     for (const ability of lend.activated ?? []) activated.push({ ...ability, index: activated.length });
+    if (lend.plus && def.power !== null) def = { ...def, power: def.power + lend.plus[0], toughness: def.toughness + lend.plus[1] };
+    if (lend.keywords?.length) def = { ...def, keywords: [...(def.keywords ?? []), ...lend.keywords] };
     def = {
       ...def,
       rules: {

@@ -119,6 +119,10 @@ export type GamePlayer = {
   poison: number;
   energy: number;
   experience: number;
+  /** Tempo („Start your engines!“), höchstens 4. */
+  speed?: number;
+  /** Der Ring: Stufe und Ringträger. */
+  ring?: { level: number; bearer: string | null };
   eliminated: string | null;
   mulligans: number;
   kept: boolean;

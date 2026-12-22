@@ -65,6 +65,36 @@ export const ENTRY_KEYWORDS = [
     result.morph = { mana: m[1], ward: "{2}" };
     addAlt(result, { mana: "{3}", face: "down", label: "Verdeckt als 2/2 mit Ward {2} wirken (Disguise) {3}" });
   }],
+  [/^start your engines!?$/i, (m, result) => {
+    result.engines = true;
+  }],
+  [re("^level up COST$"), (m, result) => addAbility(result, { text: m[0], sorcery: true, cost: mana(m[1]), effects: [{ type: "counters", n: 1, kind: "level", self: true }], summary: `Level up ${m[1]}: ein Stufenmarker.` })],
+  [re("^COST: Level (\\d)$"), (m, result) => addAbility(result, { text: m[0], sorcery: true, cost: mana(m[1]), effects: [{ type: "classLevel", n: Number(m[2]) }], summary: `Stufe ${m[2]} erreichen.` })],
+  [/^saddle (\d+)$/i, (m, result) => addAbility(result, { text: m[0], sorcery: true, cost: mana("", { crew: Number(m[1]) }), effects: [{ type: "saddle" }], summary: `Satteln ${m[1]}: Kreaturen mit Gesamtstärke ${m[1]} tappen.` })],
+  [/^firebending (\d+)$/i, (m, result) => {
+    result.triggers.push({ event: "attacks", text: m[0], specs: [], unparsed: [], effects: [{ type: "combatMana", n: Number(m[1]) }], summary: `Feuerbändigen: ${m[1]} rotes Mana bis zum Ende des Kampfes.` });
+  }],
+  [/^enlist$/i, (m, result) => {
+    result.triggers.push({ event: "attacks", text: "Enlist", specs: [], unparsed: [], effects: [{ type: "enlist" }], summary: "Enlist: nicht angreifende Kreatur tappen, ihre Stärke dazuzählen." });
+  }],
+  [/^increment$/i, (m, result) => {
+    result.triggers.push({ event: "castSpell", scope: { owner: "you", another: false }, text: "Increment", specs: [], unparsed: [], effects: [{ type: "increment" }], summary: "Increment: +1/+1-Marker, wenn mehr Mana ausgegeben wurde als Stärke oder Widerstandskraft." });
+  }],
+  [/^tribute (\d+)$/i, (m, result) => {
+    result.triggers.push({ event: "etb", text: m[0], specs: [], unparsed: [], effects: [{ type: "tribute", n: Number(m[1]) }], summary: `Tribut ${m[1]}: Ein Gegner entscheidet über ${m[1]}× +1/+1-Marker.` });
+  }],
+  [/^soulbond$/i, (m, result) => {
+    const effects = more => [{ type: "pair", ...more }];
+    const base = { text: "Soulbond", specs: [], unparsed: [], summary: "Seelenbund: mit einer anderen Kreatur verbinden." };
+    result.triggers.push({ ...base, event: "etb", effects: effects() }, { ...base, event: "creatureEnters", scope: { owner: "you", another: true }, effects: effects({ subject: true }) });
+  }],
+  [re("^impending (\\d+) ?[—-] ?COST$"), (m, result) => {
+    addAlt(result, { mana: m[2], after: "impending", n: Number(m[1]), label: `Impending ${m[2]} (${m[1]} Zeitmarker, erst danach Kreatur)` });
+    result.triggers.push({ event: "endStep", scope: { owner: "you", another: false }, text: "Impending", specs: [], unparsed: [], effects: [{ type: "ifCond", cond: { kind: "impending" }, effects: [{ type: "impendingTick" }] }], summary: "Impending: entfernt einen Zeitmarker." });
+  }],
+  [/^undaunted$/i, (m, result) => {
+    result.costRules = [...(result.costRules ?? []), { amount: 1, q: { kind: "opponents" } }];
+  }],
   [re("^reconfigure COST$"), (m, result) => {
     result.reconfigure = true;
     addAbility(result, { text: m[0], sorcery: true, cost: mana(m[1]), specs: [{ kind: "creature", another: true, ctrl: "you" }], effects: [{ type: "equipSelf", t: 0 }], summary: `Reconfigure ${m[1]}: anlegen (dann keine Kreatur).` });
@@ -176,4 +206,91 @@ export function cardVersions({ name, typeLine, oracleText }, parse) {
     return base;
   }
   return null;
+}
+
+// ---------- Karten mit Stufen ----------
+const openLines = rules => [
+  ...rules.notes,
+  ...rules.triggers.flatMap(item => item.unparsed),
+  ...rules.activated.flatMap(item => item.unparsed)
+];
+/** Setzt Grundtext und Stufen zusammen; offene Zeilen aller Stufen stehen in `notes` des Grundtexts. */
+function withStages(read, stageBy, base, stages) {
+  const result = read(base);
+  const parsed = stages.map(({ text, ...stage }) => ({ ...stage, text, rules: read(text) }));
+  const watches = [...new Set([result, ...parsed.map(stage => stage.rules)].flatMap(rules => rules.watches ?? []))];
+  const known = new Set(openLines(result));
+  for (const line of parsed.flatMap(stage => openLines(stage.rules))) {
+    if (known.has(line)) continue;
+    known.add(line);
+    result.notes = [...result.notes, line];
+  }
+  return Object.assign(result, { stageBy, stageText: base, stages: parsed }, watches.length > 0 ? { watches } : {});
+}
+
+/** Klassen, „Level up“ und „Max speed — …“; `null`, wenn die Karte keine Stufen hat. */
+export function stagedCard({ name, typeLine, oracleText }, parse) {
+  const lines = String(oracleText ?? "").replace(/ ?\([^()]*\)/g, "").split("\n").map(line => line.trim()).filter(Boolean);
+  const read = text => parse({ name, typeLine, oracleText: text });
+  if (/\bClass\b/.test(typeLine ?? "")) lines.forEach((line, i) => {
+    lines[i] = line.replace(/\bthis Class\b/gi, "~");
+  });
+  if (/\bClass\b/.test(typeLine ?? "") && lines.slice(0, -1).some(line => /^\{[^:]+: Level 2$/.test(line))) {
+    const parts = [[]];
+    const costs = [];
+    for (const line of lines) {
+      const next = line.match(/^(\{[^:]+): Level (\d)$/);
+      if (next) {
+        costs.push(line);
+        parts.push([]);
+      } else parts.at(-1).push(line);
+    }
+    // „When this Class becomes level 2“ gehört nur zu seiner Stufe
+    const text = level => [...parts.slice(0, level).flatMap((part, i) => part.filter(line => i === level - 1 || !/^When .+? becomes level \d/.test(line))), ...(costs[level - 1] ? [costs[level - 1]] : [])].join("\n");
+    return withStages(read, "class", text(1), parts.slice(1).map((_, i) => ({ min: i + 2, max: i + 2, text: text(i + 2) })));
+  }
+  if (lines.some(line => /^Level up /i.test(line)) && lines.some(line => /^LEVEL \d/.test(line))) {
+    const base = [];
+    const stages = [];
+    for (const line of lines) {
+      const head = line.match(/^LEVEL (\d+)(?:-(\d+)|\+)$/);
+      const size = line.match(/^(\d+)\/(\d+)$/);
+      if (head) stages.push({ min: Number(head[1]), ...(head[2] ? { max: Number(head[2]) } : {}), lines: [] });
+      else if (stages.length === 0) base.push(line);
+      else if (size) Object.assign(stages.at(-1), { p: Number(size[1]), th: Number(size[2]) });
+      else stages.at(-1).lines.push(line);
+    }
+    const up = base.find(line => /^Level up /i.test(line));
+    return withStages(read, "level", base.join("\n"), stages.map(({ lines: own, ...stage }) => ({ ...stage, text: [up, ...own].join("\n") })));
+  }
+  if (lines.some(line => /^Max speed — /.test(line))) {
+    return withStages(read, "speed", lines.filter(line => !/^Max speed — /.test(line)).join("\n"), [{ min: 4, text: lines.map(line => line.replace(/^Max speed — /, "")).join("\n") }]);
+  }
+  return null;
+}
+
+/** Backup N: alles nach der Backup-Zeile bekommt auch die Zielkreatur. */
+export function backupCard({ name, typeLine, oracleText }, parse) {
+  const lines = String(oracleText ?? "").replace(/ ?\([^()]*\)/g, "").split("\n").map(line => line.trim()).filter(Boolean);
+  const at = lines.findIndex(line => /^backup \d+(?:, backup \d+)*$/i.test(line));
+  if (at === -1) return null;
+  const result = parse({ name, typeLine, oracleText: lines.filter((_, i) => i !== at).join("\n") });
+  const own = parse({ name, typeLine, oracleText: lines.slice(at + 1).join("\n") });
+  const keywords = lines.slice(at + 1).filter(line => /^[A-Za-z ,]+$/.test(line)).flatMap(line => line.toLowerCase().split(/, */));
+  const known = new Set(["triggers", "activated", "notes", "spell", "watches", "ward", "wardLife", "toxic", "manaAbilities", "selfGrants", "inert"]);
+  const strange = Object.keys(own).filter(key => !known.has(key) && own[key] && !(Array.isArray(own[key]) && own[key].length === 0));
+  if (strange.length > 0) {
+    result.notes = [...result.notes, lines[at]];
+    return result;
+  }
+  const lend = { keywords: [...keywords, ...(own.selfGrants ?? [])], triggers: own.triggers, activated: own.activated };
+  for (const key of ["ward", "wardLife", "toxic", "manaAbilities"]) if (own[key]) lend[key] = own[key];
+  for (const [, n] of lines[at].matchAll(/backup (\d+)/gi)) {
+    result.triggers.push({
+      event: "etb", text: `Backup ${n}`, summary: `Backup ${n}: ${n}× +1/+1-Marker auf eine Kreatur; eine andere erhält auch die Fähigkeiten dieser Karte bis zum Zugende.`,
+      specs: [{ kind: "creature" }], unparsed: [], effects: [{ type: "counters", n: Number(n), kind: "+1/+1", t: 0 }, { type: "backup", t: 0, lend }]
+    });
+  }
+  result.watches = [...new Set([...(result.watches ?? []), "etb"])];
+  return result;
 }

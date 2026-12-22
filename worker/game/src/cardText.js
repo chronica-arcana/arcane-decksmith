@@ -1,5 +1,5 @@
-import { mechLine, mechSentence } from "./mechText.js";
-import { cardVersions, copyKeyword } from "./keywordText.js";
+import { mechLine, mechRewrite, mechSpellLine, mechSentence } from "./mechText.js";
+import { backupCard, cardVersions, copyKeyword, stagedCard } from "./keywordText.js";
 import { laterCost, laterLine, laterSentence } from "./laterText.js";
 import { searchSentence } from "./searchText.js";
 import { costLine, emblemSentence } from "./costText.js";
@@ -1911,7 +1911,7 @@ function parseKnownSentence(raw, specs) {
   if ((m = s.match(new RegExp(`^(?:You )?[Cc]reates? ${N} (\\d+)/(\\d+) ([A-Za-z ,]+?) creature tokens?(?: with ([a-z ,]+?))?(?:,? and)? with "(.+?)[.,]?"$`, "i"))) && !/can't block/i.test(m[6])) {
     const n = num(m[1]);
     const ability = parseCardText({ name: "~", typeLine: "Creature", oracleText: m[6].replace(/\bthis (?:token|creature)\b/gi, "~") });
-    const understood = ability.notes.length === 0 && [...ability.triggers, ...ability.activated].every(item => item.unparsed.length === 0) && (ability.triggers.length + ability.activated.length + ability.statics.length) > 0;
+    const understood = ability.notes.length === 0 && [...ability.triggers, ...ability.activated].every(item => item.unparsed.length === 0) && (ability.triggers.length + ability.activated.length + ability.statics.length > 0 || ability.crewPlus);
     if (n !== null && understood) {
       const words = m[4].split(/[ ,]+/).filter(word => word && !["white", "blue", "black", "red", "green", "colorless", "and", "artifact", "legendary"].includes(word.toLowerCase()));
       const kws = (m[5] ?? "").split(/,| and /).map(word => word.trim().toLowerCase()).filter(word => KEYWORDS.includes(word));
@@ -2073,7 +2073,8 @@ function parseAbilityCost(text) {
       if (staple.extra) cost.extra = [...(cost.extra ?? []), staple.extra];
       if (staple.discardHand) cost.discardHand = true;
       if (staple.exileFromHand) Object.assign(cost, { exileSelf: true, fromHand: true });
-    } else if (laterCost(part, COMMON_HELPERS)) cost.extra = [...(cost.extra ?? []), ...laterCost(part, COMMON_HELPERS)];
+    } else if (/^Collect evidence \d+$/i.test(part)) cost.extra = [...(cost.extra ?? []), { kind: "evidence", n: Number(part.match(/\d+/)[0]) }];
+    else if (laterCost(part, COMMON_HELPERS)) cost.extra = [...(cost.extra ?? []), ...laterCost(part, COMMON_HELPERS)];
     else return null;
   }
   return cost;
@@ -2131,6 +2132,19 @@ function describeBase(effect) {
     case "winIfDeep": return "Hat deine Bibliothek höchstens X Karten, gewinnst du das Spiel.";
     case "retarget": return "Ändert das Ziel.";
     case "manifest": return `${effect.how === "cloak" ? "Verhüllt" : "Manifestiert"} ${effect.n === 1 ? "die oberste Karte" : `die obersten ${effect.n} Karten`} der Bibliothek (verdeckte 2/2-Kreatur${effect.how === "cloak" ? " mit Ward {2}" : ""}).`;
+    case "earthbend": return `Erdbändigen ${effect.n}: eigenes Land wird 0/0-Kreatur mit Eile und ${effect.n} +1/+1-Marker(n).`;
+    case "combatMana": return `${effect.n} rotes Mana bis zum Ende des Kampfes.`;
+    case "collect": return `Beweise sammeln ${effect.n} (Friedhofskarten mit Gesamtmanawert ${effect.n} ins Exil).`;
+    case "saddle": return "Wird bis zum Zugende gesattelt.";
+    case "airbend": return "Luftbändigen: ins Exil; der Besitzer darf die Karte für {2} wirken.";
+    case "ringTempt": return "Der Ring führt dich in Versuchung.";
+    case "hatch": return "Der Brutkokon wird zur Kreatur.";
+    case "incubate": return `${who === "Du" ? "Du brütest" : `${who} brütet`} ${effect.n} aus.`;
+    case "suspect": return "Die Kreatur wird verdächtig (Menace, kann nicht blocken).";
+    case "unsuspect": return effect.all ? "Keine Kreatur ist mehr verdächtig." : "Die Kreatur ist nicht mehr verdächtig.";
+    case "cipher": return "Cipher: auf einer eigenen Kreatur verschlüsseln.";
+    case "discoverX": return "Discover X.";
+    case "suspendSelf": return `Geht mit ${effect.n} Zeitmarkern ins Exil.`;
     case "manifestDread": return `Manifestiert Furcht${effect.n === 1 ? "" : ` ${effect.n}×`}: eine der obersten zwei Karten kommt verdeckt als 2/2 ins Spiel, die andere auf den Friedhof.`;
     case "manifestHand": return `${effect.how === "cloak" ? "Verhüllt" : "Manifestiert"} ${effect.n} Handkarte${effect.n === 1 ? "" : "n"}.`;
     case "attachToLast": return "Legt sich an diese Kreatur an.";
@@ -2909,6 +2923,9 @@ function watchesOf(value, found = new Set()) {
 function checkOverload(result) {
   const watches = watchesOf(result);
   if (watches.length > 0) result.watches = watches;
+  // Tribut wird vor den übrigen Auslösern entschieden: zuletzt auf den Stapel
+  const isTribute = trigger => trigger.effects?.[0]?.type === "tribute";
+  if (result.triggers.some(isTribute)) result.triggers = [...result.triggers.filter(trigger => !isTribute(trigger)), ...result.triggers.filter(isTribute)];
   if (result.overload && !(result.spell && !result.spell.modes && result.spell.specs.length === 1 && !result.spell.specs[0].optional && result.spell.unparsed.length === 0)) {
     result.notes.push(`Overload ${result.overload}`);
     delete result.overload;
@@ -2917,12 +2934,12 @@ function checkOverload(result) {
 }
 
 export function parseCardText({ name, typeLine, oracleText }) {
-  const versions = cardVersions({ name, typeLine, oracleText }, parseCardText);
+  const versions = [stagedCard, backupCard, cardVersions].reduce((found, read) => found ?? read({ name, typeLine, oracleText }, parseCardText), null);
   if (versions) return versions;
   const types = typesOf(typeLine);
   // „Power-up — {6}{G}: …“: nur einmal aktivierbar, und günstiger im Zug des Eintritts (steht nur im Erinnerungstext)
   const powerUps = new Set([...String(oracleText ?? "").matchAll(/^Power-up — ([^:\n]+):/gm)].map(match => match[1]));
-  let rawLines = normalizeText(oracleText, name, /\bLegendary\b/.test(typeLine ?? ""));
+  let rawLines = normalizeText(oracleText, name, /\bLegendary\b/.test(typeLine ?? "")).map(mechRewrite);
   // Raumschiffe: Zeilen „N+ | …“ gehören zu Ladungsstufen; sie werden getrennt ausgewertet und mit Schwelle versehen.
   const tiers = [];
   let stationAt = null;
@@ -3111,7 +3128,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
         }
       }
       if (stapleCost(line, result, COMMON_HELPERS)) continue;
-      if (copyKeyword(line, result, COMMON_HELPERS)) continue;
+      if (copyKeyword(line, result, COMMON_HELPERS) || mechSpellLine(line, result, COMMON_HELPERS)) continue;
       if (costLine(line, result, COMMON_HELPERS, { spell: true })) continue;
       if (/^rebound$/i.test(line)) {
         result.rebound = true;
