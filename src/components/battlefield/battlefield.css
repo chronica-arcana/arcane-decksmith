@@ -140,6 +140,8 @@
   border: 2px solid transparent; background: #1a2230; cursor: pointer; text-align: left; font: inherit; color: inherit;
   box-shadow: 0 3px 8px #000a; transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
+/* Karten sind Knöpfe: Der allgemeine Innenabstand von „.room button“ würde das Bild seitlich beschneiden */
+.room .gc { padding: 0; }
 .gc.sm { width: calc(var(--cw) * 0.72); }
 .gc.lg { width: calc(var(--cw) * 1.25); }
 .gc.fill { width: 100%; }

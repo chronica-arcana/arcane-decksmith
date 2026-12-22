@@ -92,8 +92,7 @@ export default function PlayerZone({ player }: { player: GamePlayer }) {
   );
   const landRow = others.length + lands.length > 0 && (
     <div className="field-row lands" aria-label={`Länder und Permanents von ${player.name}`}>
-      {own ? others.map(card => tile(card, size)) : lands.map(card => tile(card, "sm"))}
-      {own ? lands.map(card => tile(card, "sm")) : others.map(card => tile(card, size))}
+      {(own ? [...others, ...lands] : [...lands, ...others]).map(card => tile(card, "sm"))}
     </div>
   );
 
