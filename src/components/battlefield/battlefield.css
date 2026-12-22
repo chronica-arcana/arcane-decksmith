@@ -35,9 +35,12 @@
 
 /* Eine einzige Matte: Gegner oben, Mitte, du unten, Phasen ganz unten */
 .mat { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 4px 10px 4px; gap: 0; overflow: hidden; }
-.mat-opps { flex: 1 1 0; min-height: 0; display: grid; gap: 6px; align-content: start; }
+/* Die Zeile muss die ganze Höhe füllen: Sonst hat das Gegnerfeld Höhe 0, die Karten passen sich nicht an und ragen in dein Feld */
+.mat-opps { flex: 1 1 0; min-height: 0; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 6px; }
 .mat-start { align-items: center; justify-content: center; overflow: auto; }
-@media (max-width: 900px) { .mat-opps { grid-template-columns: minmax(0, 1fr) !important; } .mat { overflow-y: auto; } }
+@media (max-width: 900px) { .mat-opps { grid-template-columns: minmax(0, 1fr) !important; } .mat { overflow-y: auto; }
+  /* schmal: Gegner stehen untereinander in natürlicher Höhe, die Matte scrollt */
+  .mat-opps { flex: none; grid-auto-rows: auto; } .zone-opp .zone-field { flex: none; } }
 
 .zone { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 4px 6px; border-radius: 12px; }
 .zone-me { flex: 1.25 1 0; min-height: 0; justify-content: flex-end; }
@@ -170,7 +173,8 @@
 .gc-stats { position: absolute; right: 2px; bottom: 2px; padding: 0 6px; border-radius: 6px; background: #000c; color: #fff; font-weight: 800; font-size: 0.85rem; border: 1px solid var(--gold-dim); }
 .gc-stats.hurt { background: #a82a1acc; }
 .gc-counters { position: absolute; left: 2px; top: 20px; display: grid; gap: 1px; max-width: 78%; font-size: 0.62rem; }
-.gc-counters span { padding: 0 5px; border-radius: 999px; background: #1a6fd0dd; color: #fff; width: fit-content; }
+.gc.sm .gc-counters { font-size: 0.54rem; }
+.gc-counters span { white-space: nowrap; padding: 0 5px; border-radius: 999px; background: #1a6fd0dd; color: #fff; width: fit-content; }
 
 /* Mitte der Matte: Stapel, Kampf, Aktionsleiste (ohne eigenen Kasten) */
 .mid { flex: none; display: grid; gap: 4px; justify-items: center; padding: 2px 0; position: relative; }

@@ -27,25 +27,25 @@ function useFieldFit(ref: React.RefObject<HTMLDivElement | null>) {
       const fit0 = parseFloat(el.style.getPropertyValue("--fit")) || 1;
       const heights = rows.map(row => row.offsetHeight / fit0);
       const gapY = parseFloat(getComputedStyle(el).rowGap) || 0;
-      const totalH = heights.reduce((sum, h) => sum + h, 0) + gapY * (rows.length - 1);
+      // Abstände bleiben beim Verkleinern gleich groß: nur der Rest steht den Karten zur Verfügung
+      const cardsH = heights.reduce((sum, h) => sum + h, 0);
+      const roomH = availableH - gapY * (rows.length - 1);
       // Breite: wie viel Platz brauchen die Karten einer Reihe nebeneinander?
       let fitW = 1;
       for (const row of rows) {
         const slots = [...row.children] as HTMLElement[];
         const gapX = parseFloat(getComputedStyle(row).columnGap) || 0;
-        const natural = slots.reduce((sum, slot) => sum + (parseFloat(getComputedStyle(slot).flexBasis) || slot.offsetWidth), 0) / fit0 + gapX * Math.max(0, slots.length - 1);
-        if (natural > 0) fitW = Math.min(fitW, availableW / natural);
+        const cardsW = slots.reduce((sum, slot) => sum + (parseFloat(getComputedStyle(slot).flexBasis) || slot.offsetWidth), 0) / fit0;
+        if (cardsW > 0) fitW = Math.min(fitW, (availableW - gapX * Math.max(0, slots.length - 1)) / cardsW);
       }
       let fitH = 1;
       let overlap = 0;
-      if (totalH > availableH + 1) {
-        const need = totalH - availableH;
+      if (cardsH > roomH + 1) {
         const boundaries = rows.length - 1;
         // erst verkleinern (bis 0,5), dann höchstens ein Drittel überlappen
-        fitH = Math.max(0.5, availableH / totalH);
-        const remaining = Math.max(0, totalH * fitH - availableH);
+        fitH = Math.max(0.5, roomH / cardsH);
+        const remaining = Math.max(0, cardsH * fitH - roomH);
         if (boundaries > 0 && remaining > 0) overlap = Math.min(remaining / boundaries, 0.33 * Math.min(...heights) * fitH);
-        void need;
       }
       const fit = Math.min(1, Math.max(0.5, Math.min(fitH, fitW)));
       el.style.setProperty("--fit", fit.toFixed(3));
