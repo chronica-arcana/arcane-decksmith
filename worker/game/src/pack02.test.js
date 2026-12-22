@@ -365,7 +365,7 @@ describe("Auren, Enttappen und bedingte Dauereffekte", () => {
     const gaps = (text, extra = {}) => gapsOf({ name: "Zeta", type: "Creature — Elf", text, ...extra }).length;
     expect(gaps("{S}: Zeta gets +1/+0 until end of turn.")).toBe(1);
     expect(gaps("Protection from the chosen player")).toBe(1);
-    expect(gaps("Zeta can block an additional creature each combat.")).toBe(1);
+    expect(gaps("Zeta can block an additional creature each combat.")).toBe(0);
     expect(gaps("Zeta can't be blocked by creatures of the chosen color.")).toBe(1);
     expect(gaps("Exalted\nEcho {2}{R}\nCascade\nFading 3")).toBe(0);
   });

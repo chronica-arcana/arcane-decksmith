@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { gapsOf } from "./automationGaps.js";
-import { _internals } from "./gameLogic.js";
+import { parseCardText } from "./cardText.js";
+import { _internals, cannotBlockReason } from "./gameLogic.js";
 import { newGame } from "./testkit.js";
 
 const BEAR = { name: "Bär", type: "Creature — Bear", cost: "{1}{G}", power: 2, toughness: 2 };
@@ -137,5 +138,104 @@ describe("Bedingungen", () => {
     for (const id of cards) kit.cast(id);
     kit.cast(party);
     expect(kit.me.hand).toHaveLength(1);
+  });
+});
+
+describe("Veränderte Permanents", () => {
+  const has = (kit, id, word) => _internals.hasKeyword(kit.game, kit.card(id), word);
+
+  it("Manland: wird bis zum Zugende zur Kreatur, bleibt ein Land und behält sein Mana", () => {
+    const kit = newGame([{ name: "Riff", type: "Land", text: "{T}: Add {U} or {B}.\n{0}: Until end of turn, this land becomes a 4/4 blue and black Shark creature with deathtouch. It's still a land." }]);
+    const reef = kit.put("u0", "Riff");
+    expect(kit.act("u0", { type: "activate", id: reef, index: 0, targets: [] }).ok).toBe(true);
+    kit.settle();
+    expect(kit.def(reef).types).toMatchObject({ land: true, creature: true });
+    expect(kit.def(reef).typeLine).toBe("Land Creature — Shark");
+    expect(kit.power(reef)).toBe(4);
+    expect(has(kit, reef, "deathtouch")).toBe(true);
+    kit.attack([reef]);
+    kit.until(game => game.turn.number === 2);
+    expect(kit.foe.life).toBe(16);
+    expect(kit.def(reef).types.creature).toBe(false);
+  });
+
+  it("Frosch-Aura: verliert alle Fähigkeiten, neuer Typ und Grundwerte; danach ist alles wieder da", () => {
+    const aura = { name: "Frosch", type: "Enchantment — Aura", cost: "", mv: 0, text: "Enchant creature\nEnchanted creature loses all abilities and is a blue Frog creature with base power and toughness 1/1." };
+    const kit = newGame([aura, { name: "Drache", type: "Creature — Dragon", cost: "", mv: 0, power: 6, toughness: 6, keywords: ["Flying"], text: "Flying\n{0}: You gain 1 life." }, spell("Destroy target enchantment.")]);
+    const [dragon, frog, cure] = [kit.put("u1", "Drache"), kit.put("u0", "Frosch", "hand"), kit.put("u0", "Zauber", "hand")];
+    kit.cast(frog, { targets: [dragon] });
+    expect(kit.def(dragon).typeLine).toBe("Creature — Frog");
+    expect([kit.power(dragon), has(kit, dragon, "flying"), kit.def(dragon).rules.activated.length]).toEqual([1, false, 0]);
+    kit.cast(cure, { targets: [frog] });
+    expect([kit.power(dragon), has(kit, dragon, "flying"), kit.def(dragon).rules.activated.length]).toEqual([6, true, 1]);
+  });
+
+  it("Sliver-Art: verliehene Fähigkeit gilt für alle passenden Kreaturen und nutzt deren eigene Quelle", () => {
+    const kit = newGame([creature("All Elves have \"{T}: This creature deals 1 damage to any target.\""), { name: "Alb", type: "Creature — Elf", cost: "", mv: 0, power: 1, toughness: 1, text: "" }, BEAR]);
+    const [zeta, elf, bear] = [kit.put("u0", "Zeta"), kit.put("u0", "Alb"), kit.put("u0", "Bär")];
+    kit.cast(kit.put("u0", "Alb", "hand"));
+    expect([zeta, elf, bear].map(id => kit.def(id).rules?.activated?.length ?? 0)).toEqual([1, 1, 0]);
+    expect(kit.act("u0", { type: "activate", id: elf, index: 0, targets: ["u1"] }).ok).toBe(true);
+    kit.settle();
+    expect(kit.foe.life).toBe(19);
+    expect(kit.card(elf).tapped).toBe(true);
+  });
+
+  it("verliehener Auslöser über eine Gruppe: „Elves you control have …“", () => {
+    const kit = newGame([thing("Elves you control have \"Whenever this creature attacks, draw a card.\""), creature("")]);
+    kit.put("u0", "Ding");
+    const zeta = kit.put("u0", "Zeta");
+    kit.attack([zeta]);
+    kit.settle();
+    expect(kit.me.hand).toHaveLength(1);
+  });
+
+  it("„can't attack you“ (Aura) sperrt nur den Kontrolleur der Aura", () => {
+    const aura = { name: "Fessel", type: "Enchantment — Aura", cost: "", mv: 0, text: "Enchant creature\nEnchanted creature can't attack you or planeswalkers you control." };
+    const kit = newGame([aura, BEAR], { players: 3 });
+    const [bear, chain] = [kit.put("u0", "Bär"), kit.put("u1", "Fessel")];
+    kit.card(chain).attachedTo = bear;
+    kit.until(game => game.turn.phase === "attackers");
+    expect(kit.act("u0", { type: "declareAttackers", attackers: [{ id: bear, target: "u1" }] }).ok).toBe(false);
+    expect(kit.act("u0", { type: "declareAttackers", attackers: [{ id: bear, target: "u2" }] }).ok).toBe(true);
+  });
+
+  it("„must be blocked if able“ und „can block an additional creature“", () => {
+    const kit = newGame([creature("~ must be blocked if able."), BEAR, { ...creature("~ can block an additional creature each combat."), name: "Wächter", toughness: 9 }]);
+    const [zeta, bear, guard] = [kit.put("u0", "Zeta"), kit.put("u0", "Bär"), kit.put("u1", "Wächter")];
+    kit.attack([zeta, bear]);
+    kit.until(game => game.combat?.phaseWaiting);
+    expect(kit.act("u1", { type: "declareBlockers", blocks: [] }).ok).toBe(false);
+    expect(kit.act("u1", { type: "declareBlockers", blocks: [{ blocker: guard, attacker: zeta }, { blocker: guard, attacker: bear }] }).ok).toBe(true);
+    kit.until(game => game.turn.phase === "main2");
+    expect(kit.foe.life).toBe(20);
+    expect(kit.card(guard).damage).toBe(4);
+  });
+
+  it("Schutz vor einem Typ, Schaden nach Widerstandskraft und bedingte Aura", () => {
+    const gear = { name: "Schild", type: "Artifact — Equipment", cost: "", mv: 0, text: "Equipped creature has protection from Giants.\nAs long as equipped creature is an Elf, it gets +0/+3 and assigns combat damage equal to its toughness rather than its power.\nEquip {0}" };
+    const kit = newGame([gear, creature(""), GIANT]);
+    const [shield, zeta, giant] = [kit.put("u0", "Schild"), kit.put("u0", "Zeta"), kit.put("u1", "Riese")];
+    kit.card(shield).attachedTo = zeta;
+    expect(cannotBlockReason(kit.game, kit.card(zeta), kit.card(giant))).toBe("Schutz");
+    kit.attack([zeta]);
+    kit.until(game => game.turn.phase === "main2");
+    expect(kit.foe.life).toBe(15);
+  });
+
+  it("„until your next turn“ überdauert das Zugende", () => {
+    const kit = newGame([spell("Until your next turn, target creature gets -2/-0 and can't block."), BEAR]);
+    const [bear, hex] = [kit.put("u1", "Bär"), kit.put("u0", "Zauber", "hand")];
+    kit.cast(hex, { targets: [bear] });
+    expect(kit.power(bear)).toBe(0);
+    kit.until(game => game.turn.number === 2);
+    expect([kit.power(bear), has(kit, bear, "cant-block")]).toEqual([0, true]);
+    kit.until(game => game.turn.number === 3);
+    expect([kit.power(bear), has(kit, bear, "cant-block")]).toEqual([2, false]);
+  });
+
+  it("nennt eine Karte sich in der verliehenen Fähigkeit selbst, bleibt die Zeile offen (Blazing Torch)", () => {
+    const parsed = parseCardText({ name: "Fackel", typeLine: "Artifact — Equipment", oracleText: "Equipped creature has \"{T}, Sacrifice Fackel: Fackel deals 2 damage to any target.\"\nEquip {1}" });
+    expect(parsed.shaping).toBeUndefined();
   });
 });

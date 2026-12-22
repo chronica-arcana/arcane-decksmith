@@ -6,7 +6,7 @@
  * Spielweise: einfache, solide Heuristiken (Länder legen, teuerste bezahlbare Zauber zuerst, feindliche Zauber auf Gegner, hilfreiche auf eigene
  * Karten, sichere Angriffe, gute Blocks, Mulligan bei zu wenig oder zu vielen Ländern).
  */
-import { _internals, gameView } from "./gameLogic.js";
+import { _internals, gameView, missingBlock } from "./gameLogic.js";
 
 const { defOf, powerOf, toughnessOf, hasKeyword, cannotBlockReason, attackTargetOwner, attackNeedsMet } = _internals;
 
@@ -180,6 +180,7 @@ function declareBlockers(game, botId) {
       incoming -= aPower;
     }
   }
+  for (let must = missingBlock(game, botId, blocks); must; must = missingBlock(game, botId, blocks)) for (const blocker of must.blockers) blocks.push({ blocker, attacker: must.attacker });
   return { type: "declareBlockers", blocks };
 }
 

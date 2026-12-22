@@ -7,6 +7,7 @@
  * Alles, was nicht eindeutig verstanden wird (Bedingungen, „für jedes“, X, Modi, Dauereffekte …), landet in `unparsed`
  * bzw. `notes`. Der Spielkern öffnet dafür ein manuelles Fenster, statt etwas Falsches zu automatisieren.
  */
+import { broadLine, broadSentence, describeAlter } from "./broadText.js";
 import { parseManaLine } from "./manaText.js";
 import { SUBTYPES } from "./subtypes.js";
 import { KEYWORDS, parseManaCost, typesOf } from "./cardFacts.js";
@@ -583,6 +584,12 @@ function parseRevealSentence(s, lower, specs) {
 
 /** Ein einzelner Satz (ohne Schlusspunkt, kleingeschrieben außer Symbolen). Gibt Effekte zurück oder `null`. */
 /** Satz lesen: erst die kartennahen Regeln, dann die häufigen Formulierungen aus commonText.js. */
+/** Denselben Effekt auf ein anderes Ziel richten, auch innerhalb verschachtelter Effekte. */
+function retarget(effect, from, to) {
+  const next = effect.t === from ? { ...effect, t: to } : effect;
+  return Array.isArray(next.effects) ? { ...next, effects: next.effects.map(item => retarget(item, from, to)) } : next;
+}
+
 function parseSentence(raw, specs) {
   const mark = specs.length;
   const known = parseKnownSentence(raw, specs);
@@ -592,10 +599,13 @@ function parseSentence(raw, specs) {
   if (common) return common;
   specs.length = mark;
   const staple = stapleSentence(raw, specs, COMMON_HELPERS);
-  if (!staple) specs.length = mark;
-  return staple;
+  if (staple) return staple;
+  specs.length = mark;
+  const broad = broadSentence(raw, specs, { ...COMMON_HELPERS, quotesOwnName });
+  if (!broad) specs.length = mark;
+  return broad;
 }
-export const COMMON_HELPERS = { triggerEvent, lendOf, attachQuantity, parseEffectText: text => parseEffectText(text), singular, parseSentence, addTarget, parseTargetSpec, groupSpec, isSubtype: word => SUBTYPES.has(word), castFilter: words => MANA_HELPERS.castFilter(words) };
+export const COMMON_HELPERS = { triggerEvent, lendOf, attachQuantity, parseQuantity, parseEffectText: text => parseEffectText(text), singular, parseSentence, addTarget, parseTargetSpec, groupSpec, isSubtype: word => SUBTYPES.has(word), castFilter: words => MANA_HELPERS.castFilter(words) };
 
 function parseKnownSentence(raw, specs) {
   // Fähigkeitswort vor einer Bedingung („Metalcraft — If you control …“, „Threshold — …“) trägt keine Regel
@@ -624,7 +634,7 @@ function parseKnownSentence(raw, specs) {
         specs.push({ ...specs[mark], optional: true });
         specs[mark] = { ...specs[mark], limitGroup: mark };
         specs[mark + 1].limitGroup = mark;
-        return [...inner, ...inner.map(effect => (effect.t === mark ? { ...effect, t: mark + 1 } : effect))];
+        return [...inner, ...inner.map(effect => retarget(effect, mark, mark + 1))];
       }
       specs.length = mark;
     }
@@ -805,7 +815,7 @@ function parseKnownSentence(raw, specs) {
     const kws = (m[3] ?? "").split(/,| and /).map(word => word.trim()).filter(word => KEYWORDS.includes(word));
     return [{ type: "animate", p: Number(m[1]), th: Number(m[2]), kws }];
   }
-  if (lower === "it's still a land" || lower === "it's still a vehicle") return [{ type: "noop" }];
+  if (/^(?:it's|they're) still (?:an? )?(?:lands?|vehicles?|artifacts?|planeswalkers?|enchantments?)$/.test(lower)) return [{ type: "noop" }];
   if (lower === "exile ~") return [{ type: "exileSelf" }];
   if (lower === "untap ~") return [{ type: "untapSelf" }];
   if (lower === "sacrifice ~") return [{ type: "sacrificeSelf" }];
@@ -2285,6 +2295,7 @@ function describeBase(effect) {
       if (effect.xFrom?.stat) return `X ${effect.kind}-Marker auf das Ziel (X = ${effect.xFrom.stat === "power" ? "Stärke" : "Widerstandskraft"} des Ziels).`;
       return `${effect.n}× ${effect.kind}-Marker ${effect.self ? "auf diese Karte" : "auf das Ziel"}.`;
     case "pump": return `${effect.self ? "Diese Kreatur" : "Das Ziel"} erhält ${signed(effect.p)}/${signed(effect.th)} bis zum Zugende.`;
+    case "alter": return describeAlter(effect);
     case "pumpAll": return `${effect.spec ? "Passende " : ""}${{ you: effect.spec ? "eigene Kreaturen" : "Deine Kreaturen", opp: "Kreaturen deiner Gegner", all: "Alle Kreaturen" }[effect.scope ?? "you"]} erhalten ${effect.p || effect.th || !effect.kws?.length ? `${signed(effect.p)}/${signed(effect.th)}` : ""}${effect.kws?.length ? `${effect.p || effect.th ? " und " : ""}${effect.kws.join(", ")}` : ""} bis zum Zugende.`;
     case "token": return `Erzeugt ${effect.n}× ${effect.name} ${effect.p}/${effect.th}.`;
     case "search": return `Durchsucht die Bibliothek nach ${effect.what === "card" ? "einer Karte" : `einer Karte (${effect.what})`} und legt sie ${effect.to === "hand" ? "auf die Hand" : `aufs Schlachtfeld${effect.tapped ? " (getappt)" : ""}`}.`;
@@ -2457,6 +2468,14 @@ function parseEffectText(text) {
     if (before.type === "ifCond" && before.effects.every(effect => SURE_ACTIONS.has(effect.type))) effects.splice(i - 1, 2, { ...before, effects: [...before.effects, ...effects[i].effects] });
     else if (before.type === "discard") effects.splice(i, 1, { type: "ifCond", cond: { kind: "discardedType", type: "card" }, effects: effects[i].effects });
     else if (SURE_ACTIONS.has(before.type)) effects.splice(i, 1, ...effects[i].effects);
+  }
+  // „… becomes a 3/3 Elemental creature. It's still a land.“: der Nachsatz erhält die bisherigen Typen
+  if (/\b(?:it's|they're|that's|that are) still (?:an? )?(?:lands?|vehicles?|artifacts?|planeswalkers?|enchantments?)\b/i.test(text)) {
+    const keep = effect => {
+      if (effect.type === "alter" && effect.pred.shape?.types) effect.pred.shape.keep = true;
+      for (const inner of effect.effects ?? []) keep(inner);
+    };
+    effects.forEach(keep);
   }
   return { effects, specs, unparsed, summary: summarize({ effects, unparsed, specs }) };
 }
@@ -2786,10 +2805,14 @@ function parseGrantedAbility(quoted) {
   return { mana: null, activated: sub.activated, triggers: sub.triggers };
 }
 
-const LENDABLE = new Set(["triggers", "activated", "notes", "statics", "ward", "wardLife", "toxic", "selfGrants", "watches", "manaAbilities", "protection"]);
+/** Nennt eine verliehene Fähigkeit in Anführungszeichen die Karte selbst beim Namen (Blazing Torch)? */
+let quotesOwnName = false;
+const LENDABLE = new Set(["triggers", "activated", "notes", "statics", "ward", "wardLife", "toxic", "selfGrants", "watches", "manaAbilities"]);
 /** Verliehene Fähigkeit („ward {2}“, "Whenever ~ attacks, …") als eigenständiges Regelpaket; `null`, wenn etwas daran unverstanden ist. */
 function lendOf(text) {
   const clean = text.replace(/\bthis (?:creature|land|artifact|permanent|token|equipment|enchantment|vehicle)\b/gi, "~").replace(/,$/, "").trim();
+  const mana = clean.startsWith("{") ? parseGrantedAbility(clean)?.mana : null;
+  if (mana) return { kws: [], triggers: [], activated: [], manaAbilities: [{ alts: [mana] }] };
   const sub = parseCardText({ name: "~", typeLine: "Creature", oracleText: clean });
   const extra = Object.keys(sub).filter(key => !LENDABLE.has(key) && sub[key] && !(Array.isArray(sub[key]) && sub[key].length === 0));
   if (extra.length > 0 || sub.notes.length > 0 || sub.statics.length > 0 || sub.activated.some(ability => ability.unparsed.length > 0) || sub.triggers.some(trigger => trigger.unparsed.length > 0)) return null;
@@ -2903,6 +2926,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
     }
     rawLines = keep;
   }
+  if (name !== "~") quotesOwnName = Boolean(name) && [...String(oracleText ?? "").matchAll(/"([^"]*)"/g)].some(([, quoted]) => quoted.includes(name) || (name.includes(",") && quoted.includes(name.split(",")[0])));
   const result = { spell: null, triggers: [], activated: [], notes: [], statics: [], flashback: null, cycling: null, entersTapped: false, entersTappedUnless: null, shock: null, reveal: null };
 
   // „{T}: Add … When you next cast a creature spell this turn, that creature enters with two additional +1/+1 counters on it.“
@@ -4064,6 +4088,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
     }
     if (commonLine(line, result, COMMON_HELPERS)) continue;
     const generic = genericStatic(line);
+    if (!generic && broadLine(line, result, { ...COMMON_HELPERS, quotesOwnName })) continue;
     if (generic) {
       result.statics.push(generic);
       continue;

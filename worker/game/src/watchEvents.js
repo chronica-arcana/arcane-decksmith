@@ -78,15 +78,15 @@ function combatEvent(condition, h) {
     const sub = watchSubject(m[1], h);
     return sub ? { event: "w:unblocked", ...withSub(sub) } : null;
   }
+  if ((m = condition.match(/^(.+?) blocks? or becomes blocked by (.+)$/))) {
+    const [sub, by] = [watchSubject(m[1], h), watchSubject(m[2], h)];
+    return sub && by ? { event: "w:blockPair", ...withSub(sub), toSub: withSub(by).sub } : null;
+  }
   if ((m = condition.match(/^(.+?) (?:becomes|become) blocked(?: by (.+))?$/)) || (m = condition.match(/^(.+?) is blocked(?: by (.+))?$/))) {
     const sub = watchSubject(m[1], h);
     const by = m[2] ? watchSubject(m[2], h) : null;
     if (!sub || (m[2] && !by)) return null;
     return by ? { event: "w:blockedBy", ...withSub(sub), toSub: withSub(by).sub } : { event: "w:blocked", ...withSub(sub) };
-  }
-  if ((m = condition.match(/^(.+?) blocks? or becomes blocked by (.+)$/))) {
-    const [sub, by] = [watchSubject(m[1], h), watchSubject(m[2], h)];
-    return sub && by ? { event: "w:blockPair", ...withSub(sub), toSub: withSub(by).sub } : null;
   }
   if ((m = condition.match(/^(.+?) blocks?(?: (an? .+))?$/))) {
     const sub = watchSubject(m[1], h);
@@ -286,7 +286,7 @@ export function watchEvent(condition, h) {
   if (whole) return whole;
   // „~ enters or becomes monstrous“, „another creature you control enters or dies“: zwei Auslöser mit gleichem Subjekt
   const both = condition.match(/^(~|~ or another .+?|an? .+?|another .+?|you|(?:enchanted|equipped) creature) ((?:enters?|attacks?|blocks?|dies|scry|leaves)\b.*?) or ((?:is |becomes |leaves |enters |attacks|blocks|dies|deals |mutates|surveil|sacrifice |cast |discard |cycle ).*)$/);
-  if (!both) return null;
+  if (!both || (/^blocks?$/.test(both[2]) && / by /.test(both[3]))) return null; // „blocks or becomes blocked by X“ gilt für beide Teile
   const parts = [both[2], both[3]].map(verb => h.triggerEvent("Whenever", `${both[1]} ${verb}`));
   return parts.every(part => part) ? { multi: parts.flatMap(part => part.multi ?? [part]) } : null;
 }
