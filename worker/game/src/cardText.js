@@ -1,3 +1,5 @@
+import { mechLine, mechSentence } from "./mechText.js";
+import { cardVersions, copyKeyword } from "./keywordText.js";
 import { laterCost, laterLine, laterSentence } from "./laterText.js";
 import { searchSentence } from "./searchText.js";
 import { costLine, emblemSentence } from "./costText.js";
@@ -619,7 +621,7 @@ function parseSentence(raw, specs) {
   if (damage) return damage;
   specs.length = mark;
   specs.length = mark;
-  const later = laterSentence(raw, specs, COMMON_HELPERS) ?? moreSentence(raw, specs, COMMON_HELPERS);
+  const later = laterSentence(raw, specs, COMMON_HELPERS) ?? moreSentence(raw, specs, COMMON_HELPERS) ?? mechSentence(raw, specs, COMMON_HELPERS);
   if (later) return later;
   specs.length = mark;
   const broad = broadSentence(raw, specs, { ...COMMON_HELPERS, quotesOwnName });
@@ -628,7 +630,7 @@ function parseSentence(raw, specs) {
 }
 /** Worauf „it“/„that creature“ in einem Auslöser zeigt: { much, that, it } mit "self" (die Karte), "subject" (die auslösende Karte) oder `null`. */
 let pronoun = null;
-const WITH_SUBJECT = new Set(["creatureEnters", "permanentEnters", "creatureAttacks", "blockedBy", "w:attacks", "w:enters", "w:blockPair", "w:blocked", "w:blockedBy", "w:blocks", "w:blocksWhat", "w:damage", "w:tapped"]);
+const WITH_SUBJECT = new Set(["creatureEnters", "permanentEnters", "creatureAttacks", "blockedBy", "w:attacks", "w:enters", "w:blockPair", "w:blocked", "w:blockedBy", "w:blocks", "w:blocksWhat", "w:damage", "w:tapped", "w:turnedUp"]);
 function pronounOf(events, selfEvent, text) {
   const much = countsEvent(events, text);
   const at = text.search(/\b(?:that (?:creature|permanent|artifact|land)|it)\b/i);
@@ -2128,6 +2130,10 @@ function describeBase(effect) {
     case "keepOneOnTop": return "Bis zu eine davon bleibt oben, der Rest kommt unter die Bibliothek.";
     case "winIfDeep": return "Hat deine Bibliothek höchstens X Karten, gewinnst du das Spiel.";
     case "retarget": return "Ändert das Ziel.";
+    case "manifest": return `${effect.how === "cloak" ? "Verhüllt" : "Manifestiert"} ${effect.n === 1 ? "die oberste Karte" : `die obersten ${effect.n} Karten`} der Bibliothek (verdeckte 2/2-Kreatur${effect.how === "cloak" ? " mit Ward {2}" : ""}).`;
+    case "manifestDread": return `Manifestiert Furcht${effect.n === 1 ? "" : ` ${effect.n}×`}: eine der obersten zwei Karten kommt verdeckt als 2/2 ins Spiel, die andere auf den Friedhof.`;
+    case "manifestHand": return `${effect.how === "cloak" ? "Verhüllt" : "Manifestiert"} ${effect.n} Handkarte${effect.n === 1 ? "" : "n"}.`;
+    case "attachToLast": return "Legt sich an diese Kreatur an.";
     case "gyPick": return `Du nimmst ${effect.upTo ? "bis zu " : ""}${effect.n} passende Karte${effect.n > 1 ? "n" : ""} aus deinem Friedhof auf die Hand.`;
     case "copyEachToken": return "Für jeden deiner Spielsteine entsteht eine Kopie.";
     case "igniteAll": return "Die Kreatur fügt jeder anderen Kreatur und jedem Gegner Schaden in Höhe ihrer Stärke zu.";
@@ -2911,6 +2917,8 @@ function checkOverload(result) {
 }
 
 export function parseCardText({ name, typeLine, oracleText }) {
+  const versions = cardVersions({ name, typeLine, oracleText }, parseCardText);
+  if (versions) return versions;
   const types = typesOf(typeLine);
   // „Power-up — {6}{G}: …“: nur einmal aktivierbar, und günstiger im Zug des Eintritts (steht nur im Erinnerungstext)
   const powerUps = new Set([...String(oracleText ?? "").matchAll(/^Power-up — ([^:\n]+):/gm)].map(match => match[1]));
@@ -3103,6 +3111,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
         }
       }
       if (stapleCost(line, result, COMMON_HELPERS)) continue;
+      if (copyKeyword(line, result, COMMON_HELPERS)) continue;
       if (costLine(line, result, COMMON_HELPERS, { spell: true })) continue;
       if (/^rebound$/i.test(line)) {
         result.rebound = true;
@@ -4209,7 +4218,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
         }
       }
     }
-    if (commonLine(line, result, COMMON_HELPERS) || laterLine(line, result, COMMON_HELPERS) || moreLine(line, result, COMMON_HELPERS)) continue;
+    if (commonLine(line, result, COMMON_HELPERS) || laterLine(line, result, COMMON_HELPERS) || moreLine(line, result, COMMON_HELPERS) || mechLine(line, result, COMMON_HELPERS)) continue;
     const generic = genericStatic(line);
     if (!generic && costLine(line, result, COMMON_HELPERS)) continue;
     if (!generic && damageLine(line, result, COMMON_HELPERS)) continue;

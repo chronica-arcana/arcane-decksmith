@@ -7,6 +7,7 @@
  * – `combat`: true/false nur (Nicht-)Kampfschaden; `batch`: gleichzeitig nur einmal; `sum`: gleichzeitiger Schaden wird addiert
  * – `cond`: Zusatzbedingung („while …“, „during an opponent's turn“)
  */
+import { mechEvent } from "./mechText.js";
 import { parseCondition } from "./quantity.js";
 
 const COUNTS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
@@ -281,7 +282,7 @@ export function watchStep(condition) {
 
 /** Bedingung eines „When(ever)“-Auslösers → Ereignis, `{ multi: […] }` für mehrere oder `null`. */
 export function watchEvent(condition, h) {
-  const one = text => playerEvent(text, h) ?? damageEvent(text, h) ?? castEvent(text, h) ?? tapEvent(text, h) ?? combatEvent(text, h) ?? leaveEvent(text, h);
+  const one = text => mechEvent(text, h) ?? playerEvent(text, h) ?? damageEvent(text, h) ?? castEvent(text, h) ?? tapEvent(text, h) ?? combatEvent(text, h) ?? leaveEvent(text, h);
   const whole = one(condition);
   if (whole) return whole;
   // „~ enters or becomes monstrous“, „another creature you control enters or dies“: zwei Auslöser mit gleichem Subjekt

@@ -321,6 +321,21 @@ describe("Spielraum", () => {
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "cast", id: "f1", alt: 0, pay: ["w1"] }));
   });
 
+  it("Alternative Kosten mit eigenem Ziel und X, auch aus dem Friedhof", () => {
+    const bear = creature("c9", "Bär", "me");
+    const bestow = card("n1", "Nymphe", {
+      manaCost: "{1}{G}", play: { ok: false, kind: "spell", targets: [] },
+      altCosts: [{ index: 0, label: "Bestow {X}{G}", cost: "{X}{G}", ok: true, pays: [], targets: [{ kind: "creature", options: ["c9"] }] }]
+    } as unknown as Partial<GameCard>);
+    const { send } = setup(view({}, { battlefield: [bear], graveyard: [], hand: [bestow] }));
+    fireEvent.contextMenu(within(handArea()).getByRole("button", { name: /Nymphe/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Bestow/ }));
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Wirken" }));
+    fireEvent.click(screen.getByRole("button", { name: /Bär/ }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "cast", id: "n1", alt: 0, x: 2, targets: ["c9"] }));
+  });
+
   it("Aktivierte Fähigkeit: Klick auf die Karte, Ziel wählen, aktivieren", () => {
     const mage = creature("c1", "Magier", "me", {
       abilities: [{ index: 0, text: "{T}: Magier deals 1 damage to any target.", ok: true, manual: false, targets: [{ kind: "any", options: ["they", "me"] }] }]

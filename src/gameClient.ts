@@ -78,7 +78,7 @@ export type GameCard = {
   overload?: { ok: boolean; cost: string } | null;
   altLife?: { ok: boolean; life: number } | null;
   /** Alternative Kosten aus der Hand (Force of Will, Evoke mit Karte, Dash …). */
-  altCosts?: { index: number; label: string; cost: string; ok: boolean; pays: PayRequirement[] }[];
+  altCosts?: { index: number; label: string; cost: string; ok: boolean; pays: PayRequirement[]; targets?: TargetOption[] }[];
   kicker?: { ok: boolean; cost: string; multi?: boolean } | null;
   mutate?: { ok: boolean; cost: string; targets: { id: string; name: string }[] } | null;
   mutated?: number;

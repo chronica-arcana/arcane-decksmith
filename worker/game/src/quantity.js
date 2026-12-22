@@ -8,6 +8,7 @@
 
 import { broadQuantity } from "./amounts.js";
 import { broadCondition } from "./conditions.js";
+import { mechCondition } from "./mechText.js";
 
 /** Plural → Singular für einfache Nomen („Vampires“ → „vampire“, „artifact creatures“ → „artifact creature“). */
 export function singular(phrase) {
@@ -172,7 +173,7 @@ const countOf = word => (/^\d+$/.test(word) ? Number(word) : COUNT[word] ?? null
  * Rückgabe: Beschreibung für `evalCondition` in gameLogic.js oder `null` (unbekannt → Satz bleibt unverstanden).
  */
 export function parseCondition(text, parseSpec) {
-  return knownCondition(text, parseSpec) ?? broadCondition(String(text ?? ""), { parseCondition, parseQuantity, parseSpec, singular });
+  return knownCondition(text, parseSpec) ?? mechCondition(String(text ?? "")) ?? broadCondition(String(text ?? ""), { parseCondition, parseQuantity, parseSpec, singular });
 }
 
 function knownCondition(text, parseSpec) {

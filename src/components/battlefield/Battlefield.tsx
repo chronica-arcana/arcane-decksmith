@@ -75,7 +75,7 @@ export default function Battlefield({
   // Die Auswahl gilt nur für diesen Zug und bleibt stehen, bis der Server den Block angenommen hat (bei Ablehnung geht sie nicht verloren).
   const setBlocks = (update: (current: Record<string, string[]>) => Record<string, string[]>) =>
     setBlockState(current => ({ turn: game.turn.number, map: update(current.turn === game.turn.number ? current.map : {}) }));
-  const [castX, setCastX] = useState<{ id: string; name: string; value: number; ability?: number } | null>(null);
+  const [castX, setCastX] = useState<{ id: string; name: string; value: number; ability?: number; alt?: number } | null>(null);
   const [drawer, setDrawer] = useState<"chat" | "log" | null>(null);
   const [lifeOpen, setLifeOpen] = useState(false);
   const [dropKey, setDropKey] = useState<string | null>(null);
@@ -258,15 +258,17 @@ export default function Battlefield({
     setPayPick({ action, name: card.name ?? "Karte", cost });
   };
 
-  /** `alt`: Nummer der alternativen Kosten („rather than pay this spell's mana cost“); X ist dann 0. */
+  /** `alt`: Nummer der alternativen Kosten („rather than pay this spell's mana cost“); X wird nur gefragt, wenn es in diesen Kosten steht. */
   const startCast = (card: GameCard, x?: number, mode?: number | number[], alt?: number) => {
     if (card.play?.kind === "land") return act({ type: "playLand", id: card.id });
     if (alt === undefined && x === undefined && (/\{X\}/i.test(card.manaCost ?? "") || card.play?.pays?.some(pay => pay.n === "X"))) return setCastX({ id: card.id, name: card.name ?? "", value: 0 });
-    if (mode === undefined && card.play?.modes?.length) return setModePick({ card, x, alt });
+    const altCost = alt === undefined ? undefined : card.altCosts?.find(item => item.index === alt);
+    if (altCost && x === undefined && /\{X\}/i.test(altCost.cost)) return setCastX({ id: card.id, name: card.name ?? "", value: 0, alt });
+    if (mode === undefined && !altCost?.targets && card.play?.modes?.length) return setModePick({ card, x, alt });
     const list = Array.isArray(mode) ? [...mode].sort((a, b) => a - b) : null;
     const chosen = typeof mode === "number" ? card.play?.modes?.[mode] : undefined;
     const modeTargets = list ? list.flatMap(index => card.play?.modes?.[index]?.targets ?? []) : chosen?.targets;
-    const flow = withPays(modeTargets ?? card.play?.targets ?? [], alt === undefined ? card.play?.pays : card.altCosts?.find(item => item.index === alt)?.pays, (targets, pay) => ({
+    const flow = withPays(altCost?.targets ?? modeTargets ?? card.play?.targets ?? [], altCost ? altCost.pays : card.play?.pays, (targets, pay) => ({
       type: "cast",
       id: card.id,
       ...(alt === undefined ? {} : { alt }),
@@ -334,7 +336,7 @@ export default function Battlefield({
         { label: "→ Bibliothek oben", onClick: () => moveCard(card, "library", { position: "top" }) },
         { label: "→ Bibliothek unten", onClick: () => moveCard(card, "library", { position: "bottom" }) }
       ];
-      if (zone === "hand") {
+      if (zone === "hand" || zone === "command") {
         for (const ability of card.abilities ?? []) {
           items.push({ label: `Fähigkeit: ${ability.text}`, disabled: !ability.ok, onClick: () => startActivate(card, ability) });
         }
@@ -386,7 +388,7 @@ export default function Battlefield({
           }
         });
       }
-      if (zone === "hand") {
+      if (zone === "hand" || zone === "command" || zone === "graveyard") {
         for (const alt of card.altCosts ?? []) {
           items.push({ label: `Alternative Kosten: ${alt.label}`, disabled: !alt.ok, onClick: () => startCast(card, undefined, undefined, alt.index) });
         }
@@ -887,7 +889,7 @@ export default function Battlefield({
                       setCastX(null);
                       const ability = card?.abilities?.find(item => item.index === castX.ability);
                       if (card && ability) startActivate(card, ability, castX.value);
-                      else if (card && castX.ability === undefined) startCast(card, castX.value);
+                      else if (card && castX.ability === undefined) startCast(card, castX.value, undefined, castX.alt);
                     }}
                   >
                     {castX.ability === undefined ? "Wirken" : "Aktivieren"}
