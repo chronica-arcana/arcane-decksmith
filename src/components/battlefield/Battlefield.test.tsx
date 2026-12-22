@@ -47,6 +47,14 @@ describe("Spielraum", () => {
     expect(within(screen.getByLabelText("Platz von Ich")).queryByText(/Ausgephast/)).toBeNull();
   });
 
+  it("zeigt Artefakte und Länder derselben Reihe gleich groß", () => {
+    setup(view({}, { battlefield: [card("a1", "Commander's Sphere"), card("l1", "Swamp", { kind: "land" })] }));
+    const row = screen.getByLabelText("Länder und Permanents von Ich");
+    const slots = [...row.querySelectorAll(".field-slot")];
+    expect(slots).toHaveLength(2);
+    expect(slots.map(slot => [slot.classList.contains("sm"), slot.querySelector(".gc")?.classList.contains("sm")])).toEqual([[true, true], [true, true]]);
+  });
+
   it("ist ein Vollbild-Raum mit Knopf zum Verlassen, Chat und Verlauf nur auf Wunsch in der Seitenleiste", () => {
     const onSend = vi.fn();
     const { onLeave } = setup(view(), { chat: { lines: [{ id: 1, text: "Ana: hi" }], onSend, connected: true } });
