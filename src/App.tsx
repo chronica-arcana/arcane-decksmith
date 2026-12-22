@@ -106,7 +106,15 @@ const ExternalImportDialog = lazy(() => import("./components/ExternalImportDialo
 const PreconImportDialog = lazy(() => import("./components/PreconImportDialog"));
 const Markdown = lazy(() => import("./components/Markdown"));
 const GamePage = lazy(() => import("./pages/GamePage"));
-import { useAppNavigation } from "./navigation";
+const SynergyWindow = lazy(() => import("./synergy/ui/SynergyWindow"));
+import { openSynergyWindow, synergyDeckIdFromHash, useAppNavigation } from "./navigation";
+import { answerDeckRequests, publishDeck } from "./synergy/channel";
+
+function showSynergies(deckId: string) {
+  if (!openSynergyWindow(deckId)) {
+    showToast("Der Browser hat das neue Fenster blockiert. Bitte Pop-ups für diese Seite erlauben.", "error");
+  }
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -580,6 +588,16 @@ function App() {
     return <Auth />;
   }
 
+  // Eigenes Fenster neben dem Deckbau (siehe openSynergyWindow)
+  const synergyDeckId = synergyDeckIdFromHash(window.location.hash);
+  if (synergyDeckId) {
+    return (
+      <Suspense fallback={<div className="splash">3D-Ansicht wird geladen…</div>}>
+        <SynergyWindow uid={auth.user.uid} deckId={synergyDeckId} />
+      </Suspense>
+    );
+  }
+
   return (
     <Main
       user={auth.user}
@@ -991,6 +1009,7 @@ function Main({
         setDecks(
           current => upsertDecks(current, cleanDeck)
         );
+        publishDeck(cleanDeck);
 
         navigate("decks");
         showToast("Deck gespeichert.", "success");
@@ -3891,6 +3910,10 @@ function Decks({
             Bearbeiten
           </button>
 
+          <button className="secondary" type="button" onClick={() => showSynergies(selectedDeck.id)}>
+            3D-Synergien
+          </button>
+
           <button
             className="secondary"
             type="button"
@@ -4038,6 +4061,16 @@ function DeckEditor({
     setD
   ] =
     useState(deck);
+
+  // Offenes Synergie-Fenster zeigt den ungespeicherten Entwurf live mit
+  const draft = useRef(d);
+  useEffect(() => {
+    draft.current = d;
+    if (d === deck) return;
+    const timer = setTimeout(() => publishDeck(d), 120);
+    return () => clearTimeout(timer);
+  }, [d, deck]);
+  useEffect(() => answerDeckRequests(() => draft.current), []);
 
   const [
     analysisText,
@@ -4713,7 +4746,10 @@ function DeckEditor({
       <div className="pagehead">
         <button
           className="secondary"
-          onClick={onBack}
+          onClick={() => {
+            publishDeck(deck); // Entwurf verworfen: wieder den gespeicherten Stand zeigen
+            onBack();
+          }}
         >
           ← Zurück
         </button>
@@ -4729,6 +4765,10 @@ function DeckEditor({
         </div>
 
         <div className="row">
+          <button className="secondary" type="button" onClick={() => showSynergies(d.id)}>
+            3D-Synergien
+          </button>
+
           <button
             className="secondary"
             onClick={() =>

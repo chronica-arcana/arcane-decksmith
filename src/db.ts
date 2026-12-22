@@ -137,6 +137,13 @@ export async function loadDecks(uid: string): Promise<DeckRecord[]> {
   return rows.map((row) => row.data).sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+/** Ein einzelnes Deck; `null`, wenn es nicht (mehr) existiert. */
+export async function loadDeck(uid: string, id: string): Promise<DeckRecord | null> {
+  const { data, error } = await requireClient().from("decks").select("data").eq("user_id", uid).eq("deck_id", id).maybeSingle();
+  throwIfError(error);
+  return (data?.data as DeckRecord | undefined) ?? null;
+}
+
 /** Ein Deck darf höchstens 1 MiB groß sein (auch als Datenbank-Constraint); mit Puffer prüfen. */
 const MAX_DECK_DOCUMENT_BYTES = 900 * 1024;
 
