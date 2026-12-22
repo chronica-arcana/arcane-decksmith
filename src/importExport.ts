@@ -321,7 +321,7 @@ function detectCsvDelimiter(text: string): string {
   return best;
 }
 
-function parseCsvRows(text: string): string[][] {
+export function parseCsvRows(text: string): string[][] {
   const delimiter = detectCsvDelimiter(text);
   const rows: string[][] = [];
   let row: string[] = [];

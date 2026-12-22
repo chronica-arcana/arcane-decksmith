@@ -11,13 +11,14 @@ import { scoreGraph } from "../score";
 import { applyChanges, diffChanges, hasChanges, INITIAL_SIM, simReducer } from "../simulation";
 import type { SynergyCard } from "../types";
 import { useCompletePool, useGameChangers } from "../useDeckBracket";
-import { activeFilters, computeDisplay, FILTERS, INITIAL_VIEW, keyCardIds, ROLE_COLORS, ROLE_LABELS, selectFilter, type GraphFilter, type ViewState } from "../view";
+import { activeFilters, clearFilters, computeDisplay, FILTERS, INITIAL_VIEW, keyCardIds, ROLE_COLORS, ROLE_LABELS, selectFilter, type GraphFilter, type ViewState } from "../view";
 import { CardDetails, CardTooltip } from "./CardInfo";
 import CardPicker from "./CardPicker";
 import ContextMenu, { type MenuItem } from "./ContextMenu";
 import ExportDialog from "./ExportDialog";
 import GraphCanvas, { type GraphCanvasHandle } from "./GraphCanvas";
 import { BracketBadge, ScoreDisplay } from "./Hud";
+import ImportDialog from "./ImportDialog";
 import "./synergy.css";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -69,6 +70,7 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
   const [details, setDetails] = useState<string | null>(null);
   const [picker, setPicker] = useState<{ replace: string | null } | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
   const canvas = useRef<GraphCanvasHandle>(null);
   const pointer = useRef({ x: 0, y: 0 });
 
@@ -106,7 +108,7 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
   const resetFilters: MenuItem = { type: "action", label: "Filter zurücksetzen", disabled: restrictions.length === 0 && !selected, run: () => showFilter("all") };
 
   // Strg+Z / Strg+Y in der Simulation, Escape hebt Auswahl und Fokus auf
-  const dialogOpen = Boolean(picker || exporting || details || menu);
+  const dialogOpen = Boolean(picker || exporting || importing || details || menu);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (dialogOpen) return;
@@ -151,7 +153,8 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
           { type: "action", label: "Wiederholen (Strg+Y)", disabled: sim.future.length === 0, run: () => dispatch({ type: "redo" }) },
           { type: "action", label: "Änderungen exportieren …", disabled: !changed, run: () => setExporting(true) }
         ] satisfies MenuItem[])
-      : []),
+      : ([{ type: "heading", label: "Simulation" }] satisfies MenuItem[])),
+    { type: "action", label: "Export laden …", run: () => setImporting(true) },
     { type: "heading", label: "Ansicht" },
     { type: "action", label: "Ansicht zurücksetzen", run: () => resetView() },
     { type: "action", label: "Basis-Länder einblenden", checked: view.showBasics, run: () => patch({ showBasics: !view.showBasics }) },
@@ -186,7 +189,7 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
     setPicker(null);
   };
 
-  const tooltipNode = hovered && !menu && !details && !picker && !exporting ? nodesById.get(hovered.id) : undefined;
+  const tooltipNode = hovered && !menu && !details && !picker && !exporting && !importing ? nodesById.get(hovered.id) : undefined;
   const detailNode = details ? nodesById.get(details) : undefined;
   const commanderColors = deck.format === "commander" ? [...new Set(cards.filter(card => card.isCommander).flatMap(card => card.colorIdentity))] : null;
   const handCounts = view.hand?.reduce((counts, id) => counts.set(id, (counts.get(id) ?? 0) + 1), new Map<string, number>());
@@ -213,6 +216,7 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
       <button type="button" className="synergy-sim-button" aria-pressed={sim.active} onClick={() => (sim.active ? leaveSimulation() : dispatch({ type: "start" }))}>
         {sim.active ? "Simulation beenden" : "Simulationsmodus"}
       </button>
+      {!changed && <button type="button" className="synergy-import-button" onClick={() => setImporting(true)}>Export laden</button>}
 
       {restrictions.length > 0 && (
         <div className="synergy-filter" role="status">
@@ -256,6 +260,17 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
           input={{ deckName: deck.name, diff, scoreBefore: original.score.score, scoreAfter: current.score.score, bracketBefore: original.bracket?.label ?? null, bracketAfter: current.bracket?.label ?? null }}
           onContinue={() => setExporting(false)}
           onDiscard={() => { setExporting(false); dispatch({ type: "stop" }); }}
+        />
+      )}
+      {importing && (
+        <ImportDialog
+          deck={deck}
+          base={base}
+          pool={pool}
+          owned={owned}
+          replaces={changed}
+          onImport={plan => { setSelected(null); setView(clearFilters); dispatch({ type: "import", changes: plan.changes }); }}
+          onClose={() => setImporting(false)}
         />
       )}
       <ToastHost />
