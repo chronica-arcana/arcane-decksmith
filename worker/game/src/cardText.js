@@ -11,6 +11,7 @@ import { parseManaLine } from "./manaText.js";
 import { SUBTYPES } from "./subtypes.js";
 import { KEYWORDS, parseManaCost, typesOf } from "./cardFacts.js";
 import { commonEvent, commonLine, commonSentence, expandKeywords } from "./commonText.js";
+import { watchEvent, watchStep } from "./watchEvents.js";
 import { protectionRule, splitAbilityDiscount, stapleAbilityCost, stapleCost, stapleEvent, stapleLine, stapleSentence } from "./stapleText.js";
 import { attachQuantity, bindX, parseCondition, parseCopyExceptions, parseForEach, parseQuantity, rewriteEqualTo, singular, unboundX, usesX } from "./quantity.js";
 
@@ -206,9 +207,9 @@ function parseTargetSpec(phrase) {
   if (!BASE_NOUNS[words.join(" ")] && !BASE_NOUNS[last] && /^[a-z]+$/.test(last) && !["card", "spell", "player", "opponent", "token", "ability"].includes(last)) {
     const names = subtypeList ? rest.split(/,? (?:or|and\/or) |, /).map(word => word.trim()) : [last];
     const kindOf = word =>
-      ["equipment", "vehicle", "treasure", "food", "clue", "spacecraft"].includes(word.replace(/s$/, ""))
+      ["equipment", "vehicle", "treasure", "food", "clue", "spacecraft", "blood", "map", "powerstone", "gold", "fortification", "contraption", "junk", "lander"].includes(word.replace(/s$/, ""))
         ? "artifact"
-        : ["aura", "saga", "room", "shrine"].includes(word.replace(/s$/, ""))
+        : ["aura", "saga", "room", "shrine", "class", "case", "curse", "rune", "cartouche", "background"].includes(word.replace(/s$/, ""))
           ? "enchantment"
           : ["plains", "island", "swamp", "mountain", "forest", "desert", "gate", "cave", "town", "sphere"].includes(word.replace(/(?<=gate|cave|town)s$/, "").replace(/(?<!plain)s$/, word.endsWith("plains") ? "s" : ""))
             ? "land"
@@ -594,7 +595,7 @@ function parseSentence(raw, specs) {
   if (!staple) specs.length = mark;
   return staple;
 }
-const COMMON_HELPERS = { parseSentence, addTarget, parseTargetSpec, groupSpec, isSubtype: word => SUBTYPES.has(word), castFilter: words => MANA_HELPERS.castFilter(words) };
+export const COMMON_HELPERS = { triggerEvent, lendOf, attachQuantity, parseEffectText: text => parseEffectText(text), singular, parseSentence, addTarget, parseTargetSpec, groupSpec, isSubtype: word => SUBTYPES.has(word), castFilter: words => MANA_HELPERS.castFilter(words) };
 
 function parseKnownSentence(raw, specs) {
   // Fähigkeitswort vor einer Bedingung („Metalcraft — If you control …“, „Threshold — …“) trägt keine Regel
@@ -2511,8 +2512,11 @@ function parseEntryCondition(text) {
 
 /** Bedingung eines Auslösers → Ereignis (`null`, wenn nicht unterstützt). */
 function triggerEvent(word, condition) {
-  return knownEvent(word, condition) ?? (/^when/i.test(word) ? commonEvent(condition) ?? stapleEvent(condition, COMMON_HELPERS) : null);
+  return knownEvent(word, condition) ?? (/^when/i.test(word) ? commonEvent(condition) ?? stapleEvent(condition, COMMON_HELPERS) ?? watchEvent(condition, COMMON_HELPERS) : watchStep(condition));
 }
+
+/** Auslöser mit mehreren Ereignissen („enters or dies“) auflösen. */
+const flatEvents = events => events.flatMap(event => event?.multi ?? [event]);
 
 function knownEvent(word, condition) {
   let m;
@@ -2782,8 +2786,31 @@ function parseGrantedAbility(quoted) {
   return { mana: null, activated: sub.activated, triggers: sub.triggers };
 }
 
+const LENDABLE = new Set(["triggers", "activated", "notes", "statics", "ward", "wardLife", "toxic", "selfGrants", "watches", "manaAbilities", "protection"]);
+/** Verliehene Fähigkeit („ward {2}“, "Whenever ~ attacks, …") als eigenständiges Regelpaket; `null`, wenn etwas daran unverstanden ist. */
+function lendOf(text) {
+  const clean = text.replace(/\bthis (?:creature|land|artifact|permanent|token|equipment|enchantment|vehicle)\b/gi, "~").replace(/,$/, "").trim();
+  const sub = parseCardText({ name: "~", typeLine: "Creature", oracleText: clean });
+  const extra = Object.keys(sub).filter(key => !LENDABLE.has(key) && sub[key] && !(Array.isArray(sub[key]) && sub[key].length === 0));
+  if (extra.length > 0 || sub.notes.length > 0 || sub.statics.length > 0 || sub.activated.some(ability => ability.unparsed.length > 0) || sub.triggers.some(trigger => trigger.unparsed.length > 0)) return null;
+  const out = { kws: sub.selfGrants ?? [], triggers: sub.triggers, activated: sub.activated, ...(sub.manaAbilities?.length ? { manaAbilities: sub.manaAbilities } : {}), ...(sub.ward ? { ward: sub.ward } : {}), ...(sub.wardLife ? { wardLife: sub.wardLife } : {}), ...(sub.toxic ? { toxic: sub.toxic } : {}) };
+  return out.kws.length + out.triggers.length + out.activated.length > 0 || out.manaAbilities || out.ward || out.wardLife || out.toxic ? out : null;
+}
+
+/** Alle Ereignisse (auch in verliehenen oder verschachtelten Fähigkeiten), auf die diese Karte achtet: Die Engine meldet nur Benötigtes. */
+function watchesOf(value, found = new Set()) {
+  if (Array.isArray(value)) for (const item of value) watchesOf(item, found);
+  else if (value && typeof value === "object") {
+    if (typeof value.event === "string") found.add(value.event);
+    for (const key of Object.keys(value)) if (value[key] && typeof value[key] === "object") watchesOf(value[key], found);
+  }
+  return [...found];
+}
+
 /** Overload wird nur für Zauber mit genau einem Ziel automatisiert (aus „target“ wird „each“); sonst bleibt es ein Hinweis. */
 function checkOverload(result) {
+  const watches = watchesOf(result);
+  if (watches.length > 0) result.watches = watches;
   if (result.overload && !(result.spell && !result.spell.modes && result.spell.specs.length === 1 && !result.spell.specs[0].optional && result.spell.unparsed.length === 0)) {
     result.notes.push(`Overload ${result.overload}`);
     delete result.overload;
@@ -4021,7 +4048,8 @@ export function parseCardText({ name, typeLine, oracleText }) {
             })()
           : [triggerEvent(trigger[1], condition)];
       if (events.every(Boolean)) {
-        const selfEvent = events.every(event => ["etb", "attacks", "blocks", "dealsCombatDamage", "dies", "leaves", "dealtDamage", "selfCounter", "becomesBlocked", "becomesTarget", "dealsDamage"].includes(event.event));
+        if (events.some(event => event.multi)) events.splice(0, events.length, ...events.flatMap(event => event.multi ?? [event]));
+        const selfEvent = events.every(event => (event.sub?.self && !event.sub.spec && !event.sub.host) || event.event === "selfCast" || ["etb", "attacks", "blocks", "dealsCombatDamage", "dies", "leaves", "dealtDamage", "selfCounter", "becomesBlocked", "becomesTarget", "dealsDamage"].includes(event.event));
         const effectText = selfEvent ? trigger[3].replace(/\b(on|it deals|returns?|gets?) (?:it|her|him)\b/g, match => match.replace(/\b(?:it|her|him)$/, "~")).replace(/^(you may )?sacrifice it\.?$/i, "$1sacrifice ~") : trigger[3];
         const parsed = governAll(effectText, parseEffectText(effectText));
         if (parsed.specs.filter(spec => spec.limitGroup === undefined).length <= 3) {
@@ -4045,7 +4073,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
     for (const chapter of numbers) result.triggers.push({ event: "chapter", chapter, text: modal.line, modes, ...(modal.random ? { random: true } : {}), effects: [], specs: [], unparsed: modes.flatMap(mode => mode.unparsed) });
   }
   for (const modal of modalTriggers) {
-    const events = modal.condition === "~ attacks or blocks" ? [triggerEvent(modal.word, "~ attacks"), triggerEvent(modal.word, "~ blocks")] : modal.condition === "~ enters or attacks" ? [triggerEvent(modal.word, "~ enters"), triggerEvent(modal.word, "~ attacks")] : [triggerEvent(modal.word, modal.condition)];
+    const events = flatEvents(modal.condition === "~ attacks or blocks" ? [triggerEvent(modal.word, "~ attacks"), triggerEvent(modal.word, "~ blocks")] : modal.condition === "~ enters or attacks" ? [triggerEvent(modal.word, "~ enters"), triggerEvent(modal.word, "~ attacks")] : [triggerEvent(modal.word, modal.condition)]);
     const modes = modal.modes.map(text => ({ label: text, ...parseEffectText(text) }));
     if (events.every(Boolean) && modes.every(mode => mode.specs.length <= 2)) for (const event of events) result.triggers.push({ ...event, text: modal.line, modes, ...(modal.pick > 1 ? { pick: modal.pick } : {}), ...(modal.commanderPick ? { commanderPick: modal.commanderPick } : {}), ...(modal.range ? { range: modal.range } : {}), ...(modal.random ? { random: true } : {}), effects: [], specs: [], unparsed: modes.flatMap(mode => mode.unparsed) });
     else result.notes.push(`${modal.word} ${modal.condition}, choose one — ${modal.modes.join(" • ")}`);

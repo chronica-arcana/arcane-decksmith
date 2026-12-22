@@ -76,8 +76,9 @@ describe("cardText: Permanents", () => {
   });
 
   it("Dauereffekte und Sonderkosten werden als Hinweis geführt", () => {
-    const odd = parseCardText({ name: "Seltsam", typeLine: "Enchantment", oracleText: "Whenever a creature becomes tapped, draw a card." });
-    expect(odd.notes).toEqual(["Whenever a creature becomes tapped, draw a card."]);
+    const odd = parseCardText({ name: "Seltsam", typeLine: "Enchantment", oracleText: "Whenever a creature hums a tune, draw a card." });
+    expect(odd.notes).toEqual(["Whenever a creature hums a tune, draw a card."]);
+    expect(parseCardText({ name: "Tapper", typeLine: "Enchantment", oracleText: "Whenever a creature becomes tapped, draw a card." })).toMatchObject({ notes: [], triggers: [{ event: "w:tapped", sub: { spec: { kind: "creature" } } }] });
     const discardCost = parseCardText({ name: "Opfer", typeLine: "Creature", oracleText: "Exile a card from an opponent's graveyard: Draw a card." });
     expect(discardCost.activated).toEqual([]);
     expect(discardCost.notes).toHaveLength(1);
@@ -262,7 +263,7 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     expect(parse("Enchantment", "Whenever a creature you control without flying dies, draw a card.").triggers[0].scope.spec).toMatchObject({ noKeyword: "flying" });
     expect(parse("Enchantment", "Whenever a green creature you control enters, draw a card.").triggers[0]).toMatchObject({ event: "creatureEnters", scope: { owner: "you", spec: { colors: ["G"] } } });
     expect(parse("Enchantment", "Whenever an artifact creature an opponent controls attacks, draw a card.").triggers[0]).toMatchObject({ event: "creatureAttacks", scope: { owner: "opp" } });
-    expect(parse("Enchantment", "Whenever an artifact you control attacks, draw a card.").triggers).toEqual([]); // „attacks“ nur für Kreaturen
+    expect(parse("Enchantment", "Whenever an artifact you control attacks, draw a card.").triggers[0]).toMatchObject({ event: "w:attacks", sub: { spec: { kind: "artifact", ctrl: "you" } } });
     expect(parse("Sorcery", "Put a +1/+1 counter on each artifact creature you control.").spell.effects[0]).toMatchObject({ type: "countersEach", spec: { types: ["artifact"], ctrl: "you" } });
     expect(parse("Creature — Elf", "~ gets +1/+0 for each artifact you control.").statics[0]).toMatchObject({ scope: "self", perQ: { p: 1, th: 0 } });
   });
