@@ -53,6 +53,8 @@ export function parseQuantity(text, parseSpec) {
     const spec = parseSpec(`target ${m[1]}`);
     return spec ? done({ kind: "oppsControl", spec }) : null;
   }
+  if (/^the number of colors of mana spent to cast ~$/.test(t)) return done({ kind: "colorsSpent" });
+  if (/^the number of your opponents who were dealt combat damage by ~ or a dragon this turn$/.test(t)) return done({ kind: "oppsHitBySelfOrDragon" });
   if (/^the number of differently named lands you control$/.test(t)) return done({ kind: "distinctLands" });
   if ((m = t.match(/^the number of (nonartifact creatures|permanents?|creatures?) destroyed this way$/))) return done({ kind: "destroyedThisWay", ...(/nonartifact/.test(m[1]) ? { nonartifactCreatures: true } : {}) });
   if ((m = t.match(/^the number of (creature |land |artifact )?cards? exiled this way$/))) return done({ kind: "exiledThisWay", type: m[1] ? m[1].trim() : null });

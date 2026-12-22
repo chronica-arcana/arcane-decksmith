@@ -62,6 +62,23 @@ function solve(reqs, generic, units) {
  * @param {{ manaCost: string, x?: number, extraGeneric?: number, pool: object, sources: Array<{id: string, units: string[][]}> }} input
  * @returns {{ ok: true, tap: string[], poolUsed: object, poolAdd: object, lifeLoss: number } | { ok: false, missing: string }}
  */
+/** Wie viele verschiedene Farben lassen sich mit dem bezahlten Mana höchstens ausgeben (Converge)? */
+export function colorsSpent(spent) {
+  const byColor = {};
+  const place = (unit, seen) => {
+    for (const color of spent[unit]) {
+      if (color === "C" || seen.has(color)) continue;
+      seen.add(color);
+      if (byColor[color] === undefined || place(byColor[color], seen)) {
+        byColor[color] = unit;
+        return true;
+      }
+    }
+    return false;
+  };
+  return spent.reduce((count, _, unit) => count + (place(unit, new Set()) ? 1 : 0), 0);
+}
+
 export function planPayment({ manaCost, x = 0, extraGeneric = 0, pool, sources }) {
   const parsed = parseManaCost(manaCost);
   const units = [];
@@ -90,7 +107,7 @@ export function planPayment({ manaCost, x = 0, extraGeneric = 0, pool, sources }
     units.forEach((unit, u) => {
       if (unit.src !== null && plan.tapped.has(unit.src) && !plan.used.has(u)) poolAdd[unit.opts[0]] += 1;
     });
-    return { ok: true, tap: [...plan.tapped], poolUsed, poolAdd, lifeLoss: attempt.life };
+    return { ok: true, tap: [...plan.tapped], poolUsed, poolAdd, lifeLoss: attempt.life, spent: [...plan.used].map(u => units[u].opts) };
   }
   return { ok: false, missing: describeCost(manaCost, x, extraGeneric) };
 }
