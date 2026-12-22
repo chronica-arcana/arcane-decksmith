@@ -31,6 +31,9 @@ const ZONE_LABELS: Record<GameZone, string> = {
 };
 const MANA_NAMES: Record<string, string> = { W: "Weiß", U: "Blau", B: "Schwarz", R: "Rot", G: "Grün", C: "Farblos" };
 
+/** Zusätzliche Kosten → Beschriftung der Auswahl (siehe TARGET_LABELS in ActionBar). */
+const PAY_KINDS: Record<string, string> = { discard: "payDiscard", tap: "payTap", removeAnyCounter: "payCounter", exileHand: "payExileHand", exileGrave: "payExileGrave", return: "payReturn" };
+
 type Menu = { x: number; y: number; items: MenuItem[] } | null;
 type Targeting = { name: string; specs: TargetOption[]; picked: string[]; run: (targets: string[]) => GameAction };
 
@@ -93,7 +96,7 @@ export default function Battlefield({
     }
   };
   const [payPick, setPayPick] = useState<{ action: GameAction; name: string; cost: string } | null>(null);
-  const [modePick, setModePick] = useState<{ card: GameCard; x?: number } | null>(null);
+  const [modePick, setModePick] = useState<{ card: GameCard; x?: number; alt?: number } | null>(null);
   const [modePicked, setModePicked] = useState<number[]>([]);
   const [coinDone, setCoinDone] = useState<number | null>(null);
   const [mountedAt] = useState(() => Date.now());
@@ -228,14 +231,14 @@ export default function Battlefield({
     if (specs.length === 0) return payOrAct(run([]));
     continueTargeting({ name, specs, picked: [], run });
     // Ziele im eigenen Friedhof: gleich öffnen, damit man die Karte anklicken kann
-    if (specs.some(spec => spec.kind.startsWith("gy"))) setZoneView({ owner: game.you, zone: "graveyard" });
+    if (specs.some(spec => spec.kind.startsWith("gy") || spec.kind === "payExileGrave")) setZoneView({ owner: game.you, zone: "graveyard" });
   };
 
   /** Ziele und zusätzliche Kosten (Karten opfern/abwerfen) werden nacheinander gewählt; die Kosten-Auswahl geht als `pay` zum Server. */
   const withPays = (specs: TargetOption[], pays: PayRequirement[] | undefined, build: (targets: string[], pay: string[]) => GameAction) => {
     const picks: TargetOption[] = (pays ?? [])
       .filter(item => item.kind !== "life" && item.kind !== "removeCounter" && item.kind !== "energy")
-      .flatMap(item => Array.from({ length: typeof item.n === "number" ? item.n : 0 }, () => ({ kind: item.kind === "discard" ? "payDiscard" : item.kind === "tap" ? "payTap" : item.kind === "removeAnyCounter" ? "payCounter" : "paySacrifice", options: item.options })));
+      .flatMap(item => Array.from({ length: typeof item.n === "number" ? item.n : 0 }, () => ({ kind: PAY_KINDS[item.kind] ?? "paySacrifice", options: item.options })));
     return { specs: [...specs, ...picks], run: (picked: string[]) => build(picked.slice(0, specs.length), picked.slice(specs.length)) };
   };
 
@@ -245,7 +248,7 @@ export default function Battlefield({
     const card = allCards.get(action.id);
     if (!card) return act(action);
     let cost = "";
-    if (action.type === "cast") cost = (action.altLife ? "" : action.kicked ? `${card.manaCost ?? ""}${(card.kicker?.cost ?? "").repeat(typeof action.kicked === "number" ? action.kicked : 1)}` : action.evoke ? card.evoke?.cost ?? "" : action.overload ? card.overload?.cost ?? "" : action.mutate ? card.mutate?.cost ?? "" : card.manaCost ?? "").replace(/\{X\}/gi, () => `{${action.x ?? 0}}`);
+    if (action.type === "cast") cost = (action.altLife ? "" : action.alt !== undefined ? card.altCosts?.find(item => item.index === action.alt)?.cost ?? "" : action.kicked ? `${card.manaCost ?? ""}${(card.kicker?.cost ?? "").repeat(typeof action.kicked === "number" ? action.kicked : 1)}` : action.evoke ? card.evoke?.cost ?? "" : action.overload ? card.overload?.cost ?? "" : action.mutate ? card.mutate?.cost ?? "" : card.manaCost ?? "").replace(/\{X\}/gi, () => `{${action.x ?? 0}}`);
     else if (action.type === "cycle") cost = card.cycle?.cost ?? "";
     else if (action.type === "foretell") cost = "{2}";
     else cost = (card.abilities?.find(ability => ability.index === action.index)?.costLabel ?? "").replace(/\{T\}/g, "").replace(/\{X\}/gi, () => `{${action.x ?? 0}}`);
@@ -254,16 +257,18 @@ export default function Battlefield({
     setPayPick({ action, name: card.name ?? "Karte", cost });
   };
 
-  const startCast = (card: GameCard, x?: number, mode?: number | number[]) => {
+  /** `alt`: Nummer der alternativen Kosten („rather than pay this spell's mana cost“); X ist dann 0. */
+  const startCast = (card: GameCard, x?: number, mode?: number | number[], alt?: number) => {
     if (card.play?.kind === "land") return act({ type: "playLand", id: card.id });
-    if (x === undefined && (/\{X\}/i.test(card.manaCost ?? "") || card.play?.pays?.some(pay => pay.n === "X"))) return setCastX({ id: card.id, name: card.name ?? "", value: 0 });
-    if (mode === undefined && card.play?.modes?.length) return setModePick({ card, x });
+    if (alt === undefined && x === undefined && (/\{X\}/i.test(card.manaCost ?? "") || card.play?.pays?.some(pay => pay.n === "X"))) return setCastX({ id: card.id, name: card.name ?? "", value: 0 });
+    if (mode === undefined && card.play?.modes?.length) return setModePick({ card, x, alt });
     const list = Array.isArray(mode) ? [...mode].sort((a, b) => a - b) : null;
     const chosen = typeof mode === "number" ? card.play?.modes?.[mode] : undefined;
     const modeTargets = list ? list.flatMap(index => card.play?.modes?.[index]?.targets ?? []) : chosen?.targets;
-    const flow = withPays(modeTargets ?? card.play?.targets ?? [], card.play?.pays, (targets, pay) => ({
+    const flow = withPays(modeTargets ?? card.play?.targets ?? [], alt === undefined ? card.play?.pays : card.altCosts?.find(item => item.index === alt)?.pays, (targets, pay) => ({
       type: "cast",
       id: card.id,
+      ...(alt === undefined ? {} : { alt }),
       ...(typeof mode === "number" ? { mode } : {}),
       ...(list ? { modes: list } : {}),
       ...(x !== undefined ? { x } : {}),
@@ -380,6 +385,11 @@ export default function Battlefield({
           }
         });
       }
+      if (zone === "hand") {
+        for (const alt of card.altCosts ?? []) {
+          items.push({ label: `Alternative Kosten: ${alt.label}`, disabled: !alt.ok, onClick: () => startCast(card, undefined, undefined, alt.index) });
+        }
+      }
       if (zone === "hand" && card.overload) {
         items.push({ label: `Overload ${card.overload.cost} (jedes statt eines Ziels)`, disabled: !card.overload.ok, onClick: () => payOrAct({ type: "cast", id: card.id, overload: true }) });
       }
@@ -393,7 +403,7 @@ export default function Battlefield({
         items.push({ label: `Cycling ${card.cycle.cost}${card.cycle.search ? " (Land suchen)" : " (Karte ziehen)"}`, disabled: !card.cycle.ok, onClick: () => payOrAct({ type: "cycle", id: card.id }) });
       }
       if ((zone === "hand" || zone === "command" || zone === "graveyard" || zone === "exile") && card.play) {
-        items.push({ label: card.play.kind === "land" ? "Land spielen" : zone === "graveyard" ? "Mit Rückblende wirken" : "Wirken", disabled: !card.play.ok, onClick: () => startCast(card) });
+        items.push({ label: card.play.kind === "land" ? "Land spielen" : zone === "graveyard" ? "Aus dem Friedhof wirken" : "Wirken", disabled: !card.play.ok, onClick: () => startCast(card) });
       }
       if (zone === "graveyard") {
         for (const ability of card.abilities ?? []) {
@@ -747,9 +757,9 @@ export default function Battlefield({
                             setModePicked(current => (current.includes(index) ? current.filter(item => item !== index) : current.length < (modePick.card.play?.modeCount?.max ?? 1) ? [...current, index] : current));
                             return;
                           }
-                          const { card, x } = modePick;
+                          const { card, x, alt } = modePick;
                           setModePick(null);
-                          startCast(card, x, index);
+                          startCast(card, x, index, alt);
                         }}
                       >
                         <strong>{mode.label.replace(/~/g, modePick.card.name ?? "")}</strong>
@@ -765,11 +775,11 @@ export default function Battlefield({
                       className="primary"
                       disabled={modePicked.length < (modePick.card.play?.modeCount?.min ?? 1)}
                       onClick={() => {
-                        const { card, x } = modePick;
+                        const { card, x, alt } = modePick;
                         const list = modePicked;
                         setModePick(null);
                         setModePicked([]);
-                        startCast(card, x, list);
+                        startCast(card, x, list, alt);
                       }}
                     >
                       Wirken

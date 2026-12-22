@@ -11,7 +11,7 @@ export function singular(phrase) {
   return phrase
     .trim()
     .split(" ")
-    .map((word, index, words) => (index === words.length - 1 ? word.replace(/ies$/, "y").replace(/(?<!s)s$/, "") : word))
+    .map((word, index, words) => (index === words.length - 1 ? word === "plains" ? word : word.replace(/ies$/, "y").replace(/(?<!s)s$/, "") : word))
     .join(" ");
 }
 
@@ -52,6 +52,16 @@ export function parseQuantity(text, parseSpec) {
   if (/^the life lost this way$/.test(t)) return done({ kind: "lifeLost" });
   if (/^the number of opponents?(?: you have)?$/.test(t)) return done({ kind: "opponents" });
   if (/^the number of opponents? you attacked this turn$/.test(t)) return done({ kind: "oppAttacked" });
+  if ((m = t.match(/^the number of (.+?) you control of the chosen type$/))) {
+    const spec = parseSpec(`target ${singular(m[1])}`);
+    return spec ? done({ kind: "count", spec: { ...spec, chosenType: true }, who: "you" }) : null;
+  }
+  if ((m = t.match(/^the greatest (power|toughness) among (.+?) you control$/)) && !/^(creatures|other creatures)$/.test(m[2])) {
+    const spec = parseSpec(`target ${singular(m[2])}`);
+    return spec && ["creature", "myCreature"].includes(spec.kind) ? done({ kind: "greatest", stat: m[1], what: "creature", spec }) : null;
+  }
+  if (/^the total mana value of historic permanents you control$/.test(t)) return done({ kind: "totalMv", spec: { kind: "permanent", historic: true } });
+  if (/^your devotion to that color$/.test(t)) return done({ kind: "devotionChosen" });
   if (/^the number of cards? in your hand$/.test(t)) return done({ kind: "zone", zone: "hand" });
   if ((m = t.match(/^the number of (?:(creature|land|artifact|enchantment|instant and sorcery|instant|sorcery|permanent) )?cards? in your graveyard$/))) return done({ kind: "zone", zone: "graveyard", type: m[1] ?? null });
   if ((m = t.match(/^the number of (?:([+-]1\/[+-]1|[a-z]+) )?counters? on (~|it|that creature)$/))) return done({ kind: "counters", counter: m[1] ?? "any", ref: m[2] === "~" ? "self" : "it" });
@@ -150,7 +160,7 @@ export function rewriteEqualTo(sentence) {
   return null;
 }
 
-const COUNT = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, thirty: 30 };
+const COUNT = { thirteen: 13, fourteen: 14, seventeen: 17, a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, thirty: 30 };
 const countOf = word => (/^\d+$/.test(word) ? Number(word) : COUNT[word] ?? null);
 
 /**
@@ -160,6 +170,34 @@ const countOf = word => (/^\d+$/.test(word) ? Number(word) : COUNT[word] ?? null
 export function parseCondition(text, parseSpec) {
   const t = String(text ?? "").toLowerCase().trim();
   let m;
+  // „you control an Island or a Swamp“, „an opponent controls a Forest and you control a Plains“
+  if ((m = t.match(/^you control (an? [a-z]+) or (an? [a-z]+)$/))) {
+    const conds = [m[1], m[2]].map(part => parseCondition(`you control ${part}`, parseSpec));
+    return conds.every(Boolean) ? { kind: "anyOf", conds } : null;
+  }
+  if ((m = t.match(/^(an opponent controls an? .+?) and (you control .+)$/))) {
+    const conds = [m[1], m[2]].map(part => parseCondition(part, parseSpec));
+    return conds.every(Boolean) ? { kind: "allOf", conds } : null;
+  }
+  if ((m = t.match(/^an opponent controls an? (.+)$/))) {
+    const spec = parseSpec(`target ${m[1]}`);
+    return spec ? { kind: "quantityAtLeast", n: 1, q: { kind: "count", spec, who: "opp" } } : null;
+  }
+  if ((m = t.match(/^you control no (.+)$/))) {
+    const spec = parseSpec(`target ${singular(m[1])}`);
+    return spec ? { kind: "controls", n: 1, spec, negate: true } : null;
+  }
+  if (/^you cast (?:it|~)$/.test(t)) return { kind: "wasCast" };
+  if (/^you cast (?:it|~) from your hand$/.test(t)) return { kind: "castFromHand" };
+  if (/^you created a token this turn$/.test(t)) return { kind: "tokenCreated" };
+  if ((m = t.match(/^you attacked with (two|three|four|\d+) or more creatures this turn$/))) return { kind: "attackedWith", n: countOf(m[1]) };
+  if ((m = t.match(/^there are (\w+) or more card types among cards in your graveyard$/)) && countOf(m[1])) return { kind: "quantityAtLeast", n: countOf(m[1]), q: { kind: "graveyardTypes" } };
+  if ((m = t.match(/^there are (\w+) or more (creatures|artifacts|lands|enchantments) on the battlefield$/)) && countOf(m[1])) return { kind: "quantityAtLeast", n: countOf(m[1]), q: { kind: "count", spec: { kind: m[2].slice(0, -1) }, who: "any" } };
+  if ((m = t.match(/^creatures you control have total power (\d+) or greater$/))) return { kind: "quantityAtLeast", n: Number(m[1]), q: { kind: "totalPower" } };
+  if ((m = t.match(/^an opponent (?:has )?cast (\w+) or more spells this turn$/)) && countOf(m[1])) return { kind: "oppCastCount", n: countOf(m[1]) };
+  if ((m = t.match(/^an opponent has (\d+) or less life$/))) return { kind: "oppLowLife", n: Number(m[1]) };
+  if (/^(?:it's|~ is) attacking$/.test(t)) return { kind: "selfAttacking" };
+  if (/^~ attacked this turn$/.test(t)) return { kind: "selfAttacked" };
   if ((m = t.match(/^you control (\w+) or more lands with different names$/))) return countOf(m[1]) ? { kind: "quantityAtLeast", n: countOf(m[1]), q: { kind: "distinctLands" } } : null;
   if (/^you control three or more creatures with different powers$/.test(t)) return { kind: "coven" };
   if ((m = t.match(/^you control (a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|\d+)(?: or more)? (.+)$/)) && !/^(commander|your commander)$/.test(m[2])) {

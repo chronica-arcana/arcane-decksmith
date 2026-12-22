@@ -12,7 +12,7 @@ const symbolsOf = text => [...text.matchAll(/\{([WUBRGC])\}/g)].map(match => mat
 const SYMBOLS = "(?:\\{[WUBRGC]\\})+";
 
 function parseAmount(text, helpers) {
-  const special = { "one mana of the chosen color": "chosen", "one mana of any color in your commander's color identity": "identity", "one mana of any color that a land an opponent controls could produce": "oppLands", "one mana of any type that a land you control could produce": "myLands" };
+  const special = { "one mana of the chosen color": "chosen", "one mana of any color in your commander's color identity": "identity", "one mana of any color that a land an opponent controls could produce": "oppLands", "one mana of any type that a land you control could produce": "myLands", "one mana of any color among legendary creatures and planeswalkers you control": "legendCreatures", "one mana of any color among legendary permanents you control": "legendPermanents" };
   if (special[text]) return { alts: [[[special[text]]]] };
   if (text === "one mana of any color") return { alts: [[ALL]] };
   let m;
@@ -84,9 +84,15 @@ export function parseManaLine(effectText, helpers) {
     else if (text === "~ doesn't untap during your next untap step") out.freeze = true;
     else if (/^when you next cast a creature spell this turn, that creature enters with (an|two|three) additional \+1\/\+1 counters? on it$/.test(text)) continue; // `manaRider`
     else if ((m = text.match(/^spend this mana only to (.+)$/))) {
-      out.spend = parseSpend(m[1], helpers);
+      // „…, and that spell can't be countered“: gilt für den Zauber, der damit bezahlt wird
+      const sure = m[1].match(/^(.+?),? and that spell can't be countered$/);
+      if (sure) out.rider = { sure: true };
+      out.spend = parseSpend(sure ? sure[1] : m[1], helpers);
       if (!out.spend) return null;
-    } else if ((m = text.match(/^activate only if (.+)$/))) {
+    } else if ((m = text.match(/^if you control an urza's (mine|power-plant|tower) and an urza's (mine|power-plant|tower), add ((?:\{c\})+) instead$/))) {
+      out.instead = { alts: [Array(m[3].length / 3).fill(["C"])], cond: { kind: "allOf", conds: [m[1], m[2]].map(word => ({ kind: "controls", n: 1, spec: { kind: "land", subtypes: [word] }, other: false })) } };
+    } else if (text === "when that mana is spent to cast a creature spell that shares a creature type with your commander, scry 1") out.rider = { kinScry: 1 };
+    else if ((m = text.match(/^activate only if (.+)$/))) {
       out.cond = helpers.condition(m[1]);
       if (!out.cond) return null;
     } else return null;

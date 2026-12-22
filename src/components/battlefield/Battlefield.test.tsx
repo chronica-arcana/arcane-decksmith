@@ -302,6 +302,25 @@ describe("Spielraum", () => {
     });
   });
 
+  it("Alternative Kosten: Menüeintrag, Handkarte fürs Exil wählen, Wirken mit Nummer der Kosten", () => {
+    const force = card("f1", "Kraft", {
+      manaCost: "{3}{U}{U}", play: { ok: false, kind: "spell", targets: [] },
+      altCosts: [
+        { index: 0, label: "1 Leben, blaue Handkarte ins Exil", cost: "", ok: true, pays: [{ kind: "life", n: 1, options: [] }, { kind: "exileHand", n: 1, options: ["w1"] }] },
+        { index: 1, label: "nicht bezahlbar", cost: "{U}", ok: false, pays: [] }
+      ]
+    } as Partial<GameCard>);
+    const { send } = setup(view({}, { hand: [force, card("w1", "Welle"), card("b1", "Bär")] }));
+    fireEvent.contextMenu(within(handArea()).getByRole("button", { name: /Kraft/ }));
+    expect((screen.getByRole("menuitem", { name: /nicht bezahlbar/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("menuitem", { name: /1 Leben, blaue Handkarte/ }));
+    expect(screen.getByText(/eine Handkarte, die du ins Exil schickst/)).toBeTruthy();
+    fireEvent.click(within(handArea()).getByRole("button", { name: /Bär/ }));
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.click(within(handArea()).getByRole("button", { name: /Welle/ }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "cast", id: "f1", alt: 0, pay: ["w1"] }));
+  });
+
   it("Aktivierte Fähigkeit: Klick auf die Karte, Ziel wählen, aktivieren", () => {
     const mage = creature("c1", "Magier", "me", {
       abilities: [{ index: 0, text: "{T}: Magier deals 1 damage to any target.", ok: true, manual: false, targets: [{ kind: "any", options: ["they", "me"] }] }]

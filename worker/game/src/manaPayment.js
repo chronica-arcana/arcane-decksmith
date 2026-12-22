@@ -80,7 +80,8 @@ export function colorsSpent(spent) {
   return spent.reduce((count, _, unit) => count + (place(unit, new Set()) ? 1 : 0), 0);
 }
 
-const sideWeight = side => (side.damage ?? 0) * 2 + (side.freeze ? 1 : 0) - (side.gain ? 0.5 : 0);
+/** Je kleiner, desto lieber: Nebenwirkungen zählen dagegen, Vorteile für den bezahlten Zauber (`rider`) dafür. */
+export const sideWeight = side => (side.damage ?? 0) * 2 + (side.freeze ? 1 : 0) - (side.gain ? 0.5 : 0) - (side.rider ? 0.25 : 0);
 const MAX_CHOICES = 300;
 
 /**
@@ -94,6 +95,22 @@ export function planPayment(input) {
   const most = poolTotal(input.pool) + input.sources.reduce((sum, source) => sum + (source.alts ? Math.max(...source.alts.map(alt => alt.units.length)) : source.units.length), 0);
   const pick = new Map(open.map(source => [source.id, 0]));
   let last = null;
+  if (open.reduce((product, source) => Math.min(1e9, product * source.alts.length), 1) > MAX_CHOICES) {
+    // zu viele Kombinationen zum Durchprobieren: erst eine Wahl, die die verlangten Farben gezielt deckt
+    const wanted = new Map();
+    for (const req of parsed.reqs) if (req.opts.length === 1) wanted.set(req.opts[0], (wanted.get(req.opts[0]) ?? 0) + 1);
+    for (const color of COLORS) if (wanted.has(color)) wanted.set(color, wanted.get(color) - (input.pool[color] ?? 0));
+    const chosen = new Map();
+    const gives = (alt, color) => alt.units.filter(unit => unit.includes(color)).length;
+    for (const source of [...open].sort((a, b) => a.alts.length - b.alts.length)) {
+      const score = alt => [...wanted].reduce((sum, [color, need]) => sum + Math.min(Math.max(0, need), gives(alt, color)), 0);
+      const best = source.alts.map((alt, index) => ({ index, score: score(alt) })).sort((a, b) => b.score - a.score || a.index - b.index)[0].index;
+      chosen.set(source.id, best);
+      for (const [color, need] of wanted) wanted.set(color, need - gives(source.alts[best], color));
+    }
+    const plan = planFixed({ ...input, sources: input.sources.map(source => (source.alts ? { id: source.id, ...source.alts[chosen.get(source.id) ?? 0] } : source)) });
+    if (plan.ok) return plan;
+  }
   for (let round = 0; round < MAX_CHOICES; round += 1) {
     last = planFixed({ ...input, sources: input.sources.map(source => (source.alts ? { id: source.id, ...source.alts[pick.get(source.id) ?? 0] } : source)) });
     if (last.ok || most < least) return last;
