@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, DragEvent, MouseEvent, PointerEvent } from "react";
 import type { GameCard } from "../../gameClient";
 import cardBack from "../../assets/game/cardback.webp";
+import cardBack90 from "../../assets/game/cardback-90.webp";
+import cardBack120 from "../../assets/game/cardback-120.webp";
+import cardBack180 from "../../assets/game/cardback-180.webp";
+import cardBack240 from "../../assets/game/cardback-240.webp";
 import { ManaSymbol } from "./ManaSymbol";
 import { imageFor } from "./scryfallAssets";
 import { tokenImage } from "./tokenImage";
@@ -10,7 +14,9 @@ export type TileSize = "sm" | "md" | "lg" | "fill";
 
 /** Rückseite einer Karte (Bibliothek, Hand der Gegner, verdeckte Karten). */
 export function CardBack({ className = "" }: { className?: string }) {
-  return <img className={`gc-backimg ${className}`} src={cardBack} alt="" draggable={false} />;
+  // Vorverkleinerte Fassungen: Aus dem großen Bild rechnet der Browser gleiche Karten mal scharf, mal weich herunter,
+  // dadurch wirkt der feine Goldrahmen unterschiedlich gefärbt. 8,5vh = Breite kleiner Karten (0,72 · --cw0)
+  return <img className={`gc-backimg ${className}`} src={cardBack} srcSet={`${cardBack90} 90w, ${cardBack120} 120w, ${cardBack180} 180w, ${cardBack240} 240w, ${cardBack} 432w`} sizes="8.5vh" alt="" draggable={false} />;
 }
 
 /**
