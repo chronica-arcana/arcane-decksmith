@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { _internals, abortGame, applyAction, cannotBlockReason, manualHints, createGame as createRawGame, gameView, joinGame, playerLeft, repairGame, splitGame } from "./gameLogic.js";
 
 /** Die Tests gehen vom automatischen Ziehen aus (im Spiel ist „per Klick ziehen“ voreingestellt). */
@@ -4038,7 +4038,11 @@ describe("Neue Mechaniken aus den Commander-Decks", () => {
     put(game, "u0", "Mountain", "battlefield");
     put(game, "u1", "Mountain", "battlefield");
     const target = put(game, "u1", "Sense", "battlefield");
+    // Oben liegt nach dem Mischen immer ein Wald: sonst käme zufällig eine Karte mit eigener Auswahl ins Spiel
+    game.players.u1.library = game.players.u1.library.filter(id => game.defs[game.cards[id].def].name === "Forest");
+    const luck = vi.spyOn(Math, "random").mockReturnValue(0);
     cast(game, random, "u0", "Chaoswirbel", { targets: [target] });
+    luck.mockRestore();
     expect(game.players.u1.battlefield).not.toContain(target);
     const art = put(game, "u1", "Sense", "battlefield");
     cast(game, random, "u0", "Reinigungsnova");

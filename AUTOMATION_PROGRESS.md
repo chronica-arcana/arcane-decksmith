@@ -63,6 +63,7 @@ Startpunkt der autonomen Phase (PR #69): Star Trek/FF 278/545 (51,0 %), alle Dec
 | 44 | Fokus-Paket K: Assimilieren (Borg-Artefaktkreatur, vom Schlachtfeld, aus Bibliothek, Friedhof oder Exil), zusätzliche Kampf- und Hauptphasen (Phasenplan je Zug), Rebound, Exert (als Angriffsauslöser), Ausphasen samt Anhängen (Hinweis am Spieltisch; „any number of target“ bis zehn Ziele), Marker beim Verlassen übertragen (Yuna, Resourceful Defense, Zack Fair, Sin), Forgotten Ancient, Together Forever, Promise of Loyalty (Schwurmarken), Yunas Grand Summon | 463 (85,0 %) | 1109 (55,3 %) |
 | 45 | Fokus-Paket L: „auf diese Weise“ aufgedeckte, exilierte und gemahlte Karten (K'Ehleyr, Alexander, B'Elanna, Spock, Uhura, Strago and Relm, Locke, Combustible Gearhulk, Cait Sith, Furious Rise), geliehene Karten fremder Besitzer mit Rückgabe am Zugende, Ziele des verteidigenden Spielers (Auron, Conformer Shuriken, Amoeba), Exil bis zum neuen Monarchen, Kämpfe mit Todesauslöser (T'Pring), Scholar, Aerith, G'raha Tia, Krile, Gogo, Janice Rand, Scott; Sagas mit Zufallsmodus, Unification und Yojimbo (Angriffssteuer bis zum nächsten Zug). E2E-Lauf 34/34 | 488 (89,5 %) | 1136 (56,6 %) |
 | 46 | Fokus-Paket M: 26 Karten (Sword of Kahless, Captain Kirk, Rejoin the Fight, Flayer of the Hatebound, Celes, SOLDIER Military Program, Merciful Mandate, Estinien, Painful Truths/Converge, Borg Incursion, Forge of Heroes, Gatta and Luzzu, Right of Vengeance, Unfinished Business, Good King Mog XII, Lethal Scheme/Connive, Setzer/Münzwurf, Tragic Arrogance, Espers to Magicite, S.S. Botany Bay, Kang, Concerted Effort, Qo'noS Quartermaster, Puresteel Paladin, Helitrooper, Ancient Greenwarden). Kernfehler behoben: Kreaturen-Spielsteine tragen ihren Untertyp; „X … and … X, where X is“ gilt für beide Teile; „at the beginning of combat“ löst auch ohne mögliche Angreifer aus | 514 (94,3 %) | 1163 (58,0 %) |
+| 47 | Kartenpaket 1 (Gesamtkatalog aller englischen Karten, siehe `KARTEN_PAKETE.md`): vollständiges Manamodell (Schmerzländer, „für jede …“, eine Farbe, beschränktes Mana, Kommandantenfarben, Auren auf Ländern), X in Aktivierungskosten und bei „When ~ enters“, Urborg/Blood Moon, Zauberziele mit Filter, Suchen mit Filter und Ziel, Pakte und verzögerte Versorgung, n-ter Zauber, Spielstein-Auslöser, modale Auslöser mit Spanne, Panharmonicon, neue Mengen (Domain, Party, Lebenspunkte …). **Ehrliche Korrektur:** Zusätze an Mana-Zeilen, Aktivierungsgrenzen und unverstandene „where X is …“ gelten jetzt als Lücke; vorher wurden sie stillschweigend ignoriert, deshalb sinkt die Fokuszahl. Katalog: 11.921 von 32.738 Karten (36,4 %), 1.000 meistgespielte 659/992 (66,4 %) | 511 (93,8 %) | 1189 (59,3 %) |
 
 ## Implementierte Bausteine (Auswahl)
 
@@ -83,7 +84,7 @@ Siehe Abschnitt unten, wird pro Analysezyklus aktualisiert.
 
 ## Bekannte Probleme
 
-- Ein älterer Test (Chaos Warp) war einmalig unter Last rot (Zeitlimit vermutet).
+- Der früher vereinzelt rote Test (Chaos Warp) hing vom Zufall beim Mischen ab, nicht von der Last; er mischt jetzt fest.
 
 ## Wiederaufnahme
 

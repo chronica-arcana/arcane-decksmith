@@ -158,6 +158,15 @@ describe("Spielraum", () => {
     expect(send).toHaveBeenCalledWith({ type: "cast", id: "z2", x: 3 });
   });
 
+  it("Fähigkeit mit X in den Kosten fragt nach X", () => {
+    const vault = card("tv", "Schatzkammer", { kind: "land", abilities: [{ index: 0, text: "Erzeugt X Schätze", costLabel: "{T}, {X}{X}", ok: true, targets: [], manual: false }] });
+    const { send } = setup(view({}, { battlefield: [vault] }));
+    fireEvent.click(screen.getByRole("button", { name: "Schatzkammer" }));
+    fireEvent.change(screen.getByLabelText("Wert für X"), { target: { value: "2" } });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Aktivieren" }));
+    expect(send).toHaveBeenCalledWith({ type: "activate", id: "tv", index: 0, x: 2 });
+  });
+
   it("Ziehen auf den Tisch spielt nur, was die Regeln erlauben", () => {
     const hand = [card("l1", "Wald", { kind: "land", play: { kind: "land", ok: true } }), card("l2", "Zweitland", { kind: "land", play: { kind: "land", ok: false } })];
     const { send } = setup(view({}, { hand }));

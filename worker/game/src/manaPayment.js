@@ -37,6 +37,7 @@ function solve(reqs, generic, units) {
   for (let r = 0; r < reqs.length; r += 1) if (!tryAssign(r, new Set())) return null;
 
   const used = new Set(owner.keys());
+  const paysFor = new Map([...owner].map(([u, r]) => [u, reqs[r].opts])); // Einheit → verlangte Farben
   const tapped = new Set([...used].map(u => units[u].src).filter(src => src !== null));
 
   let remaining = generic;
@@ -54,7 +55,7 @@ function solve(reqs, generic, units) {
     for (const other of order) if (units[other].src === units[u].src && !used.has(other) && remaining > 0) take(other);
   }
   if (remaining > 0) return null;
-  return { used, tapped };
+  return { used, tapped, paysFor };
 }
 
 /**
@@ -79,11 +80,43 @@ export function colorsSpent(spent) {
   return spent.reduce((count, _, unit) => count + (place(unit, new Set()) ? 1 : 0), 0);
 }
 
-export function planPayment({ manaCost, x = 0, extraGeneric = 0, pool, sources }) {
+const sideWeight = side => (side.damage ?? 0) * 2 + (side.freeze ? 1 : 0) - (side.gain ? 0.5 : 0);
+const MAX_CHOICES = 300;
+
+/**
+ * Quellen mit mehreren gleichwertigen Fähigkeiten (`alts`, z. B. „drei Mana einer Farbe“): erst die ergiebigste Wahl, dann die anderen.
+ */
+export function planPayment(input) {
+  const open = input.sources.filter(source => source.alts?.length > 1);
+  if (open.length === 0) return planFixed({ ...input, sources: input.sources.map(source => (source.alts ? { id: source.id, ...source.alts[0] } : source)) });
+  const parsed = parseManaCost(input.manaCost);
+  const least = Math.max(0, parsed.generic + parsed.x * (input.x ?? 0) + (input.extraGeneric ?? 0)) + parsed.reqs.filter(req => req.kind !== "phyrexian").length;
+  const most = poolTotal(input.pool) + input.sources.reduce((sum, source) => sum + (source.alts ? Math.max(...source.alts.map(alt => alt.units.length)) : source.units.length), 0);
+  const pick = new Map(open.map(source => [source.id, 0]));
+  let last = null;
+  for (let round = 0; round < MAX_CHOICES; round += 1) {
+    last = planFixed({ ...input, sources: input.sources.map(source => (source.alts ? { id: source.id, ...source.alts[pick.get(source.id) ?? 0] } : source)) });
+    if (last.ok || most < least) return last;
+    let at = 0;
+    while (at < open.length) {
+      const next = pick.get(open[at].id) + 1;
+      if (next < open[at].alts.length) {
+        pick.set(open[at].id, next);
+        break;
+      }
+      pick.set(open[at].id, 0);
+      at += 1;
+    }
+    if (at === open.length) break;
+  }
+  return last;
+}
+
+function planFixed({ manaCost, x = 0, extraGeneric = 0, pool, sources }) {
   const parsed = parseManaCost(manaCost);
   const units = [];
   for (const color of COLORS) for (let i = 0; i < (pool[color] ?? 0); i += 1) units.push({ src: null, opts: [color] });
-  for (const source of sources) for (const opts of source.units) units.push({ src: source.id, opts });
+  for (const source of sources) for (const opts of source.units) units.push({ src: source.id, opts, side: source.side });
 
   const baseGeneric = Math.max(0, parsed.generic + parsed.x * x + extraGeneric);
   const attempts = [];
@@ -107,7 +140,16 @@ export function planPayment({ manaCost, x = 0, extraGeneric = 0, pool, sources }
     units.forEach((unit, u) => {
       if (unit.src !== null && plan.tapped.has(unit.src) && !plan.used.has(u)) poolAdd[unit.opts[0]] += 1;
     });
-    return { ok: true, tap: [...plan.tapped], poolUsed, poolAdd, lifeLoss: attempt.life, spent: [...plan.used].map(u => units[u].opts) };
+    // Nebenwirkungen der benutzten Farbe („~ deals 1 damage to you“); bei freier Wahl die schonendste Farbe
+    const side = {};
+    for (const u of plan.used) {
+      const { src, opts, side: costs } = units[u];
+      if (src === null || !costs) continue;
+      const colors = plan.paysFor.has(u) ? opts.filter(color => plan.paysFor.get(u).includes(color)) : opts;
+      const cheapest = colors.map(color => costs[color] ?? {}).sort((a, b) => sideWeight(a) - sideWeight(b))[0];
+      if (sideWeight(cheapest) !== 0) side[src] = cheapest;
+    }
+    return { ok: true, side, tap: [...plan.tapped], poolUsed, poolAdd, lifeLoss: attempt.life, spent: [...plan.used].map(u => units[u].opts) };
   }
   return { ok: false, missing: describeCost(manaCost, x, extraGeneric) };
 }

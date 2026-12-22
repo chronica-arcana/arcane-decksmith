@@ -224,7 +224,7 @@ export type GameAction =
   | { type: "foretell"; id: string; tap?: string[] }
   | { type: "damage"; id: string; delta: number }
   | { type: "moveOther"; id: string; to: "graveyard" | "exile" | "hand" }
-  | { type: "activate"; id: string; index: number; targets?: string[]; tap?: string[]; pay?: string[] }
+  | { type: "activate"; id: string; index: number; x?: number; targets?: string[]; tap?: string[]; pay?: string[] }
   | { type: "choose"; ids: string[] }
   | { type: "manualDone" }
   | { type: "ability"; text: string }

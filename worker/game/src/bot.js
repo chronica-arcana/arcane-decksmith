@@ -309,7 +309,7 @@ function mainPhaseAction(game, botId) {
   for (const card of me.battlefield) {
     const def = defOf(game, game.cards[card.id]);
     for (const ability of card.abilities ?? []) {
-      if (!ability.ok || ability.manual) continue;
+      if (!ability.ok || ability.manual || /\{X\}/i.test(ability.costLabel ?? "")) continue; // wie bei X-Zaubern: X wählt der Bot nicht
       const rules = def.rules.activated[ability.index];
       if (rules.cost.sacrifice || rules.cost.extra) continue;
       if (rules.effects.some(effect => effect.type === "attach") && card.attachedTo && game.cards[card.attachedTo]?.owner === botId) continue;
