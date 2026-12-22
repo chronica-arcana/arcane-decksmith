@@ -46,6 +46,13 @@ export function parseQuantity(text, parseSpec) {
   if ((m = t.match(/^the greatest (power|toughness|mana value) among (creatures|artifacts|permanents|other creatures) you control$/))) {
     return done({ kind: "greatest", stat: m[1] === "mana value" ? "mv" : m[1], what: m[2].replace(/^other /, "").replace(/s$/, ""), other: m[2].startsWith("other") });
   }
+  if (/^the greatest mana value among cards revealed this way$/.test(t)) return done({ kind: "revealed", stat: "greatest" });
+  if ((m = t.match(/^the number of (nonland )?cards? revealed this way$/))) return done({ kind: "revealed", nonland: Boolean(m[1]) });
+  if (/^the total mana value of those cards$/.test(t)) return done({ kind: "milledTotal" });
+  if ((m = t.match(/^the number of opponents who control an? (.+)$/))) {
+    const spec = parseSpec(`target ${m[1]}`);
+    return spec ? done({ kind: "oppsControl", spec }) : null;
+  }
   if (/^the number of differently named lands you control$/.test(t)) return done({ kind: "distinctLands" });
   if ((m = t.match(/^the number of (nonartifact creatures|permanents?|creatures?) destroyed this way$/))) return done({ kind: "destroyedThisWay", ...(/nonartifact/.test(m[1]) ? { nonartifactCreatures: true } : {}) });
   if ((m = t.match(/^the number of (creature |land |artifact )?cards? exiled this way$/))) return done({ kind: "exiledThisWay", type: m[1] ? m[1].trim() : null });

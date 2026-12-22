@@ -14,7 +14,7 @@ export function newGame(cards, { players = 2, format = "standard" } = {}) {
     main: [FOREST, ...cards].map((card, index) => {
       const id = `${prefix}-${index}`;
       facts.set(id, card.power !== undefined ? { power: String(card.power), toughness: String(card.toughness), keywords: card.keywords ?? [] } : { keywords: card.keywords ?? [] });
-      return { id, name: card.name, count: card.count ?? 4, typeLine: card.type, manaCost: card.cost ?? "", manaValue: card.mv ?? 2, imageUri: null, oracleText: card.text ?? "" };
+      return { id, name: card.name, count: card.count ?? 4, typeLine: card.type, manaCost: card.cost ?? "", manaValue: card.mv ?? (/\bLand\b/.test(card.type) ? 0 : 2), imageUri: null, oracleText: card.text ?? "" };
     })
   });
   let seed = 7;

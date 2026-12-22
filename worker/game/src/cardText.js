@@ -121,6 +121,13 @@ function parseTargetSpec(phrase) {
   }
   // „creature you control with flying“ → „creature with flying you control“ (Kontrolleur steht dann hinten)
   if ((c = rest.match(/^(.+?) (you control|an opponent controls|you don't control) ((?:with|without) .+)$/))) rest = `${c[1]} ${c[3]} ${c[2]}`;
+  if ((c = rest.match(/^(.+) defending player controls( with power less than ~'s power)?$/))) {
+    rest = c[1];
+    spec.ctrl = "opp";
+    spec.defending = true;
+    if (c[2]) spec.weakerThanSource = true;
+  }
+  if ((c = rest.match(/^artifact, enchantment, or tapped creature an opponent controls$/))) return { kind: "permanent", anyTypes: ["artifact", "enchantment", "creature"], creatureTapped: true, ctrl: "opp", ...spec };
   if ((c = rest.match(/^(.+) that entered (?:the battlefield )?this turn$/))) {
     rest = c[1];
     spec.enteredThisTurn = true;
@@ -306,6 +313,114 @@ function parseWho(text, specs) {
 // ---------------------------------------------------------------------------
 const TYPE_WORDS = "(creature|land|artifact|enchantment|planeswalker|instant|sorcery|basic land|card)";
 
+/** Sätze rund um „aufgedeckt/exiliert/gemahlt auf diese Weise“ und ähnliche feste Folgen (Paket L). */
+function parseRevealSentence(s, lower, specs) {
+  let m;
+  const inner = (text, own = specs) => {
+    const mark = own.length;
+    const out = parseSentence(text, own);
+    if (!out) own.length = mark;
+    return out;
+  };
+  const quantity = text => parseQuantity(text, phrase => parseTargetSpec(phrase));
+  if (lower === "then shuffle") return [{ type: "shuffleLib" }];
+  if (lower === "each player reveals the top card of their library, then draws a card") return [{ type: "parley" }];
+  if (lower === "for each nonland card revealed this way, put a +1/+1 counter on ~") return [{ type: "counters", n: 1, kind: "+1/+1", self: true, perQ: { kind: "revealed", nonland: true } }];
+  if (lower === "~ deals x damage to a random opponent") return [{ type: "damage", n: "X", to: { k: "randomOpp" } }];
+  if ((m = s.match(/^if an? (artifact|creature|land|enchantment) card is revealed this way, (.+)$/i))) {
+    const effects = inner(m[2]);
+    return effects ? [{ type: "ifCond", cond: { kind: "revealedType", type: m[1].toLowerCase() }, effects }] : null;
+  }
+  if ((m = s.match(/^if you don't draw a card this way, (.+)$/i))) {
+    const effects = inner(m[1]);
+    return effects ? [{ type: "ifCond", cond: { kind: "notDrewThisWay" }, effects }] : null;
+  }
+  if ((m = s.match(/^if that card is still on top of your library, (.+)$/i))) {
+    const effects = inner(m[1]);
+    return effects ? [{ type: "ifCond", cond: { kind: "revealedOnTop" }, effects }] : null;
+  }
+  if ((m = lower.match(/^you may cast that card without paying its mana cost if that spell's mana value is equal to or less than (.+)$/))) {
+    const q = quantity(m[1]);
+    return q ? [{ type: "castTop", q }] : null;
+  }
+  if ((m = lower.match(/^(target opponent) exiles cards from the top of their library until they exile an instant, sorcery, or creature card$/))) {
+    const t = addTarget(specs, m[1]);
+    return [{ type: "digEach", who: { k: "target", t }, what: "instant|sorcery|creature", exile: true, last: true }];
+  }
+  if (/^if you cast a creature spell this way, it gains haste and "at the beginning of the end step, sacrifice (?:~|this creature)\.?"$/.test(lower)) return [{ type: "freeCastRider" }];
+  if ((m = lower.match(/^(target opponent) exiles the top x cards of their library$/))) return [{ type: "exileTopOf", t: addTarget(specs, m[1]), n: "X" }];
+  if (lower === "you may cast an instant or sorcery spell from among them without paying its mana cost") return [{ type: "castAmong", what: "instant|sorcery", free: true, from: "exiled" }];
+  if (lower === "until end of turn, you may cast a spell from among those cards") return [{ type: "castAmong", what: "nonland", from: "milled" }];
+  if (/^(?:then )?that player puts the rest on the bottom of their library in a random order$/.test(lower)) return [{ type: "digEachRest" }];
+  if ((m = lower.match(/^(target opponent) may have you draw (two|three|four) cards$/))) {
+    const t = addTarget(specs, m[1]);
+    return [{ type: "may", who: { k: "target", t }, effects: [{ type: "draw", who: { k: "you" }, n: COUNT_WORDS[m[2]] }] }];
+  }
+  if ((m = lower.match(/^if the player doesn't, you mill (two|three|four) cards, then ~ deals damage to that player equal to the total mana value of those cards$/)) && specs.length > 0) {
+    return [{ type: "ifCond", cond: { kind: "declined" }, effects: [{ type: "mill", who: { k: "you" }, n: COUNT_WORDS[m[1]] }, { type: "damage", n: "X", to: { k: "target", t: specs.length - 1 }, xRef: { kind: "milledTotal" } }] }];
+  }
+  if ((m = lower.match(/^search your library for an? ([a-z]+) card and reveal it$/))) return [{ type: "searchHold", what: m[1] }];
+  if (lower === "if an opponent controls more lands than you, you may put that card onto the battlefield tapped") return [{ type: "heldToField", tapped: true, cond: { kind: "oppMoreLands" } }];
+  if (lower === "if you don't put the card onto the battlefield, put it into your hand") return [{ type: "heldToHand" }];
+  if ((m = lower.match(/^if you gained (\d+) or more life this turn, return that card to the battlefield instead$/)) && specs.length > 0) {
+    return [{ type: "insteadIf", cond: { kind: "gainedLife", n: Number(m[1]) }, effects: [{ type: "reanimate", t: specs.length - 1, to: "battlefield", counters: 0 }] }];
+  }
+  if ((m = lower.match(/^when you do, (exile target creature defending player controls with power less than ~'s power until ~ leaves the battlefield)$/))) return inner(m[1]);
+  if (lower === "if that creature has greater power than ~, put a number of +1/+1 counters on ~ equal to the difference" && specs.length > 0) {
+    const q = { kind: "powerDiff", t: specs.length - 1 };
+    return [{ type: "ifCond", cond: { kind: "quantityAtLeast", q, n: 1 }, effects: [{ type: "counters", n: "X", kind: "+1/+1", self: true, xRef: q }] }];
+  }
+  if ((m = lower.match(/^when you exile a card this way, (target creature you control) gets \+x\/\+0 until end of turn, where x is that card's mana value$/))) {
+    return [{ type: "pump", t: addTarget(specs, m[1]), p: "X", th: 0, xRef: { kind: "exiledMv" } }];
+  }
+  if (lower === "you may play that card until you exile another card with ~") return [{ type: "playExiledUntilNext" }];
+  if (lower === "if you do, ~ and that creature each get +2/+0 and gain haste until end of turn and attack this turn if able" && specs.length > 0) {
+    const kws = ["haste", "must-attack"];
+    const t = specs.length - 1;
+    return [{ type: "ifDid", effects: [{ type: "pump", self: true, p: 2, th: 0 }, { type: "grantKw", self: true, kws }, { type: "pump", t, p: 2, th: 0 }, { type: "grantKw", t, kws }] }];
+  }
+  const SPELL_MV = { kind: "stat", ref: "it", stat: "mv" };
+  if (lower === "you may pay x life, where x is that spell's mana value") return [{ type: "mayPayLife", n: "X", xRef: SPELL_MV }];
+  if ((m = s.match(/^if you do, (create a 1\/1 colorless hero creature token) and put x \+1\/\+1 counters on it$/i))) {
+    const made = inner(m[1]);
+    return made ? [{ type: "ifDid", effects: [...made, { type: "countersLast", n: "X", kind: "+1/+1", xRef: SPELL_MV }] }] : null;
+  }
+  if (lower === "you may return target creature card with mana value equal to that spell's mana value from your graveyard to your hand") {
+    specs.push({ kind: "gyCreature", mvOfSubject: true, optional: true });
+    return [{ type: "reanimate", t: specs.length - 1, to: "hand", counters: 0 }];
+  }
+  if ((m = lower.match(/^exile (target creature an opponent controls) until an opponent becomes the monarch$/))) return [{ type: "exile", t: addTarget(specs, m[1]), untilMonarch: true }];
+  if ((m = lower.match(/^choose (another target creature you control) and (target creature an opponent controls)$/))) {
+    addTarget(specs, m[1]);
+    addTarget(specs, m[2]);
+    return [{ type: "noop" }];
+  }
+  if (lower === "you may have the chosen creatures fight each other" && specs.length === 2) return [{ type: "may", effects: [{ type: "fight", a: 0, b: 1 }] }];
+  if (lower === "whenever a creature that fought this way dies this turn, you draw a card") return [{ type: "foughtDiesDraw" }];
+  if ((m = lower.match(/^~ fights ((?:up to one )?(?:other |another )?target creature(?: an opponent controls| you don't control)?)$/))) {
+    const t = addTarget(specs, m[1]);
+    return t === null ? null : [{ type: "fight", selfA: true, b: t }];
+  }
+  if ((m = lower.match(/^((?:put .+?, then )?)reveal cards from the top of your library until you reveal an? (land|artifact|enchantment|instant|sorcery) card$/))) {
+    const before = m[1] ? inner(s.slice(0, m[1].length - ", then ".length)) : [];
+    return before ? [...before, { type: "digUntil", what: m[2] }] : null;
+  }
+  if ((m = lower.match(/^put that card onto the battlefield( tapped)? and the rest on the bottom of your library in a random order$/))) return [{ type: "digRest", to: "battlefield", tapped: Boolean(m[1]) }];
+  if (lower === "you may put a creature or spacecraft card from your hand onto the battlefield") return [{ type: "may", effects: [{ type: "handToField", what: "creature|spacecraft" }] }];
+  if ((m = lower.match(/^it enters with x additional \+1\/\+1 counters on it if it's a creature and x additional charge counters on it if it's a spacecraft, where x is (.+)$/))) {
+    const q = quantity(m[1]);
+    return q ? [{ type: "enterBonus", q }] : null;
+  }
+  if ((m = lower.match(/^you may put an? ([a-z]+) card from your hand or graveyard onto the battlefield$/))) return [{ type: "handOrGyToField", what: m[1] }];
+  if ((m = lower.match(/^the owner of (up to one target creature) draws (two|three) cards, then shuffles that creature into their library$/))) return [{ type: "ownerDrawShuffle", t: addTarget(specs, m[1]), n: COUNT_WORDS[m[2]] }];
+  if ((m = lower.match(/^you and (target opponent) each draw (two|three) cards$/))) {
+    const n = COUNT_WORDS[m[2]];
+    return [{ type: "draw", who: { k: "you" }, n }, { type: "draw", who: { k: "target", t: addTarget(specs, m[1]) }, n }];
+  }
+  if ((m = lower.match(/^until your next turn, creatures can't attack you unless their controller pays \{(\d+)\} for each of those creatures$/))) return [{ type: "attackTaxTurn", n: Number(m[1]) }];
+  return null;
+}
+
 /** Ein einzelner Satz (ohne Schlusspunkt, kleingeschrieben außer Symbolen). Gibt Effekte zurück oder `null`. */
 function parseSentence(raw, specs) {
   // Fähigkeitswort vor einer Bedingung („Metalcraft — If you control …“, „Threshold — …“) trägt keine Regel
@@ -314,6 +429,8 @@ function parseSentence(raw, specs) {
   const lower = s.toLowerCase().replace(/^it deals/, "~ deals");
   let m;
 
+  const special = parseRevealSentence(s, lower, specs);
+  if (special) return special;
   if (/^then /i.test(s) && !/^then (if|shuffle)\b/i.test(s)) {
     const inner = parseSentence(s.slice(5), specs);
     if (inner) return inner;
@@ -1464,7 +1581,7 @@ function parseSentence(raw, specs) {
     return [{ type: "chooseFromRevealed", exclude: excluded }];
   }
   if (lower === "that player discards that card") return [{ type: "discardChosen" }];
-  if ((m = lower.match(/^(?:you |)(?:create|creates) (a|an|one|two|three) (treasure|food|clue|blood|lander|map|gold|powerstone) tokens?$/i))) {
+  if ((m = lower.match(/^(?:you |)(?:create|creates) (a|an|one|two|three|x) (treasure|food|clue|blood|lander|map|gold|powerstone) tokens?$/i))) {
     return [{ type: "namedToken", n: num(m[1]), name: m[2][0].toUpperCase() + m[2].slice(1) }];
   }
   if (lower === "investigate") return [{ type: "namedToken", n: 1, name: "Clue" }];
@@ -1558,7 +1675,7 @@ function parseSentence(raw, specs) {
     const t = addTarget(specs, m[3]);
     return t === null ? null : [{ type: "counters", n, kind: m[2], t }];
   }
-  if ((m = lower.match(/^(~|target creature(?: you control| an opponent controls)?|another target creature(?: you control)?) gets ([+-]\d+|[+-]x)\/([+-]\d+|[+-]x) until end of turn$/))) {
+  if ((m = lower.match(/^(~|target creature(?: you control| an opponent controls| defending player controls)?|another target creature(?: you control)?) gets ([+-]\d+|[+-]x)\/([+-]\d+|[+-]x) until end of turn$/))) {
     const value = v => (/x$/.test(v) ? (v.startsWith("-") ? "-X" : "X") : Number(v));
     if (m[1] === "~") return [{ type: "pump", p: value(m[2]), th: value(m[3]), self: true }];
     const t = addTarget(specs, m[1]);
@@ -1827,7 +1944,6 @@ function describeBase(effect) {
     case "topToHandIf": return "Ist die oberste Karte eine Kreatur des gewählten Typs, darf sie auf die Hand.";
     case "chooseEach": return effect.byPlayer ? "Jeder Gegner wählt eine passende Kreatur." : "Du wählst je Gegner ein passendes Permanent.";
     case "chosenAct": return effect.act === "bounce" ? "Die gewählten Karten kehren auf die Hand zurück." : "Die gewählten Permanents werden zerstört.";
-    case "attachToSelf": return "Hängt die Ausrüstung an diese Kreatur.";
     case "discardAny": return "Wirf beliebig viele Karten ab.";
     case "digEach": return `${who} ${effect.exile ? "schickt" : "deckt"} Karten von oben ${effect.exile ? "ins Exil" : "auf"}, bis eine passende dabei ist.`;
     case "digEachRest": return "Der Rest kommt in zufälliger Reihenfolge unter die Bibliothek.";
@@ -1852,8 +1968,23 @@ function describeBase(effect) {
     case "discover": return `Discover ${effect.n}: Karten oben exilieren bis Nichtland mit Manawert ≤ ${effect.n}, kostenlos wirken oder auf die Hand.`;
     case "countersEach": return `${effect.n}× ${effect.kind}-Marker auf jedes passende Permanent.`;
     case "countersAll": return `${effect.n}× ${effect.kind}-Marker auf jede ${effect.other ? "andere " : ""}eigene Kreatur.`;
-    case "digUntil": return "Deckt Karten auf, bis eine Kreatur erscheint; sie kommt auf die Hand, der Rest unter die Bibliothek.";
-    case "digRest": return "";
+    case "digUntil": return `Deckt Karten auf, bis eine passende Karte (${effect.what === "land" ? "Land" : effect.what === "creature" ? "Kreatur" : effect.what}) erscheint; der Rest geht unter die Bibliothek.`;
+    case "digRest": return effect.to === "battlefield" ? `Die gefundene Karte kommt${effect.tapped ? " getappt" : ""} aufs Schlachtfeld.` : "Die gefundene Karte kommt auf die Hand.";
+    case "parley": return "Jeder Spieler deckt seine oberste Karte auf und zieht dann eine Karte.";
+    case "castTop": return "Ist die Karte billig genug, darfst du sie ohne Manakosten wirken.";
+    case "freeCastRider": return "Eine so gewirkte Kreatur erhält Eile und wird im Endsegment geopfert.";
+    case "exileTopOf": return `Der Gegner legt die obersten ${effect.n} Karten seiner Bibliothek ins Exil.`;
+    case "castAmong": return effect.free ? "Du darfst eine passende dieser Karten ohne Manakosten wirken." : "Du darfst in diesem Zug eine dieser Karten wirken.";
+    case "searchHold": return "Durchsucht die Bibliothek und zeigt die gefundene Karte.";
+    case "heldToField": return "Kontrolliert ein Gegner mehr Länder, darf die Karte getappt aufs Schlachtfeld.";
+    case "heldToHand": return "Sonst kommt sie auf die Hand.";
+    case "playExiledUntilNext": return "Du darfst sie spielen, bis diese Karte die nächste ins Exil schickt.";
+    case "mayPayLife": return "Du darfst Leben in Höhe des Manawerts zahlen.";
+    case "foughtDiesDraw": return "Stirbt eine der kämpfenden Kreaturen in diesem Zug, ziehst du eine Karte.";
+    case "enterBonus": return "Sie kommt mit zusätzlichen Marken ins Spiel.";
+    case "handOrGyToField": return "Du darfst eine passende Karte aus Hand oder Friedhof aufs Schlachtfeld legen.";
+    case "ownerDrawShuffle": return `Der Besitzer zieht ${effect.n} Karten und mischt die Kreatur in seine Bibliothek.`;
+    case "attackTaxTurn": return `Bis zu deinem nächsten Zug kostet jeder Angreifer gegen dich {${effect.n}}.`;
     case "chaosWarp": return "Der Besitzer mischt das Ziel in seine Bibliothek, deckt die oberste Karte auf und legt sie aufs Schlachtfeld, wenn sie ein Permanent ist.";
     case "manaChoice": return `Erzeugt ${effect.options.map(option => option.map(symbol => `{${symbol}}`).join("")).join(" oder ")}.`;
     case "extraLandTurn": return "Du darfst in diesem Zug ein zusätzliches Land spielen.";
@@ -2345,6 +2476,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
     stationAt = Number(/artifact creature at (\d+)\+/i.exec(String(oracleText))?.[1]) || (tiers.length > 0 ? tiers[tiers.length - 1].n : null);
   }
   // Modale Auslöser: „When ~ enters, choose one —“ mit Aufzählung (• …); ohne Aufzählung bleibt die Zeile unverändert.
+  const chapterModals = [];
   const modalTriggers = [];
   if (!/Instant|Sorcery/.test(typeLine ?? "")) {
     const keep = [];
@@ -2366,6 +2498,17 @@ export function parseCardText({ name, typeLine, oracleText }) {
         while (i + 1 < rawLines.length && /^[•*]\s*/.test(rawLines[i + 1])) modes.push(rawLines[(i += 1)].replace(/^[•*]\s*/, ""));
         if (modes.length >= 2) {
           modalTriggers.push({ word: header[1], condition: header[2].toLowerCase(), modes, line: rawLines[i - modes.length], pick: header[3].toLowerCase() === "two" ? 2 : 1, ...(header[4] ? { random: true } : {}) });
+          continue;
+        }
+        i -= modes.length;
+      }
+      // Saga-Kapitel mit Zufallsmodus: „I, II, III — Choose one at random —“
+      const chapterModes = rawLines[i].match(/^((?:I|II|III|IV|V|VI)(?:, (?:I|II|III|IV|V|VI))*) \u2014 choose one( at random)?\s*[\u2014-]\s*$/i);
+      if (chapterModes) {
+        const modes = [];
+        while (i + 1 < rawLines.length && /^[•*]\s*/.test(rawLines[i + 1])) modes.push(rawLines[(i += 1)].replace(/^[•*]\s*/, "").replace(/^[A-Z][A-Za-z' ]{2,30}! \u2014 /, ""));
+        if (modes.length >= 2) {
+          chapterModals.push({ chapters: chapterModes[1].split(", "), modes, line: rawLines[i - modes.length], random: Boolean(chapterModes[2]) });
           continue;
         }
         i -= modes.length;
@@ -3428,6 +3571,12 @@ export function parseCardText({ name, typeLine, oracleText }) {
       continue;
     }
     result.notes.push(line);
+  }
+  for (const modal of chapterModals) {
+    const numbers = modal.chapters.map(item => ({ I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6 })[item.toUpperCase()]);
+    const modes = modal.modes.map(text => ({ label: text, ...parseEffectText(text) }));
+    result.saga = { max: Math.max(result.saga?.max ?? 0, ...numbers) };
+    for (const chapter of numbers) result.triggers.push({ event: "chapter", chapter, text: modal.line, modes, ...(modal.random ? { random: true } : {}), effects: [], specs: [], unparsed: modes.flatMap(mode => mode.unparsed) });
   }
   for (const modal of modalTriggers) {
     const events = modal.condition === "~ attacks or blocks" ? [triggerEvent(modal.word, "~ attacks"), triggerEvent(modal.word, "~ blocks")] : modal.condition === "~ enters or attacks" ? [triggerEvent(modal.word, "~ enters"), triggerEvent(modal.word, "~ attacks")] : [triggerEvent(modal.word, modal.condition)];
