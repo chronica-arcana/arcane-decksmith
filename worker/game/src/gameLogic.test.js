@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { abortGame, applyAction, cannotBlockReason, manualHints, createGame as createRawGame, gameView, joinGame, playerLeft, repairGame, splitGame } from "./gameLogic.js";
+import { _internals, abortGame, applyAction, cannotBlockReason, manualHints, createGame as createRawGame, gameView, joinGame, playerLeft, repairGame, splitGame } from "./gameLogic.js";
 
 /** Die Tests gehen vom automatischen Ziehen aus (im Spiel ist „per Klick ziehen“ voreingestellt). */
 const createGame = options => {
@@ -273,6 +273,44 @@ const LIB = [
   ["topbears", "Bärenvorschau", "Enchantment", "{G}", 2, {}, "You may look at the top card of your library any time.\nYou may cast Bear spells from the top of your library."],
   ["bloodsip", "Blutkelch", "Enchantment", "{G}", 2, {}, "Whenever an opponent loses life, you gain that much life."],
   ["lostcheck", "Verlustwächter", "Enchantment", "{G}", 2, {}, "At the beginning of your end step, if a player lost 4 or more life this turn, you gain 10 life."],
+  ["tokenmana", "Spielsteinquelle", "Enchantment", "{G}", 2, {}, "Bear creatures you control have \"{T}: Add one mana of any color.\""],
+  ["managear", "Wachstumsstab", "Artifact — Equipment", "{1}", 2, {}, "Equipped creature gets +1/+1 and has \"{T}, Pay 1 life: Draw a card.\"\nEquip {1}"],
+  ["mimic", "Spiegelplanet", "Land", "", 2, {}, "{T}: Add {G}.\n{G}: Spiegelplanet becomes a copy of target creature you control until end of turn, except it isn't legendary and it's a Robot artifact in addition to its other types."],
+  ["kimahri", "Ronso-Wächter", "Legendary Creature — Ronso", "{G}", 2, { power: "1", toughness: "1" }, "Whenever Ronso-Wächter attacks, you may have it become a copy of another target creature you control, except its name is Ronso-Wächter and it has this ability."],
+  ["voq", "Grabklon", "Creature — Shapeshifter", "{G}", 2, { power: "0", toughness: "0" }, "You may have Grabklon enter as a copy of a creature card in a graveyard, except it's a Klingon Spy in addition to its other types and it has menace."],
+  ["basejump", "Höhensprung", "Instant", "{G}", 2, {}, "Put a flying counter on target creature you control. Until end of turn, it has base power and toughness 5/5."],
+  ["basearm", "Abrissarm", "Artifact — Equipment", "{1}", 2, {}, "Equipped creature has base power and toughness 7/7 and can't be blocked by creatures with power 2 or less.\nEquip {1}"],
+  ["snort", "Neuanfang", "Sorcery", "{G}", 2, {}, "Each player may discard their hand and draw five cards."],
+  ["tribute", "Tributforderung", "Sorcery", "{G}", 2, {}, "Each opponent may sacrifice a nontoken creature of their choice. Each opponent who doesn't loses 2 life."],
+  ["gydiscount2", "Grabgunst", "Enchantment", "{G}", 2, {}, "Spells you cast from your graveyard cost {2} less to cast."],
+  ["nbwalk", "Pfadstiefel", "Artifact — Equipment", "{1}", 2, {}, "Equipped creature has nonbasic landwalk.\nEquip legendary creature {1}"],
+  ["snuff", "Lebensschnitt", "Instant", "{3}{G}", 2, {}, "If you control a Forest, you may pay 4 life rather than pay this spell's mana cost.\nDestroy target creature."],
+  ["dualcast", "Doppelwirker", "Creature — Wizard", "{G}", 2, { power: "1", toughness: "1" }, "Dualcast — The second spell you cast each turn costs {2} less to cast."],
+  ["mainexile", "Hauptschlag", "Instant", "{G}", 2, {}, "Destroy target artifact. If you cast this spell during your main phase, you may destroy up to one other target artifact."],
+  ["broodmoth", "Lichtmotte", "Creature — Insect", "{G}", 2, { power: "1", toughness: "1", keywords: ["Flying"] }, "Whenever a creature you control without flying dies, return it to the battlefield under its owner's control with a flying counter on it."],
+  ["bane", "Fortschrittsfluch", "Creature — Elemental", "{G}", 2, { power: "2", toughness: "2" }, "When Fortschrittsfluch enters, destroy all artifacts and enchantments. Put a +1/+1 counter on Fortschrittsfluch for each permanent destroyed this way."],
+  ["discoverer", "Entdeckerin", "Sorcery", "{G}", 2, {}, "Discover 2."],
+  ["circle", "Machtkreis", "Sorcery", "{G}", 2, {}, "Create a 0/1 black Wizard creature token with \"Whenever you cast a noncreature spell, this token deals 1 damage to each opponent.\""],
+  ["looter", "Datensichter", "Creature — Borg", "{G}", 2, { power: "1", toughness: "1" }, "{T}: Draw a card, then discard a card. When you discard a nonland card this way, you gain 3 life."],
+  ["shelinda", "Wachsende Priesterin", "Creature — Cleric", "{G}", 2, { power: "3", toughness: "3" }, "Whenever another creature you control enters, put a +1/+1 counter on that creature if its power is less than Wachsende Priesterin's power. Otherwise, put a +1/+1 counter on Wachsende Priesterin."],
+  ["tyrant", "Artefaktschlund", "Creature — Dragon", "{G}", 2, { power: "1", toughness: "1" }, "At the beginning of your upkeep, if you control two or more artifacts, you win the game."],
+  ["counterdraw", "Markenzieher", "Creature — Officer", "{G}", 2, { power: "1", toughness: "1" }, "{G}, Remove two +1/+1 counters from among creatures you control: Draw a card."],
+  ["valefor", "Schallschwinge", "Sorcery", "{G}", 2, {}, "Each opponent chooses a creature with the greatest mana value among creatures they control. Return those creatures to their owners' hands."],
+  ["edgar", "Schrottmeister", "Creature — Artificer", "{G}", 2, { power: "1", toughness: "1" }, "Once during each of your turns, you may cast an artifact spell from your graveyard. If you cast a spell this way, that artifact enters tapped."],
+  ["stitch", "Nahtwerk", "Sorcery", "{G}", 2, {}, "Return target creature card from your graveyard to your hand.\nThreshold — Return that card from your graveyard to the battlefield instead if there are seven or more cards in your graveyard."],
+  ["arex", "Landvermesser", "Creature — Officer", "{G}", 2, { power: "0", toughness: "0" }, "Strange new worlds — Landvermesser's power and toughness are each equal to the number of differently named lands you control."],
+  ["rite", "Ritus der Kopie", "Sorcery", "{G}", 2, {}, "Kicker {1} (You may pay an additional {1} as you cast this spell.)\nCreate a token that's a copy of target creature. If this spell was kicked, create five of those tokens instead."],
+  ["anger", "Grimmgeist", "Creature — Incarnation", "{G}", 2, { power: "2", toughness: "2" }, "Haste\nAs long as this card is in your graveyard and you control a Forest, creatures you control have haste."],
+  ["archive", "Doppelarchiv", "Legendary Artifact", "{G}", 2, {}, "If you would draw a card except the first one you draw in each of your draw steps, draw two cards instead."],
+  ["drawone", "Einzelzug", "Sorcery", "{G}", 2, {}, "Draw a card."],
+  ["legions", "Aschenlegion", "Sorcery", "{G}", 2, {}, "Exile target nonland permanent an opponent controls and all tokens that player controls with the same name as that permanent."],
+  ["chalice", "Überlaufkelch", "Artifact", "{G}", 2, {}, "Multikicker {1} (You may pay an additional {1} any number of times as you cast this spell.)\nThis artifact enters with a charge counter on it for each time it was kicked.\n{T}: Choose a color. Add one mana of that color for each charge counter on this artifact."],
+  ["squad", "Enterkommando", "Creature — Klingon Warrior", "{G}", 2, { power: "1", toughness: "1" }, "Squad {1} (As an additional cost to cast this spell, you may pay {1} any number of times. When this creature enters, create that many tokens that are copies of it.)"],
+  ["bitter", "Bittersieg", "Instant", "{G}", 2, {}, "As an additional cost to cast this spell, discard a card or pay 3 life.\nDestroy target creature or planeswalker."],
+  ["fractured", "Zerrbild", "Sorcery", "{G}", 2, {}, "Exile target nonland permanent. Each player other than its controller creates a token that's a copy of it."],
+  ["bronze", "Bronzewächter", "Artifact Creature — Golem", "{G}", 2, { power: "1", toughness: "4" }, "Other artifacts you control have ward {2}."],
+  ["integrant", "Extraktor", "Artifact Creature — Borg", "{G}", 2, { power: "3", toughness: "3" }, "Artifact creatures you control have menace and \"Whenever a creature blocks this creature, that creature gets -1/-1 until end of turn.\""],
+  ["hivemind", "Schwarmprozessor", "Artifact Creature — Borg", "{G}", 2, { power: "1", toughness: "1" }, "Artifact creatures you control have \"Whenever this creature deals combat damage to a player, you may pay 1 life. If you do, draw a card.\""],
 ];
 const facts = new Map();
 
@@ -1731,6 +1769,321 @@ describe("Bedingungen, Modi, X und Cycling", () => {
       if (game.turn.active !== "u0") break;
     }
     expect(game.players.u0.life).toBe(life + 4 + 10);
+  });
+
+  it("Verliehene Fähigkeiten: Mana für eine Gruppe, aktivierte Fähigkeit über Ausrüstung", () => {
+    const { game, random } = started();
+    const bear = put(game, "u0", "Bär", "battlefield");
+    game.cards[bear].sinceSeq = -1;
+    const card = () => view(game, "u0").players[0].battlefield.find(c => c.id === bear);
+    expect(card().mana).toBe(false);
+    put(game, "u0", "Spielsteinquelle", "battlefield");
+    expect(card().manaColors).toEqual(["W", "U", "B", "R", "G"]);
+    expect(act(game, "u0", { type: "tapMana", id: bear, color: "R" }, random).ok).toBe(true);
+    expect(game.players.u0.pool.R).toBe(1);
+    const other = put(game, "u0", "Falke", "battlefield");
+    game.cards[other].sinceSeq = -1;
+    const gear = put(game, "u0", "Wachstumsstab", "battlefield");
+    game.cards[gear].attachedTo = other;
+    const abilities = view(game, "u0").players[0].battlefield.find(c => c.id === other).abilities;
+    expect(abilities).toHaveLength(1);
+    const hand = game.players.u0.hand.length;
+    const life = game.players.u0.life;
+    expect(act(game, "u0", { type: "activate", id: other, index: abilities[0].index }, random).ok).toBe(true);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.hand.length).toBe(hand + 1);
+    expect(game.players.u0.life).toBe(life - 1);
+    expect(game.cards[other].tapped).toBe(true);
+  });
+
+  it("Kopie bis Zugende („becomes a copy … until end of turn, except …“) und dauerhaft mit Namen und „this ability“", () => {
+    const { game, random } = started();
+    forest(game, "u0", 2);
+    const ogre = put(game, "u0", "Oger", "battlefield");
+    const land = put(game, "u0", "Spiegelplanet", "battlefield");
+    const ability = view(game, "u0").players[0].battlefield.find(c => c.id === land).abilities[0];
+    expect(act(game, "u0", { type: "activate", id: land, index: ability.index, targets: [ogre] }, random).error ?? "ok").toBe("ok");
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    const copy = view(game, "u0").players[0].battlefield.find(c => c.id === land);
+    expect(copy.name).toBe("Oger");
+    expect(copy.power).toBe(3);
+    expect(copy.typeLine).toMatch(/Artifact/);
+    expect(copy.typeLine).toMatch(/Robot/);
+    _internals.finishTurn(game);
+    expect(view(game, "u0").players[0].battlefield.find(c => c.id === land).name).toBe("Spiegelplanet");
+
+    const ronso = put(game, "u0", "Ronso-Wächter", "battlefield");
+    game.cards[ronso].sinceSeq = -1;
+    game.turn.phase = "attackers";
+    game.priority = "u0";
+    game.stack = [];
+    game.combat = null;
+    game.turn.active = "u0";
+    expect(act(game, "u0", { type: "declareAttackers", attackers: [{ id: ronso, target: "u1" }] }, random).error ?? "ok").toBe("ok");
+    for (let i = 0; i < 8 && (game.stack.length > 0 || game.choice); i += 1) {
+      if (game.choice?.kind === "targets") act(game, "u0", { type: "choose", ids: [ogre] }, random);
+      else if (game.choice) act(game, "u0", { type: "choose", ids: ["yes"] }, random);
+      else act(game, game.priority, { type: "pass" }, random);
+    }
+    const now = view(game, "u0").players[0].battlefield.find(c => c.id === ronso);
+    expect(now.name).toBe("Ronso-Wächter");
+    expect(now.power).toBe(3); // Werte des Ogers
+    expect(_internals.defOf(game, game.cards[ronso]).rules.triggers.some(trigger => trigger.event === "attacks")).toBe(true); // „this ability“ bleibt
+  });
+
+  it("Klon aus dem Friedhof und Basis-Stärke (Effekt bis Zugende, Ausrüstung)", () => {
+    const { game, random } = started();
+    forest(game, "u0", 3);
+    put(game, "u1", "Oger", "graveyard");
+    const klon = castAndResolve(game, "u0", "Grabklon", random);
+    for (let i = 0; i < 6 && (game.stack.length > 0 || game.choice); i += 1) {
+      if (game.choice) act(game, "u0", { type: "choose", ids: [game.choice.options[0]] }, random);
+      else act(game, game.priority, { type: "pass" }, random);
+    }
+    const klonView = view(game, "u0").players[0].battlefield.find(c => c.id === klon);
+    expect(klonView.name).toBe("Oger");
+    expect(klonView.typeLine).toMatch(/Klingon Spy/);
+    expect(klonView.keywords).toContain("menace");
+
+    const bear = put(game, "u0", "Bär", "battlefield");
+    castAndResolve(game, "u0", "Höhensprung", random, [bear]);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    const stat = () => view(game, "u0").players[0].battlefield.find(c => c.id === bear);
+    expect([stat().power, stat().toughness]).toEqual([5, 5]);
+    _internals.finishTurn(game);
+    expect([stat().power, stat().toughness]).toEqual([2, 2]);
+    const arm = put(game, "u0", "Abrissarm", "battlefield");
+    game.cards[arm].attachedTo = bear;
+    game.cards[bear].counters["+1/+1"] = 1;
+    expect([stat().power, stat().toughness]).toEqual([8, 8]); // Basis 7/7 plus Marke
+    game.cards[bear].counters.flying = 0;
+    expect(cannotBlockReason(game, game.cards[bear], game.cards[put(game, "u1", "Bär", "battlefield")])).toMatch(/schwach/);
+  });
+
+  it("„Each player may …“: jeder entscheidet selbst, Folgesatz „Each opponent who doesn't …“ (3 Spieler)", () => {
+    const { game, random } = started("standard", 3);
+    forest(game, "u0", 2);
+    const id = put(game, "u0", "Neuanfang", "hand", { only: "library" });
+    game.players.u1.hand = game.players.u1.hand.slice(0, 2);
+    const u1Hand = [...game.players.u1.hand];
+    expect(act(game, "u0", { type: "cast", id }, random).ok).toBe(true);
+    for (let i = 0; i < 6 && game.stack.length > 0 && !game.choice; i += 1) act(game, game.priority, { type: "pass" }, random);
+    const answers = { u0: "yes", u1: "no", u2: "yes" };
+    const asked = [];
+    for (let i = 0; i < 6 && game.choice?.step?.type === "mayAs"; i += 1) {
+      asked.push(game.choice.userId);
+      act(game, game.choice.userId, { type: "choose", ids: [answers[game.choice.userId]] }, random);
+    }
+    expect(asked).toEqual(["u0", "u1", "u2"]);
+    expect(game.players.u0.hand).toHaveLength(5);
+    expect(game.players.u2.hand).toHaveLength(5);
+    expect(game.players.u1.hand).toEqual(u1Hand); // abgelehnt: Hand bleibt
+
+    const bear1 = put(game, "u1", "Bär", "battlefield");
+    put(game, "u2", "Bär", "battlefield");
+    const life1 = game.players.u1.life;
+    const life2 = game.players.u2.life;
+    castAndResolve(game, "u0", "Tributforderung", random);
+    for (let i = 0; i < 8 && (game.choice || game.stack.length > 0); i += 1) {
+      if (game.choice?.step?.type === "mayAs") act(game, game.choice.userId, { type: "choose", ids: [game.choice.userId === "u1" ? "yes" : "no"] }, random);
+      else if (game.choice) act(game, game.choice.userId, { type: "choose", ids: [game.choice.options[0]] }, random);
+      else act(game, game.priority, { type: "pass" }, random);
+    }
+    expect(game.players.u1.graveyard).toContain(bear1);
+    expect(game.players.u1.life).toBe(life1);
+    expect(game.players.u2.life).toBe(life2 - 2);
+  });
+
+  it("Fokus-Paket A: Rabatt aus dem Friedhof, nonbasic landwalk, Ausrüsten nur an legendäre Kreaturen", () => {
+    const { game, random } = started();
+    put(game, "u0", "Grabgunst", "battlefield");
+    forest(game, "u0", 1);
+    const crawler = put(game, "u0", "Grabkriecher", "graveyard"); // {G}, aus dem Friedhof wirkbar mit Bär
+    put(game, "u0", "Bär", "battlefield");
+    const bearHand = put(game, "u0", "Oger", "hand"); // {G} aus der Hand: kein Rabatt nötig, aber auch nicht weniger
+    expect(view(game, "u0").players[0].graveyard.find(c => c.id === crawler).play.ok).toBe(true);
+    expect(bearHand).toBeTruthy();
+    const boots = put(game, "u0", "Pfadstiefel", "battlefield");
+    const ability = view(game, "u0").players[0].battlefield.find(c => c.id === boots).abilities[0];
+    expect(ability.targets[0].options).toEqual([]); // keine legendäre Kreatur
+    const legend = put(game, "u0", "Ronso-Wächter", "battlefield");
+    expect(view(game, "u0").players[0].battlefield.find(c => c.id === boots).abilities[0].targets[0].options).toEqual([legend]);
+    game.cards[boots].attachedTo = legend;
+    put(game, "u1", "Bär", "battlefield");
+    const blocker = game.players.u1.battlefield.at(-1);
+    expect(cannotBlockReason(game, game.cards[legend], game.cards[blocker])).toBeNull();
+    put(game, "u1", "Rücklauf", "battlefield"); // Nichtstandardland
+    expect(cannotBlockReason(game, game.cards[legend], game.cards[blocker])).toMatch(/Landwandern/);
+  });
+
+  it("Fokus-Paket B: Leben statt Mana, Rabatt für den zweiten Zauber, „during your main phase“", () => {
+    const { game, random } = started();
+    const foe = put(game, "u1", "Bär", "battlefield");
+    const snuff = put(game, "u0", "Lebensschnitt", "hand", { only: "library" });
+    const card = () => view(game, "u0").players[0].hand.find(c => c.id === snuff);
+    expect(card().altLife).toEqual({ life: 4, ok: false }); // kein Wald
+    forest(game, "u0", 1);
+    expect(card().altLife.ok).toBe(true);
+    const life = game.players.u0.life;
+    expect(act(game, "u0", { type: "cast", id: snuff, altLife: true, targets: [foe] }, random).ok).toBe(true);
+    expect(game.players.u0.life).toBe(life - 4);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u1.graveyard).toContain(foe);
+
+    put(game, "u0", "Doppelwirker", "battlefield");
+    const a1 = put(game, "u1", "Altar", "battlefield");
+    const a2 = put(game, "u1", "Altar", "battlefield");
+    const spell = put(game, "u0", "Hauptschlag", "hand", { only: "library" });
+    expect(act(game, "u0", { type: "cast", id: spell, targets: [a1, a2] }, random).error ?? "ok").toBe("ok"); // zweiter Zauber: {G} − 2 → gratis; Wald war getappt
+    for (let i = 0; i < 6 && (game.stack.length > 0 || game.choice); i += 1) {
+      if (game.choice) act(game, "u0", { type: "choose", ids: ["yes"] }, random);
+      else act(game, game.priority, { type: "pass" }, random);
+    }
+    expect(game.players.u1.graveyard).toEqual(expect.arrayContaining([a1, a2]));
+  });
+
+  it("Fokus-Paket C: Rückkehr mit Flugmarke, „for each permanent destroyed this way“, Discover", () => {
+    const { game, random } = started();
+    forest(game, "u0", 4);
+    put(game, "u0", "Lichtmotte", "battlefield");
+    const bear = put(game, "u0", "Bär", "battlefield");
+    game.cards[bear].damage = 5;
+    act(game, "u0", { type: "pass" }, random);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.battlefield).toContain(bear);
+    expect(game.cards[bear].counters.flying).toBe(1);
+
+    game.turn.phase = "main1";
+    game.priority = "u0";
+    game.stack = [];
+    put(game, "u1", "Altar", "battlefield");
+    put(game, "u0", "Altar", "battlefield");
+    const bane = castAndResolve(game, "u0", "Fortschrittsfluch", random);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.cards[bane].counters["+1/+1"]).toBe(2);
+
+    const top = put(game, "u0", "Bär", "library");
+    game.players.u0.library.splice(game.players.u0.library.indexOf(top), 1);
+    game.players.u0.library.push(top);
+    const land = put(game, "u0", "Forest", "library");
+    game.players.u0.library.splice(game.players.u0.library.indexOf(land), 1);
+    game.players.u0.library.push(land); // oben: Land, darunter der Bär
+    castAndResolve(game, "u0", "Entdeckerin", random);
+    for (let i = 0; i < 6 && game.stack.length > 0 && !game.choice; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.choice?.step?.type).toBe("discover");
+    act(game, "u0", { type: "choose", ids: ["no"] }, random);
+    expect(game.players.u0.hand).toContain(top);
+    expect(game.players.u0.library[0]).toBe(land); // Rest unter die Bibliothek
+  });
+
+  it("Fokus-Paket D: Spielstein mit eigener Fähigkeit, reflexiver Abwurf-Auslöser", () => {
+    const { game, random } = started();
+    forest(game, "u0", 3);
+    castAndResolve(game, "u0", "Machtkreis", random);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.battlefield.some(id => game.cards[id].token)).toBe(true);
+    const life = game.players.u1.life;
+    castAndResolve(game, "u0", "Heilung", random);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u1.life).toBe(life - 1);
+
+    const looter = put(game, "u0", "Datensichter", "battlefield");
+    game.cards[looter].sinceSeq = -1;
+    const bear = put(game, "u0", "Bär", "hand");
+    game.players.u0.hand = [bear];
+    const top = put(game, "u0", "Forest", "library");
+    game.players.u0.library.splice(game.players.u0.library.indexOf(top), 1);
+    game.players.u0.library.push(top);
+    const own = game.players.u0.life;
+    expect(act(game, "u0", { type: "activate", id: looter, index: 0 }, random).ok).toBe(true);
+    for (let i = 0; i < 6 && (game.stack.length > 0 || game.choice); i += 1) {
+      if (game.choice) act(game, "u0", { type: "choose", ids: [bear] }, random); // Nichtland abwerfen
+      else act(game, game.priority, { type: "pass" }, random);
+    }
+    expect(game.players.u0.graveyard).toContain(bear);
+    expect(game.players.u0.life).toBe(own + 3);
+  });
+
+  it("Fokus-Paket E: Otherwise-Zweig und „you win the game“", () => {
+    const { game, random } = started();
+    forest(game, "u0", 3);
+    const priest = put(game, "u0", "Wachsende Priesterin", "battlefield");
+    const bear = castAndResolve(game, "u0", "Bär", random); // 2 < 3 → Marke auf den Bären
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.cards[bear].counters["+1/+1"]).toBe(1);
+    expect(game.cards[priest].counters["+1/+1"] ?? 0).toBe(0);
+    const ogre = castAndResolve(game, "u0", "Oger", random); // 3 nicht < 3 → Marke auf die Priesterin
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.cards[ogre].counters["+1/+1"] ?? 0).toBe(0);
+    expect(game.cards[priest].counters["+1/+1"]).toBe(1);
+
+    put(game, "u0", "Artefaktschlund", "battlefield");
+    put(game, "u0", "Altar", "battlefield");
+    put(game, "u0", "Mahlstein", "battlefield");
+    for (let i = 0; i < 60 && game.phase === "playing"; i += 1) {
+      if (game.choice) act(game, game.choice.userId, { type: "choose", ids: game.choice.options.slice(0, game.choice.min ?? 0) }, random);
+      else if (game.pendingDiscard) act(game, game.pendingDiscard.userId, { type: "discard", ids: game.players[game.pendingDiscard.userId].hand.slice(0, game.pendingDiscard.count) }, random);
+      else if (game.turn.phase === "attackers" && !game.combat && game.priority === game.turn.active) act(game, game.turn.active, { type: "declareAttackers", attackers: [] }, random);
+      else act(game, game.priority ?? game.turn.active, { type: "pass" }, random);
+    }
+    expect(game.phase).toBe("ended");
+    expect(game.players.u1.eliminated).toBeTruthy();
+  });
+
+  it("Fokus-Paket F: zwei Marker „from among creatures“ entfernen (auch von derselben Kreatur)", () => {
+    const { game, random } = started();
+    forest(game, "u0", 1);
+    const kim = put(game, "u0", "Markenzieher", "battlefield");
+    const bear = put(game, "u0", "Bär", "battlefield");
+    const ability = () => view(game, "u0").players[0].battlefield.find(c => c.id === kim).abilities[0];
+    expect(ability().ok).toBe(false);
+    game.cards[bear].counters["+1/+1"] = 2;
+    expect(ability().ok).toBe(true);
+    const hand = game.players.u0.hand.length;
+    expect(act(game, "u0", { type: "activate", id: kim, index: 0, pay: [bear, bear] }, random).ok).toBe(true);
+    expect(game.cards[bear].counters["+1/+1"] ?? 0).toBe(0);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.hand.length).toBe(hand + 1);
+  });
+
+  it("Fokus-Paket G: Gegner wählt die Kreatur mit größtem Manawert; Artefakt einmal pro Zug aus dem Friedhof (getappt)", () => {
+    const { game, random } = started();
+    forest(game, "u0", 4);
+    const small = put(game, "u1", "Bär", "battlefield");
+    const big = put(game, "u1", "Schleier", "battlefield"); // Hexproof: keine Zielwahl, wird trotzdem gewählt
+    game.defs[game.cards[big].def] = { ...game.defs[game.cards[big].def], manaValue: 5 };
+    castAndResolve(game, "u0", "Schallschwinge", random);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u1.hand).toContain(big);
+    expect(game.players.u1.battlefield).toContain(small);
+
+    put(game, "u0", "Schrottmeister", "battlefield");
+    const altar = put(game, "u0", "Mahlstein", "graveyard");
+    const card = () => view(game, "u0").players[0].graveyard.find(c => c.id === altar);
+    expect(card().play.ok).toBe(true);
+    expect(act(game, "u0", { type: "cast", id: altar }, random).ok).toBe(true);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.cards[altar].tapped).toBe(true);
+    const second = put(game, "u0", "Ahnenrelikt", "graveyard");
+    expect(view(game, "u0").players[0].graveyard.find(c => c.id === second).play?.ok ?? false).toBe(false); // nur einmal pro Zug
+  });
+
+  it("Fokus-Paket H: „instead if“ (Threshold) und Stärke = verschiedene Ländernamen", () => {
+    const { game, random } = started();
+    forest(game, "u0", 2);
+    const bear = put(game, "u0", "Bär", "graveyard");
+    game.players.u0.graveyard = [bear];
+    castAndResolve(game, "u0", "Nahtwerk", random, [bear]);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.hand).toContain(bear); // keine sieben Karten im Friedhof
+    const bear2 = put(game, "u0", "Bär", "graveyard");
+    for (let i = 0; i < 7; i += 1) game.players.u0.graveyard.push(game.players.u0.library.shift());
+    castAndResolve(game, "u0", "Nahtwerk", random, [bear2]);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.battlefield).toContain(bear2);
+    const arex = put(game, "u0", "Landvermesser", "battlefield");
+    put(game, "u0", "Rücklauf", "battlefield");
+    expect(view(game, "u0").players[0].battlefield.find(c => c.id === arex).power).toBe(2); // Forest + Rücklauf
   });
 
   it("„For each opponent, create …“", () => {
@@ -3853,3 +4206,152 @@ describe("Mechaniken aus den Set-Decks (Toxic, Undying, Adapt, Evoke, Typ-Auslö
     }
   });
 });
+
+describe("Fokus-Paket I", () => {
+  it("Kicker: Menüpunkt mit Kosten, fünf Kopien statt einer", () => {
+    const { game, random } = started();
+    const bear = put(game, "u0", "Bär", "battlefield");
+    const rite = put(game, "u0", "Ritus der Kopie", "hand", { only: "library" });
+    forest(game, "u0", 1);
+    const card = () => view(game, "u0").players[0].hand.find(c => c.id === rite);
+    expect(card().kicker).toEqual({ cost: "{1}", ok: false });
+    forest(game, "u0", 1);
+    expect(card().kicker.ok).toBe(true);
+    const before = game.players.u0.battlefield.length;
+    expect(act(game, "u0", { type: "cast", id: rite, kicked: true, targets: [bear] }, random).error ?? "ok").toBe("ok");
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.battlefield.length).toBe(before + 5);
+  });
+
+  it("Anger wirkt aus dem Friedhof, Archiv verdoppelt Ziehen außerhalb des Ziehschritts", () => {
+    const { game, random } = started();
+    const bear = put(game, "u0", "Bär", "battlefield", { sick: true });
+    expect(_internals.hasKeyword(game, game.cards[bear], "haste")).toBe(false);
+    put(game, "u0", "Grimmgeist", "graveyard", { only: "library" });
+    expect(_internals.hasKeyword(game, game.cards[bear], "haste")).toBe(false); // noch kein Wald
+    forest(game, "u0", 1);
+    expect(_internals.hasKeyword(game, game.cards[bear], "haste")).toBe(true);
+
+    put(game, "u0", "Doppelarchiv", "battlefield");
+    const draw = put(game, "u0", "Einzelzug", "hand", { only: "library" });
+    const hand = game.players.u0.hand.length;
+    expect(act(game, "u0", { type: "cast", id: draw }, random).error ?? "ok").toBe("ok");
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u0.hand.length).toBe(hand - 1 + 2);
+  });
+
+  it("Legions to Ashes exiliert auch gleichnamige Spielsteine", () => {
+    const { game, random } = started();
+    const foe = put(game, "u1", "Bär", "battlefield");
+    const copier = put(game, "u1", "Ritus der Kopie", "hand", { only: "library" });
+    forest(game, "u1", 1);
+    game.cards[copier].owner = "u1";
+    const legion = put(game, "u0", "Aschenlegion", "hand", { only: "library" });
+    // Spielstein-Kopie des Bären für u1 anlegen
+    game.turn.active = "u1"; game.priority = "u1";
+    expect(act(game, "u1", { type: "cast", id: copier, targets: [foe] }, random).error ?? "ok").toBe("ok");
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    const token = game.players.u1.battlefield.find(id => game.cards[id].token);
+    expect(token).toBeTruthy();
+    game.turn.active = "u0"; game.priority = "u0";
+    forest(game, "u0", 1);
+    expect(act(game, "u0", { type: "cast", id: legion, targets: [foe] }, random).error ?? "ok").toBe("ok");
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.players.u1.exile).toEqual(expect.arrayContaining([foe]));
+    expect(game.players.u1.battlefield).not.toContain(token);
+  });
+});
+
+describe("Fokus-Paket J", () => {
+  const settle = (game, random) => {
+    for (let i = 0; i < 8 && (game.stack.length > 0 || game.triggerQueue?.length > 0); i += 1) act(game, game.priority, { type: "pass" }, random);
+  };
+
+  it("Multikicker: Ladungsmarker je Kick, Mana einer gewählten Farbe je Marker", () => {
+    const { game, random } = started();
+    const chalice = put(game, "u0", "Überlaufkelch", "hand", { only: "library" });
+    forest(game, "u0", 3);
+    expect(view(game, "u0").players[0].hand.find(c => c.id === chalice).kicker).toMatchObject({ cost: "{1}", multi: true });
+    expect(act(game, "u0", { type: "cast", id: chalice, kicked: 2 }, random).error ?? "ok").toBe("ok");
+    settle(game, random);
+    expect(game.cards[chalice].counters.charge).toBe(2);
+    game.cards[chalice].sick = false;
+    expect(act(game, "u0", { type: "activate", id: chalice, index: 0 }, random).error ?? "ok").toBe("ok");
+    for (let i = 0; i < 4 && !game.choice && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.choice?.options).toContain("color:R");
+    act(game, "u0", { type: "choose", ids: ["color:R"] }, random);
+    expect(game.players.u0.pool.R).toBe(2);
+  });
+
+  it("Squad erzeugt Kopien, Bitter Triumph mit Leben statt Abwerfen, Fractured Identity", () => {
+    const { game, random } = started();
+    const squad = put(game, "u0", "Enterkommando", "hand", { only: "library" });
+    forest(game, "u0", 3);
+    expect(act(game, "u0", { type: "cast", id: squad, kicked: 2 }, random).error ?? "ok").toBe("ok");
+    settle(game, random);
+    expect(game.players.u0.battlefield.filter(id => _internals.defOf(game, game.cards[id]).name === "Enterkommando").length).toBe(3);
+
+    const foe = put(game, "u1", "Bär", "battlefield");
+    const bitter = put(game, "u0", "Bittersieg", "hand", { only: "library" });
+    game.players.u0.hand = [bitter];
+    forest(game, "u0", 1);
+    expect(view(game, "u0").players[0].hand.find(c => c.id === bitter).play.ok).toBe(true); // keine Handkarte zum Abwerfen, aber Leben
+    const life = game.players.u0.life;
+    expect(act(game, "u0", { type: "cast", id: bitter, payLife: true, targets: [foe] }, random).error ?? "ok").toBe("ok");
+    expect(game.players.u0.life).toBe(life - 3);
+    settle(game, random);
+    expect(game.players.u1.graveyard).toContain(foe);
+
+    const altar = put(game, "u1", "Altar", "battlefield");
+    const fractured = put(game, "u0", "Zerrbild", "hand", { only: "library" });
+    forest(game, "u0", 1);
+    expect(act(game, "u0", { type: "cast", id: fractured, targets: [altar] }, random).error ?? "ok").toBe("ok");
+    settle(game, random);
+    expect(game.players.u1.exile).toContain(altar);
+    expect(game.players.u0.battlefield.some(id => game.cards[id].token && _internals.defOf(game, game.cards[id]).name === "Altar")).toBe(true);
+  });
+
+  it("„Other artifacts you control have ward {2}“ verteuert gegnerische Ziele", () => {
+    const { game, random } = started();
+    put(game, "u1", "Bronzewächter", "battlefield");
+    const altar = put(game, "u1", "Altar", "battlefield");
+    const fractured = put(game, "u0", "Zerrbild", "hand", { only: "library" });
+    forest(game, "u0", 1);
+    expect(act(game, "u0", { type: "cast", id: fractured, targets: [altar] }, random).error).toMatch(/Ward/);
+    forest(game, "u0", 2);
+    expect(act(game, "u0", { type: "cast", id: fractured, targets: [altar] }, random).error ?? "ok").toBe("ok");
+  });
+});
+
+describe("Fokus-Paket J: verliehene Auslöser an Artefaktkreaturen", () => {
+  it("Extraction Integrant: Drohung und −1/−1 für jeden Blocker", () => {
+    const { game, random } = started();
+    const borg = put(game, "u0", "Extraktor", "battlefield");
+    const b1 = put(game, "u1", "Bär", "battlefield");
+    const b2 = put(game, "u1", "Bär", "battlefield");
+    toAttackers(game, random);
+    act(game, "u0", { type: "declareAttackers", attackers: [{ id: borg }] }, random);
+    expect(act(game, "u1", { type: "declareBlockers", blocks: [{ blocker: b1, attacker: borg }] }, random).error).toMatch(/Drohung/);
+    expect(act(game, "u1", { type: "declareBlockers", blocks: [{ blocker: b1, attacker: borg }, { blocker: b2, attacker: borg }] }, random).ok).toBe(true);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.cards[b1].tt).toBe(-1);
+    expect(game.cards[b2].tt).toBe(-1);
+  });
+
+  it("Hive Mind Coprocessor: 1 Leben zahlen, Karte ziehen", () => {
+    const { game, random } = started();
+    const borg = put(game, "u0", "Schwarmprozessor", "battlefield");
+    toAttackers(game, random);
+    act(game, "u0", { type: "declareAttackers", attackers: [{ id: borg }] }, random);
+    act(game, "u1", { type: "declareBlockers", blocks: [] }, random);
+    const hand = game.players.u0.hand.length;
+    const life = game.players.u0.life;
+    for (let i = 0; i < 10 && (game.turn.phase !== "main2" || game.stack.length > 0 || game.choice); i += 1) {
+      if (game.choice) act(game, game.choice.userId, { type: "choose", ids: ["yes"] }, random);
+      else act(game, game.priority, { type: "pass" }, random);
+    }
+    expect(game.players.u0.life).toBe(life - 1);
+    expect(game.players.u0.hand.length).toBe(hand + 1);
+  });
+});
+

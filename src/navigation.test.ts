@@ -5,8 +5,7 @@ import {
   appLocationFromHash,
   appPageFromHash,
   appPageHref,
-  deckHref
-} from "./navigation";
+  deckHref, synergyDeckIdFromHash, synergyHref } from "./navigation";
 
 describe("navigation", () => {
   it("maps every app page to its hash", () => {
@@ -39,5 +38,14 @@ describe("navigation", () => {
 
   it("rejects unknown routes", () => {
     expect(appLocationFromHash("#/unknown")).toBeNull();
+  });
+});
+
+describe("Synergie-Fenster", () => {
+  it("überträgt die Deck-ID verlustfrei im Hash", () => {
+    for (const id of ["abc-123", "deck mit/ä#?"]) expect(synergyDeckIdFromHash(synergyHref(id))).toBe(id);
+  });
+  it("erkennt nur die eigene Route", () => {
+    for (const hash of ["", "#/decks", "#/synergie", "#/synergie/", "#/synergie/a/b", "#/synergie/%E0%A4%A"]) expect(synergyDeckIdFromHash(hash)).toBeNull();
   });
 });

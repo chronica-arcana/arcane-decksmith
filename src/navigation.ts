@@ -55,6 +55,29 @@ export function deckHref(deckId: string): string {
   return `#/decks/${encodeURIComponent(deckId)}`;
 }
 
+/** Eigenes Fenster mit der 3D-Synergie-Ansicht eines Decks. */
+export function synergyHref(deckId: string): string {
+  return `#/synergie/${encodeURIComponent(deckId)}`;
+}
+
+export function synergyDeckIdFromHash(hash: string): string | null {
+  const match = hash.trim().match(/^#\/synergie\/([^/?#]+)\/?$/i);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return null;
+  }
+}
+
+/** Öffnet (oder fokussiert) das Synergie-Fenster. `false`, wenn der Browser es blockiert. */
+export function openSynergyWindow(deckId: string): boolean {
+  const url = `${window.location.pathname}${window.location.search}${synergyHref(deckId)}`;
+  const popup = window.open(url, `arcane-synergy-${deckId}`, "popup,width=1280,height=860");
+  popup?.focus();
+  return popup !== null;
+}
+
 export function appLocationFromHash(hash: string): AppLocation | null {
   const raw = hash.trim();
   const normalized = raw.toLowerCase();

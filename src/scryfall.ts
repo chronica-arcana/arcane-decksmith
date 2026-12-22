@@ -74,6 +74,8 @@ export interface ScryfallCard {
 
   legalities?: Record<string, string>;
   game_changer?: boolean;
+  /** z. B. "fastmana", "tutor", "combo". */
+  game_changer_category?: string;
   rarity?: string;
   artist?: string;
   power?: string;

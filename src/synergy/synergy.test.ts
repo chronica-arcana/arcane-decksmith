@@ -1,0 +1,219 @@
+import { describe, expect, it } from "vitest";
+import { evaluateBracket } from "./bracket";
+import { canAddCopy, synergyCardsFromDeck } from "./deckInput";
+import { exportDiff } from "./exportDiff";
+import { buildSynergyGraph, connectivityOf, LOOP_WEIGHT } from "./graph";
+import { drawHand } from "./hand";
+import { scoreColor, scoreGraph } from "./score";
+import { applyChanges, diffChanges, INITIAL_SIM, simReducer } from "./simulation";
+import { tagsOf } from "./tags";
+import type { SynergyCard } from "./types";
+import type { CardRecord, DeckRecord } from "../types";
+
+function card(name: string, typeLine: string, oracleText = "", extra: Partial<SynergyCard> = {}): SynergyCard {
+  return {
+    id: name.toLowerCase(), name, typeLine, oracleText, count: 1, manaCost: "", cmc: 2, colorIdentity: [],
+    isCommander: false, isBasicLand: /^Basic/.test(typeLine), isOwned: true, isSimulated: false, gameChanger: false, ...extra
+  };
+}
+
+const altar = card("Ashnod's Altar", "Artifact", "Sacrifice a creature: Add {C}{C}.");
+const artist = card("Blood Artist", "Creature — Vampire", "Whenever Blood Artist or another creature dies, target player loses 1 life and you gain 1 life.");
+const fodder = card("Doomed Traveler", "Creature — Human Soldier", "When Doomed Traveler dies, create a 1/1 white Spirit creature token with flying.");
+const vanilla = card("Grizzly Bears", "Creature — Bear");
+const rip = card("Rest in Peace", "Enchantment", "When Rest in Peace enters, exile all graveyards.\nIf a card or token would be put into a graveyard from anywhere, exile it instead.");
+const recursion = card("Reanimate", "Sorcery", "Put target creature card from a graveyard onto the battlefield under your control. You lose life equal to its mana value.");
+const edge = (cards: SynergyCard[], a: SynergyCard, b: SynergyCard) =>
+  buildSynergyGraph(cards).edges.filter(item => [item.source, item.target].sort().join() === [a.id, b.id].sort().join());
+
+describe("Tags", () => {
+  it("erkennt Rollen aus dem Regeltext und ignoriert Erinnerungstext", () => {
+    expect(tagsOf(altar)).toContain("sac_outlet");
+    expect(tagsOf(artist)).toEqual(expect.arrayContaining(["death_payoff", "death_drain", "lifegain"]));
+    expect(tagsOf(fodder)).toEqual(expect.arrayContaining(["sac_fodder", "token_maker"]));
+    expect(tagsOf(card("Treasure Map", "Artifact", "Create a Treasure token. (It's an artifact with \"{T}, Sacrifice this token: Add one mana of any color.\")"))).not.toContain("sac_outlet");
+  });
+
+  it("gezielte Friedhofsverbannung ist kein Konflikt mit dem eigenen Spiel", () => {
+    expect(tagsOf(rip)).toContain("graveyard_hate");
+    expect(tagsOf(card("Bojuka Bog", "Land", "When Bojuka Bog enters, exile target player's graveyard."))).not.toContain("graveyard_hate");
+  });
+});
+
+describe("Graph", () => {
+  it("verbindet Futter, Outlet und Payoff mit Begründung", () => {
+    const [found] = edge([altar, artist, fodder], altar, artist);
+    expect(found).toMatchObject({ kind: "synergy", weight: 2 });
+    expect(found.reasons[0].text).toContain("Ashnod's Altar löst Blood Artist");
+    expect(edge([altar, artist, fodder], altar, fodder)).toHaveLength(1);
+  });
+
+  it("ist unabhängig von der Kartenreihenfolge", () => {
+    const cards = [altar, artist, fodder, vanilla, rip, recursion];
+    const ids = (list: SynergyCard[]) => buildSynergyGraph(list).edges.map(item => `${item.id}:${item.weight}`);
+    expect(ids(cards)).toEqual(ids([...cards].reverse()));
+  });
+
+  it("markiert bekannte Loops besonders stark", () => {
+    const blood = card("Exquisite Blood", "Enchantment", "Whenever an opponent loses life, you gain that much life.");
+    const bond = card("Sanguine Bond", "Enchantment", "Whenever you gain life, target opponent loses that much life.");
+    const graph = buildSynergyGraph([blood, bond]);
+    expect(graph.combos).toHaveLength(1);
+    expect(graph.edges.find(item => item.kind === "loop")?.weight).toBe(LOOP_WEIGHT);
+  });
+
+  it("zeigt Reibung zwischen Friedhofsverbannung und Rückholung", () => {
+    expect(edge([rip, recursion], rip, recursion)[0].kind).toBe("conflict");
+  });
+
+  it("warnt bei hohem Manaverbrauch ohne Beschleunigung und nicht mit genug davon", () => {
+    const commander = card("Boss", "Legendary Creature — Dragon", "", { isCommander: true, cmc: 6 });
+    const big = Array.from({ length: 8 }, (_, i) => card(`Koloss ${i}`, "Creature — Giant", "", { cmc: 7 }));
+    const land = card("Swamp", "Basic Land — Swamp", "", { count: 40 });
+    const ramp = Array.from({ length: 6 }, (_, i) => card(`Stein ${i}`, "Artifact", "{T}: Add {C}."));
+    const hungry = (cards: SynergyCard[]) => buildSynergyGraph(cards).edges.filter(item => item.reasons.some(r => r.ruleId === "mana-hungry")).length;
+    expect(hungry([commander, ...big, land])).toBe(8);
+    expect(hungry([commander, ...big, land, ...ramp])).toBe(0);
+  });
+
+  it("verbindet Stämme und erkennt isolierte Karten; Basisländer zählen nicht", () => {
+    const lord = card("Lord", "Creature — Zombie", "Other Zombies you control get +1/+1.");
+    const zombie = card("Schlurfer", "Creature — Zombie");
+    const graph = buildSynergyGraph([lord, zombie, vanilla, card("Swamp", "Basic Land — Swamp")]);
+    expect(graph.edges[0].reasons[0].ruleId).toBe("tribe:zombie");
+    const state = connectivityOf(graph);
+    expect(state.get("grizzly bears")).toBe("isolated");
+    expect(state.get("swamp")).toBe("basic");
+  });
+});
+
+describe("Score", () => {
+  it("steigt mit Vernetzung, sinkt mit toten Karten und Konflikten, bleibt in 0–100", () => {
+    const tight = scoreGraph(buildSynergyGraph([altar, artist, fodder])).score;
+    const dead = scoreGraph(buildSynergyGraph([altar, artist, fodder, vanilla])).score;
+    const conflict = scoreGraph(buildSynergyGraph([altar, artist, fodder, rip])).score;
+    expect(tight).toBeGreaterThan(80);
+    expect(dead).toBeLessThan(tight);
+    expect(conflict).toBeLessThan(dead);
+    expect(scoreGraph(buildSynergyGraph([vanilla])).score).toBe(0);
+    expect(scoreGraph(buildSynergyGraph([])).score).toBe(0);
+  });
+
+  it("erreicht 100 nur bei dichtem, vollständig verkettetem Deck", () => {
+    const outlets = Array.from({ length: 4 }, (_, i) => ({ ...altar, id: `o${i}`, name: `Altar ${i}` }));
+    const payoffs = Array.from({ length: 4 }, (_, i) => ({ ...artist, id: `p${i}`, name: `Artist ${i}`, oracleText: "Whenever a creature dies, you gain 1 life." }));
+    const bodies = Array.from({ length: 4 }, (_, i) => ({ ...fodder, id: `f${i}`, name: `Futter ${i}`, oracleText: "When this creature dies, draw a card." }));
+    expect(scoreGraph(buildSynergyGraph([...outlets, ...payoffs, ...bodies])).score).toBe(100);
+  });
+
+  it("Farbskala: rot, orange/gelb, grün", () => {
+    expect(scoreColor(29)).toBe("#ff5a5a");
+    expect(scoreColor(30)).toMatch(/^hsl/);
+    expect(scoreColor(69)).toMatch(/^hsl/);
+    expect(scoreColor(70)).toBe("#4ade80");
+  });
+});
+
+describe("Bracket (Stand Dezember 2026)", () => {
+  const evaluate = (cards: SynergyCard[], cedh = false) => evaluateBracket(buildSynergyGraph(cards), { cedh });
+  const named = (...names: string[]) => names.map(name => card(name, "Artifact"));
+
+  it("Game Changer und Fast Mana bestimmen die Stufe", () => {
+    expect(evaluate([vanilla]).bracket).toBe(2);
+    expect(evaluate(named("Rhystic Study")).bracket).toBe(3);
+    expect(evaluate(named("Sol Ring")).bracket).toBe(2);
+    expect(evaluate(named("Mana Vault")).bracket).toBe(4);
+    expect(evaluate(named("Rhystic Study", "Smothering Tithe", "Cyclonic Rift", "Necropotence")).bracket).toBe(4);
+    expect(evaluate(named("Mana Vault", "Chrome Mox", "Mox Diamond", "Mox Opal")).bracket).toBe(5);
+  });
+
+  it("Landverwehrung, Kombos, Extrazüge und cEDH", () => {
+    const denial = evaluate([card("Armageddon", "Sorcery", "Destroy all lands.")]);
+    expect(denial.bracket).toBe(5);
+    expect(denial.reasons[0].cards).toEqual(["Armageddon"]);
+    expect(evaluate(named("Exquisite Blood", "Sanguine Bond")).bracket).toBe(4);
+    const turn = (name: string) => card(name, "Sorcery", "Take an extra turn after this one.");
+    expect(evaluate([turn("A")]).bracket).toBe(2);
+    expect(evaluate([turn("A"), turn("B")]).bracket).toBe(4);
+    expect(evaluate([vanilla], true).bracket).toBe(5);
+  });
+
+  it("nennt den Weg zur nächsten Stufe", () => {
+    expect(evaluate(named("Rhystic Study")).next[0]).toContain("3 weitere Game Changer");
+    expect(evaluate([card("Armageddon", "Sorcery", "Destroy all lands.")]).next).toEqual([]);
+  });
+});
+
+describe("Simulation und Export", () => {
+  const base = [altar, artist, card("Swamp", "Basic Land — Swamp", "", { count: 3 })];
+  const start = simReducer(INITIAL_SIM, { type: "start" });
+  const incoming = { ...fodder, isOwned: false };
+
+  it("fügt hinzu, entfernt, tauscht und macht rückgängig", () => {
+    let state = simReducer(start, { type: "remove", id: "swamp" });
+    state = simReducer(state, { type: "replace", id: altar.id, card: incoming });
+    const cards = applyChanges(base, state.present);
+    expect(cards.find(item => item.id === "swamp")?.count).toBe(2);
+    expect(cards.some(item => item.id === altar.id)).toBe(false);
+    expect(cards.find(item => item.id === fodder.id)).toMatchObject({ isSimulated: true, isOwned: false });
+    expect(diffChanges(base, state.present).swaps).toEqual([{ from: "Ashnod's Altar", to: "Doomed Traveler" }]);
+    state = simReducer(state, { type: "undo" });
+    expect(applyChanges(base, state.present).some(item => item.id === altar.id)).toBe(true);
+    state = simReducer(state, { type: "redo" });
+    expect(applyChanges(base, state.present).some(item => item.id === altar.id)).toBe(false);
+  });
+
+  it("zweimal getauscht ergibt ein Paar; wieder hinzugefügt hebt die Entfernung auf", () => {
+    let state = simReducer(start, { type: "replace", id: altar.id, card: incoming });
+    state = simReducer(state, { type: "replace", id: fodder.id, card: vanilla });
+    expect(diffChanges(base, state.present)).toMatchObject({ swaps: [{ from: "Ashnod's Altar", to: "Grizzly Bears" }], added: [{ name: "Grizzly Bears" }] });
+    state = simReducer(simReducer(start, { type: "remove", id: altar.id }), { type: "add", card: altar });
+    expect(diffChanges(base, state.present)).toEqual({ added: [], removed: [], swaps: [] });
+  });
+
+  it("außerhalb des Modus passiert nichts; Deckänderungen bleiben mit der Simulation vereinbar", () => {
+    expect(simReducer(INITIAL_SIM, { type: "remove", id: altar.id })).toBe(INITIAL_SIM);
+    const state = simReducer(start, { type: "remove", id: altar.id });
+    expect(diffChanges([artist], state.present).removed).toEqual([]);
+  });
+
+  it("exportiert Listen, Tauschpaare, Score- und Bracket-Veränderung", () => {
+    const diff = diffChanges(base, simReducer(start, { type: "replace", id: altar.id, card: incoming }).present);
+    const input = { deckName: "Aristokraten", diff, scoreBefore: 68, scoreAfter: 81, bracketBefore: "Bracket 2 – Battlecruiser", bracketAfter: "Bracket 3 – Clash" };
+    const text = exportDiff(input, "text");
+    expect(text).toContain("Score: 68 → 81 (+13)");
+    expect(text).toContain("Bracket: Bracket 2 – Battlecruiser → Bracket 3 – Clash");
+    expect(text).toContain("+ 1 Doomed Traveler (nicht im Besitz)");
+    expect(text).toContain("− 1 Ashnod's Altar");
+    expect(text).toContain("Ashnod's Altar -> Doomed Traveler");
+    expect(exportDiff(input, "markdown")).toContain("## Hinzugefügt (+)");
+    expect(exportDiff(input, "csv")).toContain('"Tausch","1","Ashnod\'s Altar","Doomed Traveler",""');
+  });
+});
+
+describe("Deck-Übernahme und Starthand", () => {
+  const record = (id: string, name: string, extra: Partial<CardRecord> = {}) =>
+    ({ id, name, set: "x", collectorNumber: "1", lang: "en", foil: false, count: 1, addedAt: 0, updatedAt: 0, manaValue: 1, colors: [], colorIdentity: [], typeLine: "Creature", oracleText: "", ...extra }) as CardRecord;
+  const deck = {
+    id: "d", name: "D", format: "commander", commanderIds: ["c"], sideboard: [], colors: [], createdAt: 0, updatedAt: 0,
+    cards: [{ id: "a1", name: "Rat", count: 1, manaValue: 1, role: "", reason: "", available: 1 }, { id: "a2", name: "Rat", count: 2, manaValue: 1, role: "", reason: "", available: 1 }],
+    sourceCards: [record("c", "Boss"), record("a1", "Rat"), record("a2", "Rat")]
+  } as DeckRecord;
+
+  it("fasst Druckversionen zusammen, markiert Kommandant und Besitz", () => {
+    const cards = synergyCardsFromDeck(deck, [], new Set(["boss"]));
+    expect(cards).toHaveLength(2);
+    expect(cards[0]).toMatchObject({ name: "Boss", isCommander: true, isOwned: true });
+    expect(cards[1]).toMatchObject({ name: "Rat", count: 3, isOwned: false });
+    expect(canAddCopy(cards, cards[1], "commander")).toBe(false);
+  });
+
+  it("zieht 7 Karten ohne Kommandant und nie mehr Exemplare als vorhanden", () => {
+    const cards = [card("Boss", "Creature", "", { isCommander: true }), card("Swamp", "Basic Land", "", { count: 5 }), altar, artist, fodder];
+    const hand = drawHand(cards);
+    expect(hand).toHaveLength(7);
+    expect(hand).not.toContain("boss");
+    expect(hand.filter(id => id === altar.id).length).toBeLessThanOrEqual(1);
+    expect(drawHand([altar])).toEqual([altar.id]);
+  });
+});

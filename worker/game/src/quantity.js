@@ -47,13 +47,19 @@ export function parseQuantity(text, parseSpec) {
     return done({ kind: "greatest", stat: m[1] === "mana value" ? "mv" : m[1], what: m[2].replace(/^other /, "").replace(/s$/, ""), other: m[2].startsWith("other") });
   }
   if (/^the number of differently named lands you control$/.test(t)) return done({ kind: "distinctLands" });
+  if ((m = t.match(/^the number of (nonartifact creatures|permanents?|creatures?) destroyed this way$/))) return done({ kind: "destroyedThisWay", ...(/nonartifact/.test(m[1]) ? { nonartifactCreatures: true } : {}) });
+  if ((m = t.match(/^the number of (creature |land |artifact )?cards? exiled this way$/))) return done({ kind: "exiledThisWay", type: m[1] ? m[1].trim() : null });
+  if (/^the number of opponents who control more creatures than you$/.test(t)) return done({ kind: "oppsMoreCreatures" });
+  if (/^the number of counters among creatures you control$/.test(t)) return done({ kind: "countersAmong" });
+  if (/^the number of other attacking creatures? that shares? a creature type with it$/.test(t)) return done({ kind: "sharesTypeAttacking" });
+  if (/^that card's mana value$/.test(t)) return done({ kind: "discardedStat" });
   if ((m = t.match(/^the number of (players?|opponents?) who lost life this turn$/))) return done({ kind: "playersLostLife", who: m[1].startsWith("opponent") ? "opp" : "any" });
   if (/^the number of colors? among permanents you control$/.test(t)) return done({ kind: "colorsAmong" });
   if (/^the number of attacking creatures(?: you control)?$/.test(t)) return done({ kind: "attacking" });
-  if ((m = t.match(/^the number of (.+?) (you control|your opponents control|on the battlefield|that player controls|target player controls)$/))) {
+  if ((m = t.match(/^the number of (.+?) (you control|your opponents control|on the battlefield|that player controls|target player controls)( that entered (?:the battlefield )?this turn)?$/))) {
     const other = /^other /.test(m[1]);
     const parsed = parseSpec(`target ${singular(m[1].replace(/^other /, ""))}`);
-    const spec = parsed && other ? { ...parsed, another: true } : parsed;
+    const spec = parsed ? { ...parsed, ...(other ? { another: true } : {}), ...(m[3] ? { enteredThisTurn: true } : {}) } : parsed;
     if (!spec) return null;
     return done({ kind: "count", spec, who: { "you control": "you", "your opponents control": "opp", "on the battlefield": "all", "that player controls": "subject", "target player controls": "subject" }[m[2]] });
   }
@@ -105,7 +111,7 @@ export function rewriteEqualTo(sentence) {
   return null;
 }
 
-const COUNT = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+const COUNT = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, thirty: 30 };
 const countOf = word => (/^\d+$/.test(word) ? Number(word) : COUNT[word] ?? null);
 
 /**
@@ -115,7 +121,8 @@ const countOf = word => (/^\d+$/.test(word) ? Number(word) : COUNT[word] ?? null
 export function parseCondition(text, parseSpec) {
   const t = String(text ?? "").toLowerCase().trim();
   let m;
-  if ((m = t.match(/^you control (a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+)(?: or more)? (.+)$/)) && !/^(commander|your commander)$/.test(m[2])) {
+  if (/^you control three or more creatures with different powers$/.test(t)) return { kind: "coven" };
+  if ((m = t.match(/^you control (a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|\d+)(?: or more)? (.+)$/)) && !/^(commander|your commander)$/.test(m[2])) {
     const n = countOf(m[1]);
     const spec = parseSpec(`target ${singular(m[2].replace(/ other than ~$/, ""))}`);
     return n && spec ? { kind: "controls", n, spec, other: / other than ~$/.test(m[2]) } : null;
@@ -136,6 +143,20 @@ export function parseCondition(text, parseSpec) {
   if (/^you have no cards in hand$/.test(t)) return { kind: "emptyHand" };
   if ((m = t.match(/^there are (\w+) or more cards in your graveyard$/))) return countOf(m[1]) ? { kind: "graveyard", n: countOf(m[1]) } : null;
   if ((m = t.match(/^(?:~|it|this spell) was cast from exile$/))) return { kind: "castFromExile" };
+  if ((m = t.match(/^you cast (?:~|it|this spell) during your main phase$/))) return { kind: "castInMain" };
+  if (/^(?:~|it|this spell) was kicked$/.test(t)) return { kind: "kicked" };
+  if (/^a card left your graveyard this turn$/.test(t)) return { kind: "gyLeftThisTurn" };
+  if ((m = t.match(/^an? (non)?([a-z]+) card was (discarded|milled) this way$/))) return { kind: m[3] === "discarded" ? "discardedType" : "milledType", type: m[2], ...(m[1] ? { non: true } : {}) };
+  if (/^its power is less than ~'s power$/.test(t)) return { kind: "subjectPower", op: "lt" };
+  if (/^that player controls more lands than you$/.test(t)) return { kind: "subjectMoreLands" };
+  if (/^it isn't that player's turn$/.test(t)) return { kind: "notSubjectTurn" };
+  if (/^it doesn't have the same name as another creature you control or a creature card in your graveyard$/.test(t)) return { kind: "uniqueName" };
+  if ((m = t.match(/^you put (two|three|\d+) or more \+1\/\+1 counters on creatures this way$/))) return { kind: "countersPlaced", n: /^\d+$/.test(m[1]) ? Number(m[1]) : { two: 2, three: 3 }[m[1]] };
+  if (/^it has greater power than ~$/.test(t)) return { kind: "subjectPower", op: "gt" };
+  if ((m = t.match(/^(?:~|it) has power (\d+) or greater$/)) || (m = t.match(/^~'s power is (\d+) or greater$/))) return { kind: "selfPower", n: Number(m[1]) };
+  if ((m = t.match(/^(?:the exiled card's|its|that card's) mana value is (\d+) or greater$/))) return { kind: "quantityAtLeast", n: Number(m[1]), q: { kind: "stat", ref: "it", stat: "mv" } };
+  if ((m = t.match(/^(?:~|it|she|he) has (one|two|three|four|five|six|seven|eight|nine|ten|\d+) or more ([a-z+/1-]+) counters on (?:it|her|him|~)$/))) return { kind: "selfCounters", counter: m[2], n: /^\d+$/.test(m[1]) ? Number(m[1]) : { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 }[m[1]] };
+  if ((m = t.match(/^the player is your opponent and has (one|two|three|four|five|six|seven|\d+) or more cards in (?:hand|their hand)$/))) return { kind: "subjectOppHand", n: /^\d+$/.test(m[1]) ? Number(m[1]) : { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7 }[m[1]] };
   if ((m = t.match(/^you've cast (two|three|four|\d+) or more (noncreature )?spells this turn$/))) return { kind: "castCount", n: countOf(m[1]), noncreature: Boolean(m[2]) };
   if ((m = t.match(/^an opponent has (\w+) or more cards in their graveyard$/))) return countOf(m[1]) ? { kind: "oppGraveyard", n: countOf(m[1]) } : null;
   if (/^it's your turn$/.test(t)) return { kind: "yourTurn" };
@@ -153,17 +174,36 @@ const KEYWORD_WORDS = ["flying", "haste", "trample", "vigilance", "menace", "lif
 export function parseCopyExceptions(text) {
   const mods = { kws: [], addSubtypes: [] };
   if (!text) return mods;
-  const parts = text.toLowerCase().replace(/\.$/, "").split(/,\s*(?:and\s+)?|\s+and\s+(?=it|its|he|she|they)/).map(part => part.trim()).filter(Boolean);
+  // Pronomen vereinheitlichen („her name“, „he's a …“, „his other types“) und „… and has menace“ als eigenen Teil
+  const normalized = text
+    .toLowerCase()
+    .replace(/\.$/, "")
+    .replace(/\b(?:her|his)\b/g, "its")
+    .replace(/\b(?:she|he)\b/g, "it")
+    .replace(/\b(?:she's|he's)\b/g, "it's")
+    .replace(/(other types) and (?:has|have) /, "$1, it has ");
+  const parts = normalized.split(/,\s*(?:and\s+)?|\s+and\s+(?=it|its|they)/).map(part => part.trim()).filter(Boolean);
   for (const part of parts) {
     let m;
-    if (/^(?:it|he|she|they) (?:isn't|aren't) legendary$/.test(part)) mods.nonlegendary = true;
+    if (/^(?:it|they) (?:isn't|aren't) legendary$/.test(part)) mods.nonlegendary = true;
+    else if (/^its name is ~$/.test(part)) mods.keepName = true;
+    else if ((m = part.match(/^it has "~'s power and toughness are each equal to (.+?)\.?"$/))) {
+      const q = parseQuantity(m[1], () => null);
+      if (!q) return null;
+      mods.dynamicQ = q;
+    }
+    else if ((m = part.match(/^it (?:has|gains) (?:([a-z ]+?) and )?this ability$/)) && (!m[1] || KEYWORD_WORDS.includes(m[1]))) {
+      mods.keepAbility = true;
+      if (m[1]) mods.kws.push(m[1]);
+    } else if (/^it's legendary in addition to its other types$/.test(part)) mods.legendary = true;
     else if ((m = part.match(/^(?:it|they) (?:has|have|gains?) ([a-z ]+)$/)) && KEYWORD_WORDS.includes(m[1])) mods.kws.push(m[1]);
-    else if ((m = part.match(/^(?:it's|they're) (?:a|an) ((?:\d+\/\d+ )?(?:(?:white|blue|black|red|green|colorless) )*(?:[a-z]+ )*?)(?:creature )?in addition to its other types$/))) {
+    else if ((m = part.match(/^(?:it's|they're) (?:a|an) ((?:\d+\/\d+ )?(?:(?:white|blue|black|red|green|colorless|legendary) )*(?:[a-z]+ )*?)(?:creature )?in addition to its other types$/))) {
       const words = m[1].trim().split(/\s+/).filter(Boolean);
       for (const word of words) {
         if (/^\d+\/\d+$/.test(word)) [mods.power, mods.toughness] = word.split("/").map(Number);
         else if (COLOR_WORDS[word]) mods.color = COLOR_WORDS[word];
         else if (word === "artifact") mods.artifact = true;
+        else if (word === "legendary") mods.legendary = true;
         else if (word !== "colorless") mods.addSubtypes.push(word);
       }
     } else if ((m = part.match(/^(?:it's|they're) (?:a|an) (\d+)\/(\d+) ((?:(?:white|blue|black|red|green) )*)([a-z]+)$/))) {

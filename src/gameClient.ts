@@ -54,7 +54,7 @@ export type PlayerCounterKind = "poison" | "energy" | "experience";
 /** Ziel einer Fähigkeit; `optional` („up to …“) darf übersprungen werden, `group`/`max` begrenzen „up to X target …“. */
 export type TargetOption = { kind: string; options: string[]; optional?: boolean; group?: number; max?: number };
 
-export type PayRequirement = { kind: "sacrifice" | "discard" | "life" | "tap" | "removeCounter" | "energy" | "removeAnyCounter"; what?: string; n: number | "X"; options: string[] };
+export type PayRequirement = { kind: "sacrifice" | "discard" | "life" | "tap" | "removeCounter" | "energy" | "removeAnyCounter"; what?: string; n: number | "X"; options: string[]; orLife?: number };
 export type CardAbility = { index: number; text: string; costLabel?: string; ok: boolean; pays?: PayRequirement[]; targets: TargetOption[]; manual: boolean };
 
 export type GameCard = {
@@ -76,6 +76,8 @@ export type GameCard = {
   foretell?: { ok: boolean; cost: string } | null;
   evoke?: { ok: boolean; cost: string } | null;
   overload?: { ok: boolean; cost: string } | null;
+  altLife?: { ok: boolean; life: number } | null;
+  kicker?: { ok: boolean; cost: string; multi?: boolean } | null;
   mutate?: { ok: boolean; cost: string; targets: { id: string; name: string }[] } | null;
   mutated?: number;
   attachedTo?: string | null;
@@ -215,7 +217,7 @@ export type GameAction =
   | { type: "tapMana"; id: string; color?: string }
   | { type: "pool"; color: "W" | "U" | "B" | "R" | "G" | "C"; delta: number }
   | { type: "playLand"; id: string }
-  | { type: "cast"; id: string; x?: number; free?: boolean; targets?: string[]; mode?: number; tap?: string[]; pay?: string[]; evoke?: boolean; overload?: boolean; mutate?: string; over?: boolean; modes?: number[] }
+  | { type: "cast"; id: string; x?: number; free?: boolean; targets?: string[]; mode?: number; tap?: string[]; pay?: string[]; evoke?: boolean; overload?: boolean; altLife?: boolean; kicked?: boolean | number; payLife?: boolean; mutate?: string; over?: boolean; modes?: number[] }
   | { type: "cycle"; id: string; tap?: string[] }
   | { type: "foretell"; id: string; tap?: string[] }
   | { type: "damage"; id: string; delta: number }

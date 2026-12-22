@@ -1,0 +1,100 @@
+.synergy-window { position: fixed; inset: 0; overflow: hidden; background: var(--bg-deep); color: var(--text); }
+.synergy-canvas { position: absolute; inset: 0; outline: none; touch-action: none; }
+.synergy-canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--arcane); }
+.synergy-message { position: absolute; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center; pointer-events: none; }
+
+/* Simulationsmodus: unübersehbar, ohne die Fläche zu verdecken */
+.synergy-window.simulating::after { content: ""; position: absolute; inset: 0; z-index: 5; pointer-events: none; border: 4px solid #d946ef; box-shadow: inset 0 0 60px rgba(217, 70, 239, 0.28); }
+.synergy-banner { position: absolute; z-index: 6; top: 0; left: 50%; transform: translateX(-50%); padding: 9px 26px 10px; border-radius: 0 0 14px 14px; background: #d946ef; color: #fff; font-size: 1.25rem; font-weight: 900; letter-spacing: 0.08em; text-align: center; pointer-events: none; }
+.synergy-banner small { display: block; font-size: 0.76rem; font-weight: 600; letter-spacing: 0; }
+
+/* HUD */
+.synergy-hud { position: absolute; z-index: 6; top: 16px; left: 16px; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 32px); pointer-events: none; }
+.synergy-hud h1 { margin: 0 0 0 6px; max-width: 24vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1rem; font-weight: 600; color: var(--text-soft); }
+.synergy-hud-item { position: relative; display: flex; flex-direction: column; align-items: center; min-width: 92px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-panel); cursor: help; pointer-events: auto; }
+.synergy-hud-item > strong { font-size: 2.3rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.synergy-hud-item > span { margin-top: 5px; font-size: 0.72rem; color: var(--text-soft); white-space: nowrap; }
+.synergy-hud-item em { margin-left: 6px; font-style: normal; font-weight: 700; }
+.synergy-hud-item .up { color: #4ade80; }
+.synergy-hud-item .down { color: #ff7b7b; }
+.synergy-bracket > strong { color: var(--gold-bright); }
+.synergy-popover { position: absolute; top: calc(100% + 8px); left: 0; display: none; width: 340px; max-width: calc(100vw - 32px); max-height: 70vh; overflow: auto; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-panel-solid); box-shadow: var(--shadow-deep); font-size: 0.84rem; cursor: default; }
+/* Brücke zwischen Badge und Panel, damit es beim Hineinfahren offen bleibt */
+.synergy-hud-item:hover::after, .synergy-hud-item:focus::after { content: ""; position: absolute; top: 100%; left: 0; right: 0; height: 9px; }
+.synergy-hud-item:hover .synergy-popover, .synergy-hud-item:focus .synergy-popover { display: block; }
+.synergy-popover h3 { margin: 0 0 8px; font-size: 0.98rem; }
+.synergy-popover h4 { margin: 12px 0 4px; font-size: 0.82rem; color: var(--gold-bright); }
+.synergy-popover ul { margin: 0; padding-left: 18px; }
+.synergy-popover li { margin: 4px 0; }
+.synergy-popover li small { display: block; color: var(--muted); }
+.synergy-popover p { margin: 4px 0; }
+.synergy-popover dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 0; }
+.synergy-popover dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
+.synergy-note { color: var(--muted); font-size: 0.78rem; }
+.synergy-warning { color: #ffb4a8; font-size: 0.8rem; }
+
+.synergy-sim-button { position: absolute; z-index: 6; top: 16px; right: 16px; padding: 12px 20px; border: 1px solid #d946ef; border-radius: 12px; background: rgba(217, 70, 239, 0.16); color: #fbd5ff; font-weight: 700; cursor: pointer; }
+.synergy-sim-button:hover { background: rgba(217, 70, 239, 0.3); }
+.synergy-sim-button[aria-pressed="true"] { background: #a21caf; color: #fff; }
+
+.synergy-legend, .synergy-hand, .synergy-incomplete { position: absolute; z-index: 4; margin: 0; padding: 9px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-panel); font-size: 0.8rem; pointer-events: none; }
+.synergy-legend { left: 16px; bottom: 16px; display: grid; gap: 4px; list-style: none; }
+.synergy-legend i, .synergy-card-meta i { display: inline-block; width: 10px; height: 10px; margin-right: 7px; border-radius: 3px; }
+.synergy-hand { left: 50%; bottom: 16px; transform: translateX(-50%); display: grid; gap: 3px; width: max-content; max-width: min(860px, calc(100% - 32px)); text-align: center; }
+.synergy-incomplete { right: 16px; bottom: 16px; max-width: 280px; color: #ffd7a1; }
+
+/* Kontextmenü */
+.synergy-menu { position: fixed; z-index: 20; width: 264px; max-height: calc(100vh - 16px); overflow: auto; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-panel-solid); box-shadow: var(--shadow-deep); }
+.synergy-menu-title { padding: 7px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.synergy-menu-heading { margin-top: 5px; padding: 7px 10px 3px; border-top: 1px solid var(--border); font-size: 0.7rem; color: var(--muted); }
+.synergy-menu button { display: flex; width: 100%; padding: 7px 10px; border: 0; border-radius: 7px; background: none; color: var(--text); font-size: 0.87rem; text-align: left; cursor: pointer; }
+.synergy-menu button span { width: 20px; flex: none; color: var(--arcane-bright); }
+.synergy-menu button:hover:not(:disabled), .synergy-menu button:focus-visible { background: var(--bg-hover); outline: none; }
+.synergy-menu button:disabled { opacity: 0.4; cursor: default; }
+.synergy-menu .danger-item { color: #ff9c9c; }
+
+/* Tooltip und Details */
+.synergy-tooltip { position: fixed; z-index: 10; width: 314px; padding: 11px 14px; border: 1px solid var(--border); border-radius: 11px; background: var(--bg-panel-solid); box-shadow: var(--shadow); font-size: 0.82rem; pointer-events: none; }
+.synergy-tooltip h3, .synergy-details h3 { margin: 0; font-size: 0.98rem; }
+.synergy-card-meta { margin: 4px 0 6px; color: var(--text-soft); font-size: 0.78rem; }
+.synergy-tooltip ul, .synergy-details ul { margin: 0; padding: 0; list-style: none; }
+.synergy-tooltip li, .synergy-details li { margin: 5px 0; padding-left: 9px; border-left: 3px solid #4ade80; }
+.synergy-window li.edge-loop { border-color: #ffd65c; }
+.synergy-window li.edge-conflict { border-left-style: dashed; border-color: #ff5454; }
+.synergy-details { position: absolute; z-index: 12; top: 0; right: 0; bottom: 0; width: min(360px, 100%); padding: 20px; overflow: auto; border-left: 1px solid var(--border); background: var(--bg-panel-solid); box-shadow: var(--shadow-deep); font-size: 0.86rem; outline: none; }
+.synergy-details img { display: block; width: 190px; margin: 0 auto 14px; border-radius: 10px; }
+.synergy-details h4 { margin: 16px 0 4px; }
+.synergy-details li button { padding: 0; border: 0; background: none; color: var(--text); font-weight: 700; text-align: left; cursor: pointer; }
+.synergy-details li button:hover { text-decoration: underline; }
+.synergy-details li span { display: block; color: var(--text-soft); font-size: 0.8rem; }
+.synergy-close { position: absolute; z-index: 1; top: 10px; right: 10px; width: 36px; height: 36px; border: 0; border-radius: 9px; background: var(--bg-soft); color: var(--text); font-size: 1.3rem; cursor: pointer; }
+
+/* Dialoge */
+.synergy-backdrop { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 16px; background: rgba(3, 6, 12, 0.72); }
+.synergy-dialog { position: relative; width: min(620px, 100%); max-height: calc(100vh - 32px); overflow: auto; padding: 22px; border: 1px solid var(--border); border-radius: 15px; background: var(--bg-panel-solid); outline: none; }
+.synergy-dialog h2 { margin: 0 44px 10px 0; font-size: 1.2rem; }
+.synergy-dialog textarea { width: 100%; resize: vertical; font-family: ui-monospace, monospace; font-size: 0.82rem; }
+.synergy-dialog textarea, .synergy-picker input { box-sizing: border-box; padding: 11px 13px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-deep); color: var(--text); color-scheme: dark; }
+.synergy-tabs { display: flex; gap: 6px; margin: 12px 0 8px; }
+.synergy-tabs button { padding: 7px 14px; border: 1px solid var(--border); border-radius: 8px; background: none; color: var(--text-soft); cursor: pointer; }
+.synergy-tabs button[aria-pressed="true"] { border-color: var(--arcane); background: var(--bg-hover); color: var(--text); }
+.synergy-dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.synergy-dialog-actions > span { flex: 1; }
+.synergy-picker input { width: 100%; }
+.synergy-picker ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; }
+.synergy-picker li button { display: flex; gap: 11px; width: 100%; padding: 7px; border: 1px solid transparent; border-radius: 9px; background: var(--bg-soft); color: var(--text); text-align: left; cursor: pointer; }
+.synergy-picker li button:hover:not(:disabled), .synergy-picker li button:focus-visible { border-color: var(--arcane); }
+.synergy-picker li button:disabled { opacity: 0.45; cursor: not-allowed; }
+.synergy-picker img, .synergy-no-image { width: 46px; height: 64px; flex: none; border-radius: 4px; background: #1b3049; }
+.synergy-picker b, .synergy-picker small { display: block; }
+.synergy-picker small { margin-top: 3px; color: var(--muted); font-size: 0.74rem; }
+.synergy-picker .owned { color: #7ddf9d; }
+.synergy-picker .missing { color: #f0a5fa; }
+
+@media (max-width: 720px) {
+  .synergy-hud { top: 74px; }
+  .synergy-hud h1 { display: none; }
+  .synergy-sim-button { top: auto; right: 12px; bottom: 12px; }
+  .synergy-hand { bottom: 70px; }
+  .synergy-legend { bottom: 70px; left: 12px; }
+}
