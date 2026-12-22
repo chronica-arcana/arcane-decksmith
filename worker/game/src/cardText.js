@@ -463,6 +463,7 @@ function parseSentence(raw, specs) {
     return inner ? [{ type: "payGate", cost: m[2], payer: { k: "subject" }, effects: [{ type: "may", effects: inner }] }] : null;
   }
   if ((m = lower.match(/^you may pay (\{[^}]+\}(?:\{[^}]+\})*)$/))) return [{ type: "mayPay", cost: m[1] }];
+  if ((m = lower.match(/^you may pay (\d+) life$/))) return [{ type: "may", effects: [{ type: "life", who: { k: "you" }, n: -Number(m[1]) }] }];
 
   if ((m = lower.match(/^regenerate (~|target creature)$/))) {
     if (m[1] === "~") return [{ type: "regenerate", self: true }];
@@ -1384,6 +1385,11 @@ function parseSentence(raw, specs) {
     return [{ type: "extraTurn" }];
   }
   if ((m = lower.match(/^add one mana of any color$/))) return [{ type: "manaAny", n: 1 }];
+  if ((m = lower.match(/^add mana of one chosen color (for each|equal to) (.+)$/))) {
+    const q = m[1] === "for each" ? parseForEach(m[2], phrase => parseTargetSpec(phrase)) : parseQuantity(m[2], phrase => parseTargetSpec(phrase));
+    return q ? [{ type: "manaAny", n: q }] : null;
+  }
+  if (lower === "each player other than its controller creates a token that's a copy of it" && specs.length > 0) return [{ type: "copyForOthers", t: specs.length - 1 }];
   if ((m = lower.match(new RegExp(`^discards? ${N} cards?$`)))) return num(m[1]) !== null ? [{ type: "discard", who: { k: "you" }, n: num(m[1]) }] : null;
   if ((m = lower.match(/^put (one|two|three) cards? from your hand on top of your library(?: in any order)?$/))) {
     return [{ type: "putBack", n: num(m[1]) }];
@@ -1764,6 +1770,7 @@ function describeBase(effect) {
     case "discardAny": return "Wirf beliebig viele Karten ab.";
     case "keepN": return `Der Spieler behält bis zu ${effect.n} und opfert den Rest.`;
     case "exileSameNameTokens": return "Auch alle Spielsteine gleichen Namens werden exiliert.";
+    case "copyForOthers": return "Jeder andere Spieler erhält eine Spielstein-Kopie davon.";
     case "becomeCopy": return `Wird ${effect.until === "eot" ? "bis zum Zugende " : ""}zur Kopie${effect.mods?.keepName ? " (Name bleibt)" : ""}.`;
     case "eachMay": return `${effect.who.k === "each" ? "Jeder Spieler" : "Jeder Gegner"} darf: ${effect.effects.map(describeBase).filter(Boolean).join(" ")}`;
     case "forEachMay": return `Wer ${effect.did ? "zugestimmt" : "abgelehnt"} hat: ${effect.effects.map(describeBase).filter(Boolean).join(" ")}`;
@@ -1879,6 +1886,8 @@ function parseEffectText(text) {
   const specs = [];
   const effects = [];
   const unparsed = [];
+  // „Choose a color. Add one mana of that color for each …“ / „… an amount of mana of that color equal to …“: ein Satz
+  text = text.replace(/choose a color\. add (one mana of that color for each|an amount of mana of that color equal to) /i, (all, kind) => `Add mana of one chosen color ${/for each/i.test(kind) ? "for each" : "equal to"} `);
   // Sätze trennen – aber nicht innerhalb von Anführungszeichen (verliehene Fähigkeiten enthalten eigene Punkte)
   const sentences = [];
   let current = "";
@@ -2088,6 +2097,7 @@ function triggerEvent(word, condition) {
   if (/^another creature enters( the battlefield)?$/.test(condition)) return { event: "creatureEnters", scope: { owner: "any", another: true } };
   if (/^~ attacks$/.test(condition)) return { event: "attacks" };
   if (/^~ blocks$/.test(condition)) return { event: "blocks" };
+  if (/^a creature blocks ~$/.test(condition) || /^~ becomes blocked by a creature$/.test(condition)) return { event: "blockedBy" };
   if ((m = condition.match(/^(another|a) creature (you control|an opponent controls) dies$/))) {
     return { event: "creatureDies", scope: { owner: m[2] === "you control" ? "you" : "opp", another: m[1] === "another" } };
   }
@@ -2297,7 +2307,14 @@ export function parseCardText({ name, typeLine, oracleText }) {
     const cycling = line.match(/^(basic land|land|plains|island|swamp|mountain|forest)?cycling (\{[^}]+\}(?:\{[^}]+\})*)$/i);
     if (cycling) result.cycling = { cost: cycling[2], search: cycling[1] ? cycling[1].toLowerCase() : null };
   }
-  const lines = rawLines.filter(line => !/^(basic land|land|plains|island|swamp|mountain|forest)?cycling \{/i.test(line)).map(stripPrefix);
+  const lines = rawLines
+    .filter(line => !/^(basic land|land|plains|island|swamp|mountain|forest)?cycling \{/i.test(line))
+    .map(stripPrefix)
+    // „Artifact creatures you control have menace and "Whenever …"“: Schlüsselwort und verliehene Fähigkeit getrennt
+    .flatMap(line => {
+      const both = line.match(/^((?:other )?[a-z ]+? you control) have ([a-z]+) and (".+")\.?$/i);
+      return both && KEYWORDS.includes(both[2].toLowerCase()) ? [`${both[1]} have ${both[2]}.`, `${both[1]} have ${both[3]}.`] : [line];
+    });
 
   if (types.instant || types.sorcery) {
     // Modale Zauber: „Choose one —“ mit Aufzählung; der Spieler wählt beim Wirken einen Modus.
@@ -2328,9 +2345,16 @@ export function parseCardText({ name, typeLine, oracleText }) {
     }
     const body = [];
     for (const line of lines) {
-      const kickerLine = line.match(/^kicker (\{[^}]+\}(?:\{[^}]+\})*)$/i);
+      const kickerLine = line.match(/^(multi)?kicker (\{[^}]+\}(?:\{[^}]+\})*)$/i);
       if (kickerLine) {
-        result.kicker = kickerLine[1];
+        result.kicker = kickerLine[2];
+        if (kickerLine[1]) result.multikicker = true;
+        continue;
+      }
+      // „As an additional cost to cast this spell, discard a card or pay 3 life.“
+      const discardOrLife = line.match(/^as an additional cost to cast ~, discard a card or pay (\d+) life\.?$/i);
+      if (discardOrLife) {
+        result.additionalCost = [{ kind: "discard", n: 1, orLife: Number(discardOrLife[1]) }];
         continue;
       }
       if (isKeywordLine(line)) continue;
@@ -2607,9 +2631,28 @@ export function parseCardText({ name, typeLine, oracleText }) {
       result.triggers.push({ event: "dies", text: "Persist", effects: [{ type: "undying", kind: "-1/-1" }], specs: [], unparsed: [], summary: "Kam ohne −1/−1-Marker ins Grab: kehrt mit einem −1/−1-Marker zurück." });
       continue;
     }
-    const kickerPerm = line.match(/^kicker (\{[^}]+\}(?:\{[^}]+\})*)$/i);
+    const kickerPerm = line.match(/^(multi)?kicker (\{[^}]+\}(?:\{[^}]+\})*)$/i);
     if (kickerPerm) {
-      result.kicker = kickerPerm[1];
+      result.kicker = kickerPerm[2];
+      if (kickerPerm[1]) result.multikicker = true;
+      continue;
+    }
+    // Squad {2}: beliebig oft zahlen, beim Eintreten so viele Kopien
+    const squad = line.match(/^squad (\{[^}]+\}(?:\{[^}]+\})*)$/i);
+    if (squad) {
+      result.kicker = squad[1];
+      result.multikicker = true;
+      result.squad = true;
+      continue;
+    }
+    if (/^~ enters with a ([a-z]+) counter on it for each time it was kicked\.?$/i.test(line)) {
+      result.entersWithCounters = { n: "Q", kind: line.match(/^~ enters with a ([a-z]+)/i)[1].toLowerCase(), q: { kind: "kickCount" } };
+      continue;
+    }
+    // „Other artifacts you control have ward {2}.“
+    const wardGrant = line.match(/^(other )?(artifacts|creatures|enchantments|permanents) you control have ward (\{[^}]+\}(?:\{[^}]+\})*)\.?$/i);
+    if (wardGrant) {
+      result.wardGrant = { kind: wardGrant[2].toLowerCase().replace(/s$/, ""), other: Boolean(wardGrant[1]), cost: wardGrant[3] };
       continue;
     }
     // „As long as ~ is in your graveyard and you control a Mountain, creatures you control have haste.“

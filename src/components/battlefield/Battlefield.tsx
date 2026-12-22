@@ -244,7 +244,7 @@ export default function Battlefield({
     const card = allCards.get(action.id);
     if (!card) return act(action);
     let cost = "";
-    if (action.type === "cast") cost = (action.altLife ? "" : action.kicked ? `${card.manaCost ?? ""}${card.kicker?.cost ?? ""}` : action.evoke ? card.evoke?.cost ?? "" : action.overload ? card.overload?.cost ?? "" : action.mutate ? card.mutate?.cost ?? "" : card.manaCost ?? "").replace(/\{X\}/gi, () => `{${action.x ?? 0}}`);
+    if (action.type === "cast") cost = (action.altLife ? "" : action.kicked ? `${card.manaCost ?? ""}${(card.kicker?.cost ?? "").repeat(typeof action.kicked === "number" ? action.kicked : 1)}` : action.evoke ? card.evoke?.cost ?? "" : action.overload ? card.overload?.cost ?? "" : action.mutate ? card.mutate?.cost ?? "" : card.manaCost ?? "").replace(/\{X\}/gi, () => `{${action.x ?? 0}}`);
     else if (action.type === "cycle") cost = card.cycle?.cost ?? "";
     else if (action.type === "foretell") cost = "{2}";
     else cost = (card.abilities?.find(ability => ability.index === action.index)?.costLabel ?? "").replace(/\{T\}/g, "");
@@ -336,11 +336,29 @@ export default function Battlefield({
       if (zone === "hand" && card.kicker) {
         const kickCard = card;
         items.push({
-          label: `Mit Kicker ${card.kicker.cost} wirken`,
+          label: card.kicker.multi ? `Mit Multikicker ${card.kicker.cost} wirken …` : `Mit Kicker ${card.kicker.cost} wirken`,
           disabled: !card.kicker.ok,
           onClick: () => {
-            const flow = withPays(kickCard.play?.targets ?? [], kickCard.play?.pays, (targets, pay) => ({ type: "cast", id: kickCard.id, kicked: true, ...(targets.length ? { targets } : {}), ...(pay.length ? { pay } : {}) }));
+            let kicked: boolean | number = true;
+            if (kickCard.kicker?.multi) {
+              const count = Number(window.prompt(`Wie oft ${kickCard.kicker.cost} zusätzlich zahlen?`, "1"));
+              if (!Number.isInteger(count) || count < 1) return;
+              kicked = count;
+            }
+            const flow = withPays(kickCard.play?.targets ?? [], kickCard.play?.pays, (targets, pay) => ({ type: "cast", id: kickCard.id, kicked, ...(targets.length ? { targets } : {}), ...(pay.length ? { pay } : {}) }));
             startTargeting(kickCard.name ?? "", flow.specs, flow.run);
+          }
+        });
+      }
+      const orLife = card.play?.pays?.find(item => item.orLife)?.orLife;
+      if (zone === "hand" && orLife) {
+        const lifeCard = card;
+        items.push({
+          label: `Wirken (${orLife} Leben statt Abwerfen)`,
+          disabled: !card.play?.ok,
+          onClick: () => {
+            const flow = withPays(lifeCard.play?.targets ?? [], lifeCard.play?.pays?.filter(item => !item.orLife), (targets, pay) => ({ type: "cast", id: lifeCard.id, payLife: true, ...(targets.length ? { targets } : {}), ...(pay.length ? { pay } : {}) }));
+            startTargeting(lifeCard.name ?? "", flow.specs, flow.run);
           }
         });
       }

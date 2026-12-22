@@ -304,6 +304,13 @@ const LIB = [
   ["archive", "Doppelarchiv", "Legendary Artifact", "{G}", 2, {}, "If you would draw a card except the first one you draw in each of your draw steps, draw two cards instead."],
   ["drawone", "Einzelzug", "Sorcery", "{G}", 2, {}, "Draw a card."],
   ["legions", "Aschenlegion", "Sorcery", "{G}", 2, {}, "Exile target nonland permanent an opponent controls and all tokens that player controls with the same name as that permanent."],
+  ["chalice", "Überlaufkelch", "Artifact", "{G}", 2, {}, "Multikicker {1} (You may pay an additional {1} any number of times as you cast this spell.)\nThis artifact enters with a charge counter on it for each time it was kicked.\n{T}: Choose a color. Add one mana of that color for each charge counter on this artifact."],
+  ["squad", "Enterkommando", "Creature — Klingon Warrior", "{G}", 2, { power: "1", toughness: "1" }, "Squad {1} (As an additional cost to cast this spell, you may pay {1} any number of times. When this creature enters, create that many tokens that are copies of it.)"],
+  ["bitter", "Bittersieg", "Instant", "{G}", 2, {}, "As an additional cost to cast this spell, discard a card or pay 3 life.\nDestroy target creature or planeswalker."],
+  ["fractured", "Zerrbild", "Sorcery", "{G}", 2, {}, "Exile target nonland permanent. Each player other than its controller creates a token that's a copy of it."],
+  ["bronze", "Bronzewächter", "Artifact Creature — Golem", "{G}", 2, { power: "1", toughness: "4" }, "Other artifacts you control have ward {2}."],
+  ["integrant", "Extraktor", "Artifact Creature — Borg", "{G}", 2, { power: "3", toughness: "3" }, "Artifact creatures you control have menace and \"Whenever a creature blocks this creature, that creature gets -1/-1 until end of turn.\""],
+  ["hivemind", "Schwarmprozessor", "Artifact Creature — Borg", "{G}", 2, { power: "1", toughness: "1" }, "Artifact creatures you control have \"Whenever this creature deals combat damage to a player, you may pay 1 life. If you do, draw a card.\""],
 ];
 const facts = new Map();
 
@@ -4254,3 +4261,97 @@ describe("Fokus-Paket I", () => {
     expect(game.players.u1.battlefield).not.toContain(token);
   });
 });
+
+describe("Fokus-Paket J", () => {
+  const settle = (game, random) => {
+    for (let i = 0; i < 8 && (game.stack.length > 0 || game.triggerQueue?.length > 0); i += 1) act(game, game.priority, { type: "pass" }, random);
+  };
+
+  it("Multikicker: Ladungsmarker je Kick, Mana einer gewählten Farbe je Marker", () => {
+    const { game, random } = started();
+    const chalice = put(game, "u0", "Überlaufkelch", "hand", { only: "library" });
+    forest(game, "u0", 3);
+    expect(view(game, "u0").players[0].hand.find(c => c.id === chalice).kicker).toMatchObject({ cost: "{1}", multi: true });
+    expect(act(game, "u0", { type: "cast", id: chalice, kicked: 2 }, random).error ?? "ok").toBe("ok");
+    settle(game, random);
+    expect(game.cards[chalice].counters.charge).toBe(2);
+    game.cards[chalice].sick = false;
+    expect(act(game, "u0", { type: "activate", id: chalice, index: 0 }, random).error ?? "ok").toBe("ok");
+    for (let i = 0; i < 4 && !game.choice && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.choice?.options).toContain("color:R");
+    act(game, "u0", { type: "choose", ids: ["color:R"] }, random);
+    expect(game.players.u0.pool.R).toBe(2);
+  });
+
+  it("Squad erzeugt Kopien, Bitter Triumph mit Leben statt Abwerfen, Fractured Identity", () => {
+    const { game, random } = started();
+    const squad = put(game, "u0", "Enterkommando", "hand", { only: "library" });
+    forest(game, "u0", 3);
+    expect(act(game, "u0", { type: "cast", id: squad, kicked: 2 }, random).error ?? "ok").toBe("ok");
+    settle(game, random);
+    expect(game.players.u0.battlefield.filter(id => _internals.defOf(game, game.cards[id]).name === "Enterkommando").length).toBe(3);
+
+    const foe = put(game, "u1", "Bär", "battlefield");
+    const bitter = put(game, "u0", "Bittersieg", "hand", { only: "library" });
+    game.players.u0.hand = [bitter];
+    forest(game, "u0", 1);
+    expect(view(game, "u0").players[0].hand.find(c => c.id === bitter).play.ok).toBe(true); // keine Handkarte zum Abwerfen, aber Leben
+    const life = game.players.u0.life;
+    expect(act(game, "u0", { type: "cast", id: bitter, payLife: true, targets: [foe] }, random).error ?? "ok").toBe("ok");
+    expect(game.players.u0.life).toBe(life - 3);
+    settle(game, random);
+    expect(game.players.u1.graveyard).toContain(foe);
+
+    const altar = put(game, "u1", "Altar", "battlefield");
+    const fractured = put(game, "u0", "Zerrbild", "hand", { only: "library" });
+    forest(game, "u0", 1);
+    expect(act(game, "u0", { type: "cast", id: fractured, targets: [altar] }, random).error ?? "ok").toBe("ok");
+    settle(game, random);
+    expect(game.players.u1.exile).toContain(altar);
+    expect(game.players.u0.battlefield.some(id => game.cards[id].token && _internals.defOf(game, game.cards[id]).name === "Altar")).toBe(true);
+  });
+
+  it("„Other artifacts you control have ward {2}“ verteuert gegnerische Ziele", () => {
+    const { game, random } = started();
+    put(game, "u1", "Bronzewächter", "battlefield");
+    const altar = put(game, "u1", "Altar", "battlefield");
+    const fractured = put(game, "u0", "Zerrbild", "hand", { only: "library" });
+    forest(game, "u0", 1);
+    expect(act(game, "u0", { type: "cast", id: fractured, targets: [altar] }, random).error).toMatch(/Ward/);
+    forest(game, "u0", 2);
+    expect(act(game, "u0", { type: "cast", id: fractured, targets: [altar] }, random).error ?? "ok").toBe("ok");
+  });
+});
+
+describe("Fokus-Paket J: verliehene Auslöser an Artefaktkreaturen", () => {
+  it("Extraction Integrant: Drohung und −1/−1 für jeden Blocker", () => {
+    const { game, random } = started();
+    const borg = put(game, "u0", "Extraktor", "battlefield");
+    const b1 = put(game, "u1", "Bär", "battlefield");
+    const b2 = put(game, "u1", "Bär", "battlefield");
+    toAttackers(game, random);
+    act(game, "u0", { type: "declareAttackers", attackers: [{ id: borg }] }, random);
+    expect(act(game, "u1", { type: "declareBlockers", blocks: [{ blocker: b1, attacker: borg }] }, random).error).toMatch(/Drohung/);
+    expect(act(game, "u1", { type: "declareBlockers", blocks: [{ blocker: b1, attacker: borg }, { blocker: b2, attacker: borg }] }, random).ok).toBe(true);
+    for (let i = 0; i < 6 && game.stack.length > 0; i += 1) act(game, game.priority, { type: "pass" }, random);
+    expect(game.cards[b1].tt).toBe(-1);
+    expect(game.cards[b2].tt).toBe(-1);
+  });
+
+  it("Hive Mind Coprocessor: 1 Leben zahlen, Karte ziehen", () => {
+    const { game, random } = started();
+    const borg = put(game, "u0", "Schwarmprozessor", "battlefield");
+    toAttackers(game, random);
+    act(game, "u0", { type: "declareAttackers", attackers: [{ id: borg }] }, random);
+    act(game, "u1", { type: "declareBlockers", blocks: [] }, random);
+    const hand = game.players.u0.hand.length;
+    const life = game.players.u0.life;
+    for (let i = 0; i < 10 && (game.turn.phase !== "main2" || game.stack.length > 0 || game.choice); i += 1) {
+      if (game.choice) act(game, game.choice.userId, { type: "choose", ids: ["yes"] }, random);
+      else act(game, game.priority, { type: "pass" }, random);
+    }
+    expect(game.players.u0.life).toBe(life - 1);
+    expect(game.players.u0.hand.length).toBe(hand + 1);
+  });
+});
+
