@@ -10,11 +10,10 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { parseCardText } from "../src/cardText.js";
+import { gapsOf } from "../src/automationGaps.js";
 
 const PRIORITY_SETS = ["FIC", "TRC", "FRC", "TMC", "DRC", "ECC", "C20", "MIC", "VOC", "ONC", "LCC", "TDC", "EOC"];
 const FOCUS_SETS = ["FIC", "TRC"];
-const KEYWORD_NOTE = /^(Flying|Vigilance|Reach|Haste|Trample|Deathtouch|Lifelink|Menace|Flash|Hexproof|Defender|Indestructible|First strike|Double strike)/i;
 
 const args = process.argv.slice(2);
 const cache = args[0];
@@ -25,17 +24,6 @@ if (!cache) {
 const option = name => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
 
 const deckList = JSON.parse(fs.readFileSync(path.join(cache, "DeckList.json"), "utf8")).data.filter(deck => deck.type === "Commander Deck" && !/Collector/.test(deck.name));
-
-export function gapsOf(card) {
-  const rules = parseCardText({ name: card.name, typeLine: card.type, oracleText: card.text ?? "" });
-  return [
-    ...(rules.spell?.unparsed ?? []),
-    ...(rules.spell?.modes?.flatMap(mode => mode.unparsed) ?? []),
-    ...rules.triggers.flatMap(trigger => trigger.unparsed),
-    ...rules.activated.flatMap(ability => ability.unparsed),
-    ...rules.notes.filter(note => !KEYWORD_NOTE.test(note))
-  ];
-}
 
 function measure(codes) {
   const cards = new Map();

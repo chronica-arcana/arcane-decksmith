@@ -111,6 +111,11 @@ export default function PlayerZone({ player }: { player: GamePlayer }) {
         </>
       )}
       {player.battlefield.length === 0 && <span className="muted field-empty">Keine Karten im Spiel.</span>}
+      {(player.phased?.length ?? 0) > 0 && (
+        <p className="phased-note" title="Diese Karten zählen nicht mit und kommen zu Beginn des nächsten Zuges ihres Spielers zurück.">
+          Ausgephast: {player.phased!.map(card => card.name ?? "verdeckte Karte").join(", ")}
+        </p>
+      )}
     </div>
   );
   const dock = (

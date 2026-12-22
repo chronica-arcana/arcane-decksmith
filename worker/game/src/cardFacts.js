@@ -9,7 +9,8 @@ const COLOR_LETTERS = new Set(MANA_COLORS);
 export const KEYWORDS = [
   "flying", "reach", "first strike", "double strike", "deathtouch", "lifelink", "trample", "vigilance",
   "haste", "menace", "defender", "indestructible", "flash", "hexproof", "shroud",
-  "fear", "intimidate", "skulk", "infect", "wither", "prowess", "plainswalk", "islandwalk", "swampwalk", "mountainwalk", "forestwalk", "nonbasic landwalk", "melee"
+  "fear", "intimidate", "skulk", "infect", "wither", "prowess", "plainswalk", "islandwalk", "swampwalk", "mountainwalk", "forestwalk", "nonbasic landwalk", "melee",
+  "shadow", "horsemanship"
 ];
 
 const BASIC_LAND_COLORS = { plains: "W", island: "U", swamp: "B", mountain: "R", forest: "G", wastes: "C" };
@@ -88,7 +89,7 @@ export function manaSourceOf({ typeLine, oracleText, produced } = {}) {
     const colors = [...String(typeLine).matchAll(/\b(Plains|Island|Swamp|Mountain|Forest|Wastes)\b/gi)].map(m => BASIC_LAND_COLORS[m[1].toLowerCase()]);
     if (colors.length > 0) return [new Set([colors[0]])];
   }
-  const match = String(oracleText ?? "").split("//")[0].match(/(?:^|\n)\{T\}: Add ([^.\n]+)/);
+  const match = String(oracleText ?? "").split("//")[0].match(/(?:^|\n)(?:[A-Z][^\n:{]{0,40} — )?\{T\}: Add ([^.\n]+)/);
   if (match) {
     const clause = match[1];
     if (/any color|any type/i.test(clause)) return [new Set(["W", "U", "B", "R", "G"])];

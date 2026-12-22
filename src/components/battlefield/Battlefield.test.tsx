@@ -41,6 +41,12 @@ const setup = (game: GameView, props: Partial<Parameters<typeof Battlefield>[0]>
 const handArea = () => screen.getByLabelText("Deine Hand");
 
 describe("Spielraum", () => {
+  it("nennt ausgephaste Karten beim jeweiligen Spieler", () => {
+    setup(view({}, {}, { phased: [creature("p1", "Bär", "they")] }));
+    expect(within(screen.getByLabelText("Platz von Gegner")).getByText("Ausgephast: Bär")).toBeTruthy();
+    expect(within(screen.getByLabelText("Platz von Ich")).queryByText(/Ausgephast/)).toBeNull();
+  });
+
   it("ist ein Vollbild-Raum mit Knopf zum Verlassen, Chat und Verlauf nur auf Wunsch in der Seitenleiste", () => {
     const onSend = vi.fn();
     const { onLeave } = setup(view(), { chat: { lines: [{ id: 1, text: "Ana: hi" }], onSend, connected: true } });
@@ -150,6 +156,15 @@ describe("Spielraum", () => {
     fireEvent.change(screen.getByLabelText("Wert für X"), { target: { value: "3" } });
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Wirken" }));
     expect(send).toHaveBeenCalledWith({ type: "cast", id: "z2", x: 3 });
+  });
+
+  it("Fähigkeit mit X in den Kosten fragt nach X", () => {
+    const vault = card("tv", "Schatzkammer", { kind: "land", abilities: [{ index: 0, text: "Erzeugt X Schätze", costLabel: "{T}, {X}{X}", ok: true, targets: [], manual: false }] });
+    const { send } = setup(view({}, { battlefield: [vault] }));
+    fireEvent.click(screen.getByRole("button", { name: "Schatzkammer" }));
+    fireEvent.change(screen.getByLabelText("Wert für X"), { target: { value: "2" } });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Aktivieren" }));
+    expect(send).toHaveBeenCalledWith({ type: "activate", id: "tv", index: 0, x: 2 });
   });
 
   it("Ziehen auf den Tisch spielt nur, was die Regeln erlauben", () => {

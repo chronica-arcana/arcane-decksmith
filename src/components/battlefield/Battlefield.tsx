@@ -70,7 +70,7 @@ export default function Battlefield({
   // Die Auswahl gilt nur für diesen Zug und bleibt stehen, bis der Server den Block angenommen hat (bei Ablehnung geht sie nicht verloren).
   const setBlocks = (update: (current: Record<string, string>) => Record<string, string>) =>
     setBlockState(current => ({ turn: game.turn.number, map: update(current.turn === game.turn.number ? current.map : {}) }));
-  const [castX, setCastX] = useState<{ id: string; name: string; value: number } | null>(null);
+  const [castX, setCastX] = useState<{ id: string; name: string; value: number; ability?: number } | null>(null);
   const [drawer, setDrawer] = useState<"chat" | "log" | null>(null);
   const [lifeOpen, setLifeOpen] = useState(false);
   const [dropKey, setDropKey] = useState<string | null>(null);
@@ -247,7 +247,7 @@ export default function Battlefield({
     if (action.type === "cast") cost = (action.altLife ? "" : action.kicked ? `${card.manaCost ?? ""}${(card.kicker?.cost ?? "").repeat(typeof action.kicked === "number" ? action.kicked : 1)}` : action.evoke ? card.evoke?.cost ?? "" : action.overload ? card.overload?.cost ?? "" : action.mutate ? card.mutate?.cost ?? "" : card.manaCost ?? "").replace(/\{X\}/gi, () => `{${action.x ?? 0}}`);
     else if (action.type === "cycle") cost = card.cycle?.cost ?? "";
     else if (action.type === "foretell") cost = "{2}";
-    else cost = (card.abilities?.find(ability => ability.index === action.index)?.costLabel ?? "").replace(/\{T\}/g, "");
+    else cost = (card.abilities?.find(ability => ability.index === action.index)?.costLabel ?? "").replace(/\{T\}/g, "").replace(/\{X\}/gi, () => `{${action.x ?? 0}}`);
     const sources = me.battlefield.filter(item => item.mana && !item.tapped && !item.sick && item.id !== (action.type === "activate" ? action.id : ""));
     if (!/\{[^}]+\}/.test(cost) || sources.length === 0) return act(action);
     setPayPick({ action, name: card.name ?? "Karte", cost });
@@ -271,11 +271,13 @@ export default function Battlefield({
     }));
     startTargeting(card.name ?? "Zauber", flow.specs, flow.run);
   };
-  const startActivate = (card: GameCard, ability: CardAbility) => {
+  const startActivate = (card: GameCard, ability: CardAbility, x?: number) => {
+    if (x === undefined && /\{X\}/i.test(ability.costLabel ?? "")) return setCastX({ id: card.id, name: card.name ?? "", value: 0, ability: ability.index });
     const flow = withPays(ability.targets, ability.pays, (targets, pay) => ({
       type: "activate",
       id: card.id,
       index: ability.index,
+      ...(x !== undefined ? { x } : {}),
       ...(targets.length > 0 ? { targets } : {}),
       ...(pay.length > 0 ? { pay } : {})
     }));
@@ -854,10 +856,12 @@ export default function Battlefield({
                     onClick={() => {
                       const card = allCards.get(castX.id);
                       setCastX(null);
-                      if (card) startCast(card, castX.value);
+                      const ability = card?.abilities?.find(item => item.index === castX.ability);
+                      if (card && ability) startActivate(card, ability, castX.value);
+                      else if (card && castX.ability === undefined) startCast(card, castX.value);
                     }}
                   >
-                    Wirken
+                    {castX.ability === undefined ? "Wirken" : "Aktivieren"}
                   </button>
                   <button type="button" className="secondary" onClick={() => setCastX(null)}>Abbrechen</button>
                 </div>

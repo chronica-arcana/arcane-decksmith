@@ -8,7 +8,7 @@
  */
 import { _internals, gameView } from "./gameLogic.js";
 
-const { defOf, powerOf, toughnessOf, hasKeyword, cannotBlockReason, attackTargetOwner } = _internals;
+const { defOf, powerOf, toughnessOf, hasKeyword, cannotBlockReason, attackTargetOwner, attackNeedsMet } = _internals;
 
 export const BOT_PREFIX = "bot-";
 export const isBotId = userId => typeof userId === "string" && userId.startsWith(BOT_PREFIX);
@@ -133,7 +133,7 @@ function declareAttackers(game, botId) {
     .map(id => game.cards[id])
     .filter(card => {
       const def = defOf(game, card);
-      return def.types.creature && !card.tapped && !card.faceDown && !hasKeyword(game, card, "defender") && !hasKeyword(game, card, "cant-attack") && !(card.sinceSeq > me.turnStartSeq && !hasKeyword(game, card, "haste"));
+      return def.types.creature && !card.tapped && !card.faceDown && !hasKeyword(game, card, "defender") && !hasKeyword(game, card, "cant-attack") && attackNeedsMet(game, card, target) && !((card.counters?.vow ?? 0) > 0 && card.vowTo?.includes(target)) && !(card.sinceSeq > me.turnStartSeq && !hasKeyword(game, card, "haste"));
     });
   const totalPower = ready.reduce((sum, card) => sum + powerOf(game, card), 0);
   const lethal = foes.length === 0 ? totalPower >= game.players[target].life : false;
@@ -309,7 +309,7 @@ function mainPhaseAction(game, botId) {
   for (const card of me.battlefield) {
     const def = defOf(game, game.cards[card.id]);
     for (const ability of card.abilities ?? []) {
-      if (!ability.ok || ability.manual) continue;
+      if (!ability.ok || ability.manual || /\{X\}/i.test(ability.costLabel ?? "")) continue; // wie bei X-Zaubern: X wählt der Bot nicht
       const rules = def.rules.activated[ability.index];
       if (rules.cost.sacrifice || rules.cost.extra) continue;
       if (rules.effects.some(effect => effect.type === "attach") && card.attachedTo && game.cards[card.attachedTo]?.owner === botId) continue;

@@ -43,6 +43,10 @@
 .synergy-hand { left: 50%; bottom: 16px; transform: translateX(-50%); display: grid; gap: 3px; width: max-content; max-width: min(860px, calc(100% - 32px)); text-align: center; }
 .synergy-incomplete { right: 16px; bottom: 16px; max-width: 280px; color: #ffd7a1; }
 
+/* Aktive Filter: immer sichtbar und mit einem Klick aufzuheben */
+.synergy-filter { position: absolute; z-index: 4; top: 112px; left: 16px; display: flex; align-items: center; gap: 12px; max-width: calc(100% - 32px); padding: 7px 8px 7px 14px; border: 1px solid var(--arcane); border-radius: 10px; background: var(--bg-panel); font-size: 0.84rem; }
+.synergy-filter button { flex: none; padding: 6px 12px; border: 0; border-radius: 7px; background: var(--bg-hover); color: var(--arcane-bright); font-weight: 600; cursor: pointer; }
+
 /* Kontextmenü */
 .synergy-menu { position: fixed; z-index: 20; width: 264px; max-height: calc(100vh - 16px); overflow: auto; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-panel-solid); box-shadow: var(--shadow-deep); }
 .synergy-menu-title { padding: 7px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
@@ -94,6 +98,7 @@
 @media (max-width: 720px) {
   .synergy-hud { top: 74px; }
   .synergy-hud h1 { display: none; }
+  .synergy-filter { top: 170px; }
   .synergy-sim-button { top: auto; right: 12px; bottom: 12px; }
   .synergy-hand { bottom: 70px; }
   .synergy-legend { bottom: 70px; left: 12px; }

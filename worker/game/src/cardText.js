@@ -7,8 +7,11 @@
  * Alles, was nicht eindeutig verstanden wird (Bedingungen, „für jedes“, X, Modi, Dauereffekte …), landet in `unparsed`
  * bzw. `notes`. Der Spielkern öffnet dafür ein manuelles Fenster, statt etwas Falsches zu automatisieren.
  */
+import { parseManaLine } from "./manaText.js";
+import { SUBTYPES } from "./subtypes.js";
 import { KEYWORDS, parseManaCost, typesOf } from "./cardFacts.js";
-import { attachQuantity, parseCondition, parseCopyExceptions, parseForEach, parseQuantity, rewriteEqualTo, singular, usesX } from "./quantity.js";
+import { commonEvent, commonLine, commonSentence, expandKeywords } from "./commonText.js";
+import { attachQuantity, bindX, parseCondition, parseCopyExceptions, parseForEach, parseQuantity, rewriteEqualTo, singular, unboundX, usesX } from "./quantity.js";
 
 const WORDS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20 };
 const N = "(a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|\\d+|x)";
@@ -84,6 +87,7 @@ const TARGET_KINDS = [
   [/^target permanent$/, "permanent"],
   [/^(any target|target creature or player|target creature, planeswalker, or player)$/, "any"],
   [/^target player or planeswalker$/, "playerOrPlaneswalker"],
+  [/^target opponent or planeswalker$/, "opponentOrPlaneswalker"],
   [/^target player$/, "player"],
   [/^target opponent$/, "opponent"],
   [/^target spell$/, "spell"],
@@ -121,6 +125,13 @@ function parseTargetSpec(phrase) {
   }
   // „creature you control with flying“ → „creature with flying you control“ (Kontrolleur steht dann hinten)
   if ((c = rest.match(/^(.+?) (you control|an opponent controls|you don't control) ((?:with|without) .+)$/))) rest = `${c[1]} ${c[3]} ${c[2]}`;
+  if ((c = rest.match(/^(.+) defending player controls( with power less than ~'s power)?$/))) {
+    rest = c[1];
+    spec.ctrl = "opp";
+    spec.defending = true;
+    if (c[2]) spec.weakerThanSource = true;
+  }
+  if ((c = rest.match(/^artifact, enchantment, or tapped creature an opponent controls$/))) return { kind: "permanent", anyTypes: ["artifact", "enchantment", "creature"], creatureTapped: true, ctrl: "opp", ...spec };
   if ((c = rest.match(/^(.+) that entered (?:the battlefield )?this turn$/))) {
     rest = c[1];
     spec.enteredThisTurn = true;
@@ -164,6 +175,14 @@ function parseTargetSpec(phrase) {
       else out.nonTypes = [...(out.nonTypes ?? []), word.slice(3)];
     }
     return out;
+  }
+  if ((c = rest.match(/^(?:attacking or blocking|blocking or attacking) (.+)$/))) {
+    rest = c[1];
+    spec.inCombat = true;
+  }
+  if ((c = rest.match(/^(.+) that was dealt damage this turn$/))) {
+    rest = c[1];
+    spec.damaged = true;
   }
   let words = rest.split(" ");
   // Eigenschaftswörter vor einem Untertyp („nontoken Vampire“, „legendary Dragon“, „white Soldier“)
@@ -209,6 +228,8 @@ function parseTargetSpec(phrase) {
     else if (COLOR_LETTERS[word]) spec.colors = [...(spec.colors ?? []), COLOR_LETTERS[word]];
     else if ((c = word.match(/^non(white|blue|black|red|green)$/))) spec.nonColors = [...(spec.nonColors ?? []), COLOR_LETTERS[c[1]]];
     else if ((c = word.match(/^non(artifact|land|creature|enchantment|planeswalker)$/))) spec.nonTypes = [...(spec.nonTypes ?? []), c[1]];
+    else if (/^non-[a-z]+$/.test(word) && SUBTYPES.has(word.slice(4))) spec.nonSubtypes = [...(spec.nonSubtypes ?? []), word.slice(4)];
+    else if (words.join(" ") === "creature" && SUBTYPES.has(word)) spec.subtypes = [word];
     else if (["artifact", "enchantment", "land"].includes(word)) spec.types = [...(spec.types ?? []), word];
     else return null;
   }
@@ -223,6 +244,7 @@ const MAX_X_TARGETS = 5; // „up to X target …“: so viele optionale Ziele w
 function shiftEffectTargets(effect, base) {
   if (base === 0) return effect;
   const out = { ...effect };
+  if (out.type === "withCard") return out; // eigene Zielliste
   if (typeof out.t === "number") out.t += base;
   if (out.to?.t !== undefined) out.to = { ...out.to, t: out.to.t + base };
   if (Array.isArray(out.effects)) out.effects = out.effects.map(item => shiftEffectTargets(item, base));
@@ -282,6 +304,13 @@ function addTarget(specs, phrase) {
     const filter = parseCardFilter(`${gy[1]}${gy[2] ?? ""}`);
     if (filter) spec = { kind: "gyFilter", zone: gy[3] === "your" ? "you" : gy[3] === "a" ? "any" : "opp", filter };
   }
+  // „target blue spell“, „target enchantment, instant, or sorcery spell“, „target spell with mana value 1“, „target spell you don't control“
+  const spell = !spec ? String(phrase).toLowerCase().match(/^target ((?:.+ )?spell(?: with .+?)?)( you control| you don't control| an opponent controls)?$/) : null;
+  if (spell) {
+    const plain = spell[1] === "spell";
+    const filter = plain ? null : genericCastEvent(`you cast ${spell[1]}`)?.castFilter;
+    if (filter || plain) spec = { kind: "spell", ...(filter ? { filter } : {}), ...(spell[2] ? { ctrl: spell[2] === " you control" ? "you" : "opp" } : {}) };
+  }
   if (!spec) return null;
   specs.push(spec);
   return specs.length - 1;
@@ -306,14 +335,266 @@ function parseWho(text, specs) {
 // ---------------------------------------------------------------------------
 const TYPE_WORDS = "(creature|land|artifact|enchantment|planeswalker|instant|sorcery|basic land|card)";
 
+/** Sätze rund um „aufgedeckt/exiliert/gemahlt auf diese Weise“ und ähnliche feste Folgen (Paket L). */
+function parseRevealSentence(s, lower, specs) {
+  let m;
+  const inner = (text, own = specs) => {
+    const mark = own.length;
+    const out = parseSentence(text, own);
+    if (!out) own.length = mark;
+    return out;
+  };
+  const quantity = text => parseQuantity(text, phrase => parseTargetSpec(phrase));
+  if (lower === "then shuffle") return [{ type: "shuffleLib" }];
+  if (lower === "each player reveals the top card of their library, then draws a card") return [{ type: "parley" }];
+  if (lower === "for each nonland card revealed this way, put a +1/+1 counter on ~") return [{ type: "counters", n: 1, kind: "+1/+1", self: true, perQ: { kind: "revealed", nonland: true } }];
+  if (lower === "~ deals x damage to a random opponent") return [{ type: "damage", n: "X", to: { k: "randomOpp" } }];
+  if ((m = s.match(/^if an? (artifact|creature|land|enchantment) card is revealed this way, (.+)$/i))) {
+    const effects = inner(m[2]);
+    return effects ? [{ type: "ifCond", cond: { kind: "revealedType", type: m[1].toLowerCase() }, effects }] : null;
+  }
+  if ((m = s.match(/^if you don't draw a card this way, (.+)$/i))) {
+    const effects = inner(m[1]);
+    return effects ? [{ type: "ifCond", cond: { kind: "notDrewThisWay" }, effects }] : null;
+  }
+  if ((m = s.match(/^if that card is still on top of your library, (.+)$/i))) {
+    const effects = inner(m[1]);
+    return effects ? [{ type: "ifCond", cond: { kind: "revealedOnTop" }, effects }] : null;
+  }
+  if ((m = lower.match(/^you may cast that card without paying its mana cost if that spell's mana value is equal to or less than (.+)$/))) {
+    const q = quantity(m[1]);
+    return q ? [{ type: "castTop", q }] : null;
+  }
+  if ((m = lower.match(/^(target opponent) exiles cards from the top of their library until they exile an instant, sorcery, or creature card$/))) {
+    const t = addTarget(specs, m[1]);
+    return [{ type: "digEach", who: { k: "target", t }, what: "instant|sorcery|creature", exile: true, last: true }];
+  }
+  if (/^if you cast a creature spell this way, it gains haste and "at the beginning of the end step, sacrifice (?:~|this creature)\.?"$/.test(lower)) return [{ type: "freeCastRider" }];
+  if ((m = lower.match(/^(target opponent) exiles the top x cards of their library$/))) return [{ type: "exileTopOf", t: addTarget(specs, m[1]), n: "X" }];
+  if (lower === "you may cast an instant or sorcery spell from among them without paying its mana cost") return [{ type: "castAmong", what: "instant|sorcery", free: true, from: "exiled" }];
+  if (lower === "until end of turn, you may cast a spell from among those cards") return [{ type: "castAmong", what: "nonland", from: "milled" }];
+  if (/^(?:then )?that player puts the rest on the bottom of their library in a random order$/.test(lower)) return [{ type: "digEachRest" }];
+  if ((m = lower.match(/^(target opponent) may have you draw (two|three|four) cards$/))) {
+    const t = addTarget(specs, m[1]);
+    return [{ type: "may", who: { k: "target", t }, effects: [{ type: "draw", who: { k: "you" }, n: COUNT_WORDS[m[2]] }] }];
+  }
+  if ((m = lower.match(/^if the player doesn't, you mill (two|three|four) cards, then ~ deals damage to that player equal to the total mana value of those cards$/)) && specs.length > 0) {
+    return [{ type: "ifCond", cond: { kind: "declined" }, effects: [{ type: "mill", who: { k: "you" }, n: COUNT_WORDS[m[1]] }, { type: "damage", n: "X", to: { k: "target", t: specs.length - 1 }, xRef: { kind: "milledTotal" } }] }];
+  }
+  if ((m = lower.match(/^search your library for an? ([a-z]+) card and reveal it$/))) return [{ type: "searchHold", what: m[1] }];
+  if (lower === "if an opponent controls more lands than you, you may put that card onto the battlefield tapped") return [{ type: "heldToField", tapped: true, cond: { kind: "oppMoreLands" } }];
+  if (lower === "if you don't put the card onto the battlefield, put it into your hand") return [{ type: "heldToHand" }];
+  if ((m = lower.match(/^if you gained (\d+) or more life this turn, return that card to the battlefield instead$/)) && specs.length > 0) {
+    return [{ type: "insteadIf", cond: { kind: "gainedLife", n: Number(m[1]) }, effects: [{ type: "reanimate", t: specs.length - 1, to: "battlefield", counters: 0 }] }];
+  }
+  if ((m = lower.match(/^when you do, (exile target creature defending player controls with power less than ~'s power until ~ leaves the battlefield)$/))) return inner(m[1]);
+  if (lower === "if that creature has greater power than ~, put a number of +1/+1 counters on ~ equal to the difference" && specs.length > 0) {
+    const q = { kind: "powerDiff", t: specs.length - 1 };
+    return [{ type: "ifCond", cond: { kind: "quantityAtLeast", q, n: 1 }, effects: [{ type: "counters", n: "X", kind: "+1/+1", self: true, xRef: q }] }];
+  }
+  if ((m = lower.match(/^when you exile a card this way, (target creature you control) gets \+x\/\+0 until end of turn, where x is that card's mana value$/))) {
+    return [{ type: "pump", t: addTarget(specs, m[1]), p: "X", th: 0, xRef: { kind: "exiledMv" } }];
+  }
+  if (lower === "you may play that card until you exile another card with ~") return [{ type: "playExiledUntilNext" }];
+  if (lower === "if you do, ~ and that creature each get +2/+0 and gain haste until end of turn and attack this turn if able" && specs.length > 0) {
+    const kws = ["haste", "must-attack"];
+    const t = specs.length - 1;
+    return [{ type: "ifDid", effects: [{ type: "pump", self: true, p: 2, th: 0 }, { type: "grantKw", self: true, kws }, { type: "pump", t, p: 2, th: 0 }, { type: "grantKw", t, kws }] }];
+  }
+  const SPELL_MV = { kind: "stat", ref: "it", stat: "mv" };
+  if (lower === "you may pay x life, where x is that spell's mana value") return [{ type: "mayPayLife", n: "X", xRef: SPELL_MV }];
+  if ((m = s.match(/^if you do, (create a 1\/1 colorless hero creature token) and put x \+1\/\+1 counters on it$/i))) {
+    const made = inner(m[1]);
+    return made ? [{ type: "ifDid", effects: [...made, { type: "countersLast", n: "X", kind: "+1/+1", xRef: SPELL_MV }] }] : null;
+  }
+  if (lower === "you may return target creature card with mana value equal to that spell's mana value from your graveyard to your hand") {
+    specs.push({ kind: "gyCreature", mvOfSubject: true, optional: true });
+    return [{ type: "reanimate", t: specs.length - 1, to: "hand", counters: 0 }];
+  }
+  if ((m = lower.match(/^exile (target creature an opponent controls) until an opponent becomes the monarch$/))) return [{ type: "exile", t: addTarget(specs, m[1]), untilMonarch: true }];
+  if ((m = lower.match(/^choose (another target creature you control) and (target creature an opponent controls)$/))) {
+    addTarget(specs, m[1]);
+    addTarget(specs, m[2]);
+    return [{ type: "noop" }];
+  }
+  if (lower === "you may have the chosen creatures fight each other" && specs.length === 2) return [{ type: "may", effects: [{ type: "fight", a: 0, b: 1 }] }];
+  if (lower === "whenever a creature that fought this way dies this turn, you draw a card") return [{ type: "foughtDiesDraw" }];
+  if ((m = lower.match(/^~ fights ((?:up to one )?(?:other |another )?target creature(?: an opponent controls| you don't control)?)$/))) {
+    const t = addTarget(specs, m[1]);
+    return t === null ? null : [{ type: "fight", selfA: true, b: t }];
+  }
+  if ((m = lower.match(/^((?:put .+?, then )?)reveal cards from the top of your library until you reveal an? (land|artifact|enchantment|instant|sorcery) card$/))) {
+    const before = m[1] ? inner(s.slice(0, m[1].length - ", then ".length)) : [];
+    return before ? [...before, { type: "digUntil", what: m[2] }] : null;
+  }
+  if ((m = lower.match(/^put that card onto the battlefield( tapped)? and the rest on the bottom of your library in a random order$/))) return [{ type: "digRest", to: "battlefield", tapped: Boolean(m[1]) }];
+  if (lower === "you may put a creature or spacecraft card from your hand onto the battlefield") return [{ type: "may", effects: [{ type: "handToField", what: "creature|spacecraft" }] }];
+  if ((m = lower.match(/^it enters with x additional \+1\/\+1 counters on it if it's a creature and x additional charge counters on it if it's a spacecraft, where x is (.+)$/))) {
+    const q = quantity(m[1]);
+    return q ? [{ type: "enterBonus", q }] : null;
+  }
+  if ((m = lower.match(/^you may put an? ([a-z]+) card from your hand or graveyard onto the battlefield$/))) return [{ type: "handOrGyToField", what: m[1] }];
+  if ((m = lower.match(/^the owner of (up to one target creature) draws (two|three) cards, then shuffles that creature into their library$/))) return [{ type: "ownerDrawShuffle", t: addTarget(specs, m[1]), n: COUNT_WORDS[m[2]] }];
+  if ((m = lower.match(/^you and (target opponent) each draw (two|three) cards$/))) {
+    const n = COUNT_WORDS[m[2]];
+    return [{ type: "draw", who: { k: "you" }, n }, { type: "draw", who: { k: "target", t: addTarget(specs, m[1]) }, n }];
+  }
+  // Kartenpaket 1: die meistgespielten Karten
+  if ((m = s.match(/^((?:counter|destroy|exile|return) target .+?) if it's (white|blue|black|red|green)$/i))) {
+    const effects = inner(m[1]);
+    return effects?.length === 1 && typeof effects[0].t === "number" ? [{ type: "ifCond", cond: { kind: "targetColor", t: effects[0].t, color: COLOR_LETTERS[m[2].toLowerCase()] }, effects }] : null;
+  }
+  if ((m = lower.match(/^counter (target .+)$/)) && !/ unless | if /.test(lower)) {
+    const mark = specs.length;
+    const t = addTarget(specs, m[1]);
+    if (t !== null && specs[t].kind === "spell") return [{ type: "counterSpell", t }];
+    specs.length = mark;
+  }
+  if ((m = lower.match(/^search your library for (a|an|one|two|three|up to one|up to two|up to three|up to four) (?:((?:(?!cards?\b)[a-z,\/-]+ )*))cards?( with (?:mana value|power) (?:\d+|x) or (?:less|greater))?, (?:reveal (?:it|them|that card|those cards), )?(?:and )?(put (?:it|them|that card|those cards) (?:into your hand|into your graveyard|onto the battlefield(?: tapped)?)|then shuffle and put (?:the|that) card on top(?: of (?:it|your library))?)(, discard a card at random)?(?:,? (?:then|and) shuffle(?: your library)?)?$/))) {
+    const filter = parseCardFilter(`${m[2] ?? ""}card${m[3] ?? ""}`);
+    if (!filter || /\bbasic\b|same|different|named|that|with/.test(m[2] ?? "") || filter.subtypes?.some(word => !SUBTYPES.has(word) && !["plain", "plains", "island", "swamp", "mountain", "forest", "gate", "desert", "cave", "town"].includes(word))) return null;
+    const to = /on top/.test(m[4]) ? "top" : /graveyard/.test(m[4]) ? "graveyard" : /battlefield/.test(m[4]) ? "battlefield" : "hand";
+    const search = { type: "search", what: "card", filter, label: `${m[2] ?? ""}card${m[3] ?? ""}`.trim(), to, tapped: / tapped/.test(m[4]), count: COUNT_WORDS[m[1].replace("up to ", "")] ?? 1, upTo: m[1].startsWith("up to") };
+    return m[5] ? [search, { type: "discardRandom", n: 1 }] : [search];
+  }
+  if ((m = s.match(/^(.+?) at the beginning of the next turn's upkeep$/i)) || (m = s.match(/^at the beginning of the next turn's upkeep, (.+)$/i))) {
+    const upTo = m[1].match(/^(its controller|you|that player) may draw up to (two|three) cards$/i);
+    if (upTo) return [{ type: "nextUpkeep", who: /^its/i.test(upTo[1]) ? "targetController" : "you", effects: [{ type: "drawUpTo", n: COUNT_WORDS[upTo[2].toLowerCase()] }] }];
+    const own = [];
+    const text = m[1].replace(/^(?:you )?draws? /i, "Draw ");
+    const effects = parseSentence(text, own);
+    return effects && own.length === 0 ? [{ type: "nextUpkeep", who: "you", effects }] : null;
+  }
+  if ((m = s.match(/^at the beginning of your next upkeep, pay ((?:\{[^}]+\})+)$/i))) return [{ type: "nextUpkeep", who: "you", yours: true, effects: [{ type: "payOrLose", cost: m[1] }] }];
+  if (lower === "if you don't, you lose the game") return [{ type: "noop" }];
+  if ((m = s.match(/^(?!you may)(.+) unless that player pays ((?:\{[^}]+\})+)$/i)) && !/\{X\}/i.test(m[2])) {
+    const effects = inner(m[1]);
+    return effects ? [{ type: "payGate", cost: m[2], payer: { k: "subject" }, effects }] : null;
+  }
+  if (/^add \{[wubrgc]\} for each /.test(lower) || /^add an amount of \{[wubrgc]\} equal to /.test(lower)) {
+    const symbol = s.match(/\{([WUBRGC])\}/i)[1].toUpperCase();
+    const theirs = lower.match(/ for each card in (target (?:opponent|player))'s hand$/);
+    if (theirs) return [{ type: "manaPer", symbol, handOf: addTarget(specs, theirs[1]) }];
+    const q = / for each /.test(lower) ? parseForEach(lower.replace(/^add \{[wubrgc]\} for each /, ""), phrase => parseTargetSpec(phrase)) : quantity(lower.replace(/^add an amount of \{[wubrgc]\} equal to /, ""));
+    return q ? [{ type: "manaPer", symbol, q }] : null;
+  }
+  if ((m = lower.match(/^((?:another )?target .+?) gains protection from the color of your choice until end of turn$/))) {
+    const t = addTarget(specs, m[1]);
+    return t === null ? null : [{ type: "protectAll", t }];
+  }
+  if (/^(?:it|that creature) gains protection from the color of your choice until end of turn$/.test(lower) && specs.length > 0) return [{ type: "protectAll", t: specs.length - 1 }];
+  if (/^(?:~|it) gains protection from the color of your choice until end of turn$/.test(lower)) return [{ type: "protectAll", self: true }];
+  if ((m = lower.match(/^((?:up to one )?(?:another )?target .+?) gains? ([a-z ,]+?) until end of turn$/)) || (m = lower.match(/^(it|that creature|that permanent|they|those creatures) gains? ([a-z ,]+?) until end of turn$/))) {
+    const kws = m[2].split(/,\s*(?:and )?|\s+and\s+/).map(word => word.trim()).filter(Boolean);
+    if (kws.length > 0 && kws.every(word => KEYWORDS.includes(word))) {
+      if (!/target/.test(m[1])) return [{ type: "grantLast", kws }];
+      const mark = specs.length;
+      const t = addTarget(specs, m[1]);
+      if (t !== null && !["player", "opponent", "any", "spell", "gyFilter"].includes(specs[t].kind)) return [{ type: "grantTarget", t, kws }];
+      specs.length = mark;
+    }
+  }
+  if ((m = lower.match(/^(target .+?) gets \+x\/\+(x|0) and gains ([a-z ,]+?) until end of turn$/))) {
+    const kws = m[3].split(/,\s*(?:and )?|\s+and\s+/).map(word => word.trim()).filter(Boolean);
+    const t = kws.every(word => KEYWORDS.includes(word)) ? addTarget(specs, m[1]) : null;
+    return t === null ? null : [{ type: "pump", t, p: "X", th: m[2] === "x" ? "X" : 0 }, { type: "grantTarget", t, kws }];
+  }
+  if ((m = lower.match(/^double (?:the (power|power and toughness) of each creature you control|(target creature)'s (power|power and toughness)|~'s (power|power and toughness)) until end of turn$/))) {
+    const both = /toughness/.test(m[1] ?? m[3] ?? m[4]);
+    if (m[1]) return [{ type: "doubleStats", all: true, both }];
+    return [m[2] ? { type: "doubleStats", t: addTarget(specs, m[2]), both } : { type: "doubleStats", self: true, both }];
+  }
+  if ((m = lower.match(/^return all (.+?) to their owners?'s?(?:'?) hands?$/))) {
+    const spec = m[1] === "attacking creatures" ? { kind: "creature", attacking: true } : groupSpec(m[1].replace(/^other /, ""));
+    return spec ? [{ type: "bounceAll", spec: { ...spec, ...(m[1].startsWith("other ") ? { another: true } : {}) } }] : null;
+  }
+  if ((m = lower.match(/^each creature deals (\d+) damage to its controller$/))) return [{ type: "creaturesHurtOwners", n: Number(m[1]) }];
+  if ((m = lower.match(/^put (target .*card from (?:your|a) graveyard) on (top|the bottom) of (?:your|its owner's) library$/))) {
+    const t = m[1] === "target card from your graveyard" ? specs.push({ kind: "gyFilter", zone: "you", filter: {} }) - 1 : m[1] === "target card from a graveyard" ? specs.push({ kind: "gyFilter", zone: "any", filter: {} }) - 1 : addTarget(specs, m[1]);
+    return t === null ? null : [{ type: "gyToLibrary", t, to: m[2] === "top" ? "top" : "bottom" }];
+  }
+  if (/^put ~ on top of its owner's library$/.test(lower)) return [{ type: "topSelf" }];
+  if (lower === "each player exiles all creature cards from their graveyard, then sacrifices all creatures they control, then puts all cards they exiled this way onto the battlefield") return [{ type: "livingDeath" }];
+  if ((m = lower.match(/^(target opponent|target player|each opponent) loses that much life$/))) return [{ type: "life", who: m[1] === "each opponent" ? { k: "eachOpp" } : { k: "target", t: addTarget(specs, m[1]) }, n: 0, nFromDamage: true, negate: true }];
+  if (lower === "spells you control can't be countered this turn") return [{ type: "noCounterTurn" }];
+  if ((m = s.match(/^(create an? [A-Z][a-z]+ token) or (an? [A-Z][a-z]+ token)$/i))) {
+    const first = inner(m[1]);
+    const second = first ? inner(`create ${m[2]}`) : null;
+    return second ? [{ type: "either", options: [{ label: m[1], effects: first }, { label: `create ${m[2]}`, effects: second }] }] : null;
+  }
+  // Paket M
+  if ((m = lower.match(/^you may put an? ([a-z]+(?: or [a-z]+)?) creature card from among them onto the battlefield$/))) return [{ type: "lookTake", what: m[1].replace(" or ", "|"), count: 1, optional: true, to: "battlefield" }];
+  if ((m = s.match(/^search your library and\/or graveyard for a basic land card or a card named ([^,]+?),? (?:reveal it, )?(?:and )?put it into your hand$/i))) return [{ type: "searchBoth", name: m[1] }];
+  if (/^(?:then )?starting with the next opponent in turn order, each opponent chooses a creature card in your graveyard that hasn't been chosen$/.test(lower)) return [{ type: "oppsPickGy" }];
+  if (lower === "return each card chosen this way to the battlefield under your control") return [{ type: "returnPicked" }];
+  if (lower === "that creature deals damage equal to its power to any target") return [{ type: "subjectDamage", t: addTarget(specs, "any target") }];
+  if ((m = lower.match(/^put (a|one|two) \+1\/\+1 counters? on each of up to (one|two|three) ((?!target)[a-z]+s) you control$/))) {
+    const spec = groupSpec(`${m[3]} you control`);
+    return spec ? [{ type: "countersChoose", n: m[1] === "two" ? 2 : 1, kind: "+1/+1", spec, max: COUNT_WORDS[m[2]] }] : null;
+  }
+  if (lower === "if it's a combat phase, you may end the combat phase") return [{ type: "ifCond", cond: { kind: "inCombat" }, effects: [{ type: "may", effects: [{ type: "endCombat" }] }] }];
+  if ((m = lower.match(/^(artifact creatures|creatures) you control gain protection from the color of your choice until end of turn$/))) return [{ type: "protectAll", artifact: m[1].startsWith("artifact") }];
+  if (lower === "choose target commander that entered this turn") {
+    specs.push({ kind: "permanent", commander: true, enteredThisTurn: true });
+    return [{ type: "noop" }];
+  }
+  if (lower === "put a +1/+1 counter on it if it's a creature and a loyalty counter on it if it's a planeswalker" && specs.length > 0) return [{ type: "forgeCounters", t: specs.length - 1 }];
+  if (/^if damage would be dealt to that creature this turn, prevent that damage and put that many \+1\/\+1 counters on (?:it|~)$/.test(lower) && specs.length > 0) return [{ type: "absorbDamage", t: specs.length - 1 }];
+  if ((m = s.match(/^until end of turn, whenever a creature deals combat damage to you, destroy that creature and (create .+)$/i))) {
+    const made = inner(m[1]);
+    return made ? [{ type: "vengeance", effects: [{ type: "destroySubject" }, ...made] }] : null;
+  }
+  if (lower === "return target creature card from your graveyard to the battlefield, then return up to two target aura and/or equipment cards from your graveyard to the battlefield attached to that creature") {
+    const t = addTarget(specs, "target creature card from your graveyard");
+    const mark = specs.length;
+    for (let i = 0; i < 2; i += 1) specs.push({ kind: "gyFilter", zone: "you", filter: { subtypes: ["aura", "equipment"] }, optional: true, limitGroup: mark });
+    return [{ type: "reanimate", t, to: "battlefield", counters: 0 }, { type: "reanimateAttach", t: mark, onto: t }, { type: "reanimateAttach", t: mark + 1, onto: t }];
+  }
+  if ((m = lower.match(/^whenever you cast a noncreature spell this turn, create a token that's a copy of a non-([a-z]+) token you control$/))) return [{ type: "turnTrigger", effects: [{ type: "copyOwnToken", not: m[1] }] }];
+  if (lower === "each creature that convoked ~ connives") return [{ type: "conniveConvoked" }];
+  if ((m = s.match(/^create ([A-Z][A-Za-z' ]+), a legendary (\d+)\/(\d+) colorless vehicle artifact token with ([a-z, ]+?) and crew (\d+)$/i))) {
+    const kws = m[4].toLowerCase().split(/, /);
+    if (kws.every(word => KEYWORDS.includes(word))) return [{ type: "vehicleToken", name: m[1], p: Number(m[2]), th: Number(m[3]), kws, crew: Number(m[5]) }];
+  }
+  if (lower === "flip a coin") return [{ type: "flipCoin" }];
+  if (lower === "for each player, you choose from among the permanents that player controls an artifact, a creature, an enchantment, and a planeswalker") return [{ type: "arrogance" }];
+  if (/^(?:then )?each player sacrifices all other nonland permanents they control$/.test(lower)) return [{ type: "arroganceSweep" }];
+  if (lower === "exile each opponent's graveyard") return [{ type: "exileOppGraveyards" }];
+  if (lower === "when you do, choose up to one target creature card exiled this way") return [{ type: "pickExiledCreature" }];
+  if (lower === "create a token that's a copy of that card, except it's an artifact and it loses all other card types") return [{ type: "magiciteToken" }];
+  if (lower === "each opponent exiles a card from their graveyard") return [{ type: "exileFromGys", who: { k: "eachOpp" }, min: 1 }];
+  if (lower === "you may exile a card from your graveyard") return [{ type: "exileFromGys", who: { k: "you" }, min: 0 }];
+  if (/^return each creature card you own exiled with (?:it|~) to the battlefield$/.test(lower)) return [{ type: "returnExiledWith" }];
+  if (/^~ and that creature are goaded for as long as you control ~$/.test(lower) && specs.length > 0) return [{ type: "goadWhile", t: specs.length - 1 }];
+  if (lower === "creatures you control gain flying until end of turn if a creature you control has flying") return [{ type: "shareKeywords", kws: ["flying"] }];
+  if (lower === "the same is true for fear, first strike, double strike, landwalk, protection, trample, and vigilance") return [{ type: "shareKeywords", kws: ["fear", "first strike", "double strike", "trample", "vigilance"], landwalk: true, protection: true }];
+  if (lower === "until end of turn, you don't lose this mana as steps and phases end") return [{ type: "stickyMana" }];
+  if ((m = lower.match(/^until your next turn, creatures can't attack you unless their controller pays \{(\d+)\} for each of those creatures$/))) return [{ type: "attackTaxTurn", n: Number(m[1]) }];
+  return null;
+}
+
 /** Ein einzelner Satz (ohne Schlusspunkt, kleingeschrieben außer Symbolen). Gibt Effekte zurück oder `null`. */
+/** Satz lesen: erst die kartennahen Regeln, dann die häufigen Formulierungen aus commonText.js. */
 function parseSentence(raw, specs) {
+  const mark = specs.length;
+  const known = parseKnownSentence(raw, specs);
+  if (known) return known;
+  specs.length = mark;
+  const common = commonSentence(raw, specs, COMMON_HELPERS);
+  if (!common) specs.length = mark;
+  return common;
+}
+const COMMON_HELPERS = { parseSentence, addTarget, parseTargetSpec, groupSpec, isSubtype: word => SUBTYPES.has(word) };
+
+function parseKnownSentence(raw, specs) {
   // Fähigkeitswort vor einer Bedingung („Metalcraft — If you control …“, „Threshold — …“) trägt keine Regel
   // „her“/„him“ meint in Kartentexten immer die (benannte) Karte selbst
   const s = raw.trim().replace(/\.$/, "").replace(/^(search your library .+?), reveal (?:it|them)(?=,)/i, "$1").replace(/^that (?:land|creature|permanent|artifact)'s controller /i, "Its controller ").replace(/^[A-Z][A-Za-z' ]{2,30} — (?=if |as long as )/i, "").replace(/\b(on|from|to) (?:her|him)\b/gi, "$1 ~");
   const lower = s.toLowerCase().replace(/^it deals/, "~ deals");
   let m;
 
+  const special = parseRevealSentence(s, lower, specs);
+  if (special) return special;
   if (/^then /i.test(s) && !/^then (if|shuffle)\b/i.test(s)) {
     const inner = parseSentence(s.slice(5), specs);
     if (inner) return inner;
@@ -337,6 +618,7 @@ function parseSentence(raw, specs) {
       specs.length = mark;
     }
   }
+  if ((m = s.match(/^(.*?)\bany number of target (.+)$/i)) && /\bphase out$/i.test(s)) return parseSentence(`${m[1]}up to ten target ${m[2]}`, specs);
   if ((m = s.match(/^(.*?)\bup to (two|three|four|five|six|seven|eight|nine|ten|x) (other )?target (.+)$/i)) && !/\bup to (?:two|three|four|five|six|seven|eight|nine|ten|x) /i.test(m[1])) {
     const variable = /^x$/i.test(m[2]);
     const count = variable ? (variableTargets > 0 ? MAX_X_TARGETS : 0) : COUNT_WORDS[m[2].toLowerCase()];
@@ -462,7 +744,7 @@ function parseSentence(raw, specs) {
     const inner = parseSentence(s.slice(8, 8 + m[1].length), specs);
     return inner ? [{ type: "payGate", cost: m[2], payer: { k: "subject" }, effects: [{ type: "may", effects: inner }] }] : null;
   }
-  if ((m = lower.match(/^you may pay (\{[^}]+\}(?:\{[^}]+\})*)$/))) return [{ type: "mayPay", cost: m[1] }];
+  if ((m = lower.match(/^you may pay (\{[^}]+\}(?:\{[^}]+\})*)$/)) && !/\{x\}/.test(m[1])) return [{ type: "mayPay", cost: m[1] }];
   if ((m = lower.match(/^you may pay (\d+) life$/))) return [{ type: "may", effects: [{ type: "life", who: { k: "you" }, n: -Number(m[1]) }] }];
 
   if ((m = lower.match(/^regenerate (~|target creature)$/))) {
@@ -575,7 +857,7 @@ function parseSentence(raw, specs) {
     const t = addTarget(specs, m[1]);
     return t === null || kws.length === 0 ? null : [{ type: "pump", p: Number(m[2]), th: Number(m[3]), t }, { type: "grantKw", kws, t }];
   }
-  if (/^activate (?:only )?(?:as a sorcery|during your turn|only once each turn)$/.test(lower)) return [{ type: "noop" }];
+  if (/^activate (?:only )?as a sorcery$/.test(lower)) return [{ type: "noop" }];
   if ((m = lower.match(/^adapt (\d+)$/))) return [{ type: "adapt", n: Number(m[1]) }];
   if ((m = lower.match(new RegExp(`^put ${N} ([+-]1/[+-]1) counters? on each other ([a-z]+) you control$`)))) {
     const n = num(m[1]);
@@ -664,6 +946,66 @@ function parseSentence(raw, specs) {
     const n = num(m[1]);
     return n === null || n === "X" ? null : [{ type: "counters", n, kind: m[2], self: true }];
   }
+  // Assimilieren: aus dem Exil/der Bibliothek, dem Friedhof oder vom Schlachtfeld (Kontrollwechsel)
+  if ((m = lower.match(/^(target opponent|each opponent|that player) (exiles|reveals) cards from the top of their library until they (?:exile|reveal) an? (creature|artifact|land|nonland|instant or sorcery) card$/))) {
+    const who = parseWho(m[1], specs);
+    return who ? [{ type: "digEach", who, what: m[3], exile: m[2] === "exiles" }] : null;
+  }
+  if (/^(?:they put the rest|each opponent puts the other cards they revealed this way) on the bottom(?: of their library)? in a random order$/.test(lower)) return [{ type: "digEachRest" }];
+  if (/^assimilate (?:that card|one of the creature cards revealed this way)$/.test(lower)) return [{ type: "assimilate" }];
+  if (/^assimilate a creature card exiled with (?:~|it)$/.test(lower)) return [{ type: "assimilate", from: "exiledWith" }];
+  if (/^exile the borg assimilated with ~, then return it to the battlefield under its owner's control$/.test(lower)) return [{ type: "returnAssimilated" }];
+  if ((m = lower.match(/^assimilate (target .+)$/))) {
+    const t = addTarget(specs, m[1]);
+    if (t !== null) return [{ type: "assimilate", t }];
+  }
+  if ((m = lower.match(/^for each opponent, assimilate up to one target (.+?) card from that player's graveyard( that was put there from the battlefield this turn)?$/))) {
+    const filter = parseCardFilter(m[1]);
+    if (filter) {
+      const mark = specs.length;
+      const effects = [];
+      for (let i = 0; i < MAX_OPPONENT_TARGETS; i += 1) {
+        specs.push({ kind: "gyFilter", zone: "opp", filter, optional: true, limitGroup: mark, oppIndex: i, ...(m[2] ? { diedThisTurn: true } : {}) });
+        effects.push({ type: "assimilate", t: specs.length - 1 });
+      }
+      return effects;
+    }
+  }
+  // Ausphasen
+  if (/^(?:~|it) phases out$/.test(lower)) return [{ type: "phaseOut", self: true }];
+  if ((m = lower.match(/^all (permanents|creatures|artifacts|nonland permanents) you control phase out$/))) return [{ type: "phaseOut", all: { permanents: "permanent", creatures: "creature", artifacts: "artifact", "nonland permanents": "nonland" }[m[1]] }];
+  if ((m = lower.match(/^(~ and |it and )?((?:up to one (?:other )?)?target .+?) phases? out$/))) {
+    const t = addTarget(specs, m[2]);
+    if (t !== null) return [{ type: "phaseOut", t, ...(m[1] ? { self: true } : {}) }];
+  }
+  // Zusätzliche Kampf- und Hauptphasen
+  if ((m = lower.match(/^(?:after this (?:main |combat )?phase, there is|there is) an additional combat phase( followed by an additional main phase)?(?: after this (?:phase|one))?( followed by an additional main phase)?$/))) return [{ type: "extraPhase", after: "phase", steps: m[1] || m[2] ? ["combat", "main2"] : ["combat"] }];
+  if (/^after the second main phase this turn, there(?:'s| is) an additional combat phase followed by an additional main phase$/.test(lower)) return [{ type: "extraPhase", after: "secondMain", steps: ["combat", "main2"] }];
+  if (/^at the beginning of that combat, untap all creatures that attacked this turn$/.test(lower)) return [{ type: "extraCombatUntap" }];
+  if (/^untap all creatures that attacked this turn$/.test(lower)) return [{ type: "untapAttackers" }];
+  if (lower === "untap all other creatures you control") return [{ type: "untapAllMine", what: "creature", other: true }];
+  // Marker eines Permanents, das das Schlachtfeld verlassen hat
+  if ((m = lower.match(/^put (those counters|its counters|~'s counters) on (target .+|that creature)$/))) {
+    const t = m[2] === "that creature" ? (specs.length > 0 ? specs.length - 1 : null) : addTarget(specs, m[2]);
+    if (t !== null) return [{ type: "giveCounters", from: m[1] === "those counters" ? "subject" : "self", t }];
+  }
+  if ((m = lower.match(/^(you may )?put that number of \+1\/\+1 counters on (target .+)$/))) {
+    const t = addTarget(specs, m[2]);
+    if (t !== null) {
+      if (m[1]) specs[t] = { ...specs[t], optional: true };
+      return [{ type: "counters", n: "X", xRef: { kind: "subjectCounters" }, kind: "+1/+1", t }];
+    }
+  }
+  if (/^attach an equipment that was attached to ~ to that creature$/.test(lower) && specs.length > 0) return [{ type: "giveEquipment", t: specs.length - 1 }];
+  if (/^shuffle (?:~|this card|it) into its owner's library$/.test(lower)) return [{ type: "shuffleSelf" }];
+  if ((m = lower.match(/^(?:you may )?move any number of (\+1\/\+1|[a-z]+) counters from ~ onto other creatures$/))) return [{ type: "spreadCounters", kind: m[1] }];
+  // „When that creature dies this turn, return that card to its owner's hand“: Auslöser bis zum Zugende
+  if ((m = s.match(/^when that creature dies this turn, (.+)$/i)) && specs.length > 0) {
+    const inner = parseEffectText(m[1].replace(/\bthat card\b/gi, "~"));
+    if (inner.unparsed.length === 0 && inner.specs.length === 0) return [{ type: "grantTriggersLast", t: specs.length - 1, triggers: [{ event: "dies", text: s, ...inner }] }];
+  }
+  if (/^each player puts a vow counter on a creature they control and sacrifices the rest$/.test(lower)) return [{ type: "keepN", who: { k: "each" }, n: 1, what: "creature", vow: true }];
+  if (/^each of those creatures can't attack you or planeswalkers you control for as long as it has a vow counter on it$/.test(lower)) return [{ type: "noop" }]; // wirkt über die Schwurmarke
   // „for each opponent, you may put up to one target creature card from that player's graveyard onto the battlefield under your control“
   if ((m = lower.match(/^for each opponent, (?:you may )?(?:put|return) up to one target (.+?) cards? from that player's graveyard (?:onto|to) the battlefield under your control$/))) {
     const filter = parseCardFilter(m[1]);
@@ -1403,7 +1745,7 @@ function parseSentence(raw, specs) {
     return [{ type: "chooseFromRevealed", exclude: excluded }];
   }
   if (lower === "that player discards that card") return [{ type: "discardChosen" }];
-  if ((m = lower.match(/^(?:you |)(?:create|creates) (a|an|one|two|three) (treasure|food|clue|blood|lander|map|gold|powerstone) tokens?$/i))) {
+  if ((m = lower.match(/^(?:you |)(?:create|creates) (a|an|one|two|three|x) (treasure|food|clue|blood|lander|map|gold|powerstone) tokens?$/i))) {
     return [{ type: "namedToken", n: num(m[1]), name: m[2][0].toUpperCase() + m[2].slice(1) }];
   }
   if (lower === "investigate") return [{ type: "namedToken", n: 1, name: "Clue" }];
@@ -1497,7 +1839,7 @@ function parseSentence(raw, specs) {
     const t = addTarget(specs, m[3]);
     return t === null ? null : [{ type: "counters", n, kind: m[2], t }];
   }
-  if ((m = lower.match(/^(~|target creature(?: you control| an opponent controls)?|another target creature(?: you control)?) gets ([+-]\d+|[+-]x)\/([+-]\d+|[+-]x) until end of turn$/))) {
+  if ((m = lower.match(/^(~|target creature(?: you control| an opponent controls| defending player controls)?|another target creature(?: you control)?) gets ([+-]\d+|[+-]x)\/([+-]\d+|[+-]x) until end of turn$/))) {
     const value = v => (/x$/.test(v) ? (v.startsWith("-") ? "-X" : "X") : Number(v));
     if (m[1] === "~") return [{ type: "pump", p: value(m[2]), th: value(m[3]), self: true }];
     const t = addTarget(specs, m[1]);
@@ -1766,9 +2108,21 @@ function describeBase(effect) {
     case "topToHandIf": return "Ist die oberste Karte eine Kreatur des gewählten Typs, darf sie auf die Hand.";
     case "chooseEach": return effect.byPlayer ? "Jeder Gegner wählt eine passende Kreatur." : "Du wählst je Gegner ein passendes Permanent.";
     case "chosenAct": return effect.act === "bounce" ? "Die gewählten Karten kehren auf die Hand zurück." : "Die gewählten Permanents werden zerstört.";
-    case "attachToSelf": return "Hängt die Ausrüstung an diese Kreatur.";
     case "discardAny": return "Wirf beliebig viele Karten ab.";
-    case "keepN": return `Der Spieler behält bis zu ${effect.n} und opfert den Rest.`;
+    case "digEach": return `${who} ${effect.exile ? "schickt" : "deckt"} Karten von oben ${effect.exile ? "ins Exil" : "auf"}, bis eine passende dabei ist.`;
+    case "digEachRest": return "Der Rest kommt in zufälliger Reihenfolge unter die Bibliothek.";
+    case "assimilate": return "Assimilieren: kommt mit einem +1/+1-Marker als Borg-Artefaktkreatur unter deine Kontrolle.";
+    case "returnAssimilated": return "Der assimilierte Borg geht ins Exil und kehrt zu seinem Besitzer zurück.";
+    case "phaseOut": return effect.all ? "Deine Permanents phasen aus." : effect.self && effect.t === undefined ? "Phast aus." : "Das Ziel phast aus (bis zum nächsten Zug seines Kontrolleurs).";
+    case "extraPhase": return `Zusätzliche Kampfphase${effect.steps.length > 1 ? " und Hauptphase" : ""}.`;
+    case "extraCombatUntap": return "Zu Beginn dieses Kampfes: alle Angreifer dieses Zuges enttappen.";
+    case "untapAttackers": return "Alle Kreaturen enttappen, die in diesem Zug angegriffen haben.";
+    case "exert": return "Verausgaben (enttappt im nächsten Enttappsegment nicht).";
+    case "giveCounters": return "Das Ziel erhält die Marker.";
+    case "giveEquipment": return "Eine Ausrüstung wird umgehängt.";
+    case "shuffleSelf": return "Wird in die Bibliothek gemischt.";
+    case "spreadCounters": return `Beliebig viele ${effect.kind}-Marker auf andere Kreaturen verschieben.`;
+    case "keepN": return effect.vow ? "Jeder Spieler behält eine Kreatur (mit Schwurmarke) und opfert den Rest." : `Der Spieler behält bis zu ${effect.n} und opfert den Rest.`;
     case "exileSameNameTokens": return "Auch alle Spielsteine gleichen Namens werden exiliert.";
     case "copyForOthers": return "Jeder andere Spieler erhält eine Spielstein-Kopie davon.";
     case "becomeCopy": return `Wird ${effect.until === "eot" ? "bis zum Zugende " : ""}zur Kopie${effect.mods?.keepName ? " (Name bleibt)" : ""}.`;
@@ -1778,8 +2132,64 @@ function describeBase(effect) {
     case "discover": return `Discover ${effect.n}: Karten oben exilieren bis Nichtland mit Manawert ≤ ${effect.n}, kostenlos wirken oder auf die Hand.`;
     case "countersEach": return `${effect.n}× ${effect.kind}-Marker auf jedes passende Permanent.`;
     case "countersAll": return `${effect.n}× ${effect.kind}-Marker auf jede ${effect.other ? "andere " : ""}eigene Kreatur.`;
-    case "digUntil": return "Deckt Karten auf, bis eine Kreatur erscheint; sie kommt auf die Hand, der Rest unter die Bibliothek.";
-    case "digRest": return "";
+    case "digUntil": return `Deckt Karten auf, bis eine passende Karte (${effect.what === "land" ? "Land" : effect.what === "creature" ? "Kreatur" : effect.what}) erscheint; der Rest geht unter die Bibliothek.`;
+    case "digRest": return effect.to === "battlefield" ? `Die gefundene Karte kommt${effect.tapped ? " getappt" : ""} aufs Schlachtfeld.` : "Die gefundene Karte kommt auf die Hand.";
+    case "nextUpkeep": return `${effect.yours ? "Zu Beginn deiner nächsten Versorgung" : "Zu Beginn der Versorgung des nächsten Zuges"}: ${effect.effects.map(describeEffect).join(" ")}`;
+    case "drawUpTo": return `Der Spieler darf bis zu ${effect.n} Karten ziehen.`;
+    case "payOrLose": return `Bezahle ${effect.cost}, sonst verlierst du die Partie.`;
+    case "manaPer": return `Erzeugt {${effect.symbol}} je nach Anzahl.`;
+    case "grantTarget": return `Das Ziel erhält ${effect.kws.join(", ")} bis zum Zugende.`;
+    case "doubleStats": return `Verdoppelt die Stärke${effect.both ? " und Widerstandskraft" : ""} bis zum Zugende.`;
+    case "bounceAll": return "Alle passenden Permanents kehren auf die Hand ihrer Besitzer zurück.";
+    case "creaturesHurtOwners": return `Jede Kreatur fügt ihrem Beherrscher ${effect.n} Schaden zu.`;
+    case "gyToLibrary": return `Legt die Karte ${effect.to === "top" ? "oben auf" : "unter"} die Bibliothek.`;
+    case "topSelf": return "Kommt oben auf die Bibliothek.";
+    case "livingDeath": return "Kreaturen auf dem Schlachtfeld und Kreaturenkarten in den Friedhöfen tauschen die Plätze.";
+    case "noCounterTurn": return "Deine Zauber können in diesem Zug nicht neutralisiert werden.";
+    case "either": return `Wähle: ${effect.options.map(option => option.effects.map(describeEffect).join(" ")).join(" oder ")}`;
+    case "discardRandom": return "Wirf eine zufällige Karte ab.";
+    case "searchBoth": return `Nimm ein Standardland oder ${effect.name} aus Bibliothek oder Friedhof auf die Hand.`;
+    case "oppsPickGy": return "Jeder Gegner wählt eine noch nicht gewählte Kreaturenkarte in deinem Friedhof.";
+    case "returnPicked": return "Die gewählten Karten kommen unter deiner Kontrolle aufs Schlachtfeld.";
+    case "subjectDamage": return "Die Kreatur fügt dem Ziel Schaden in Höhe ihrer Stärke zu.";
+    case "countersChoose": return `Lege ${effect.n}× ${effect.kind} auf bis zu ${effect.max} deiner passenden Kreaturen.`;
+    case "endCombat": return "Beendet die Kampfphase.";
+    case "protectAll": return `Deine ${effect.artifact ? "Artefaktkreaturen" : "Kreaturen"} erhalten Schutz vor einer Farbe deiner Wahl bis zum Zugende.`;
+    case "forgeCounters": return "Eine Kreatur erhält einen +1/+1-Marker, ein Planeswalker einen Loyalitätsmarker.";
+    case "absorbDamage": return "Schaden an der Kreatur wird in diesem Zug verhindert und zu +1/+1-Markern.";
+    case "vengeance": return "Kreaturen, die dir in diesem Zug Kampfschaden zufügen, werden zerstört; dafür erhältst du je einen Spielstein.";
+    case "destroySubject": return "Zerstört diese Kreatur.";
+    case "reanimateAttach": return "Aura oder Ausrüstung kehrt an der Kreatur zurück.";
+    case "turnTrigger": return "Immer wenn du in diesem Zug einen Nichtkreaturzauber wirkst: Kopie eines deiner Spielsteine.";
+    case "copyOwnToken": return "Erzeugt eine Kopie eines deiner Spielsteine.";
+    case "conniveConvoked": return "Jede Kreatur, die mitbezahlt hat, führt Connive aus (ziehen, abwerfen, ggf. Marker).";
+    case "vehicleToken": return `Erzeugt ${effect.name} (${effect.p}/${effect.th}-Fahrzeug, Besatzung ${effect.crew}).`;
+    case "flipCoin": return "Wirf eine Münze.";
+    case "arrogance": return "Du wählst je Spieler ein Artefakt, eine Kreatur, eine Verzauberung und einen Planeswalker.";
+    case "arroganceSweep": return "Alle übrigen Nichtland-Permanents werden geopfert.";
+    case "exileOppGraveyards": return "Schickt die Friedhöfe aller Gegner ins Exil.";
+    case "pickExiledCreature": return "Wähle bis zu eine der so exilierten Kreaturenkarten.";
+    case "magiciteToken": return "Erzeugt eine Kopie davon als reines Artefakt.";
+    case "exileFromGys": return effect.who.k === "you" ? "Du darfst eine Karte deines Friedhofs ins Exil schicken." : "Jeder Gegner schickt eine Karte seines Friedhofs ins Exil.";
+    case "returnExiledWith": return "Deine so exilierten Kreaturenkarten kommen aufs Schlachtfeld.";
+    case "goadWhile": return "Beide Kreaturen sind aufgestachelt, solange du diese Karte kontrollierst.";
+    case "shareKeywords": return `Deine Kreaturen teilen ${effect.kws.join(", ")}${effect.landwalk ? ", Landtarnung" : ""}${effect.protection ? " und Schutz" : ""} bis zum Zugende.`;
+    case "stickyMana": return "Dieses Mana bleibt bis zum Zugende erhalten.";
+    case "parley": return "Jeder Spieler deckt seine oberste Karte auf und zieht dann eine Karte.";
+    case "castTop": return "Ist die Karte billig genug, darfst du sie ohne Manakosten wirken.";
+    case "freeCastRider": return "Eine so gewirkte Kreatur erhält Eile und wird im Endsegment geopfert.";
+    case "exileTopOf": return `Der Gegner legt die obersten ${effect.n} Karten seiner Bibliothek ins Exil.`;
+    case "castAmong": return effect.free ? "Du darfst eine passende dieser Karten ohne Manakosten wirken." : "Du darfst in diesem Zug eine dieser Karten wirken.";
+    case "searchHold": return "Durchsucht die Bibliothek und zeigt die gefundene Karte.";
+    case "heldToField": return "Kontrolliert ein Gegner mehr Länder, darf die Karte getappt aufs Schlachtfeld.";
+    case "heldToHand": return "Sonst kommt sie auf die Hand.";
+    case "playExiledUntilNext": return "Du darfst sie spielen, bis diese Karte die nächste ins Exil schickt.";
+    case "mayPayLife": return "Du darfst Leben in Höhe des Manawerts zahlen.";
+    case "foughtDiesDraw": return "Stirbt eine der kämpfenden Kreaturen in diesem Zug, ziehst du eine Karte.";
+    case "enterBonus": return "Sie kommt mit zusätzlichen Marken ins Spiel.";
+    case "handOrGyToField": return "Du darfst eine passende Karte aus Hand oder Friedhof aufs Schlachtfeld legen.";
+    case "ownerDrawShuffle": return `Der Besitzer zieht ${effect.n} Karten und mischt die Kreatur in seine Bibliothek.`;
+    case "attackTaxTurn": return `Bis zu deinem nächsten Zug kostet jeder Angreifer gegen dich {${effect.n}}.`;
     case "chaosWarp": return "Der Besitzer mischt das Ziel in seine Bibliothek, deckt die oberste Karte auf und legt sie aufs Schlachtfeld, wenn sie ein Permanent ist.";
     case "manaChoice": return `Erzeugt ${effect.options.map(option => option.map(symbol => `{${symbol}}`).join("")).join(" oder ")}.`;
     case "extraLandTurn": return "Du darfst in diesem Zug ein zusätzliches Land spielen.";
@@ -1796,10 +2206,20 @@ function describeBase(effect) {
     case "proliferate": return "Verbreitet: ein weiterer Marker auf jedem Permanent/Spieler mit Markern.";
     case "monarch": return "Du wirst zum Monarchen.";
     case "lookTop": return `Sieh dir die obersten ${effect.n} Karten an.`;
-    case "lookTake": return "Nimm eine passende Karte davon auf die Hand.";
+    case "lookTake": return effect.to === "battlefield" ? "Lege eine passende Karte davon aufs Schlachtfeld." : "Nimm eine passende Karte davon auf die Hand.";
     case "lookRest": return effect.to === "graveyard" ? "Der Rest kommt auf den Friedhof." : "Der Rest kommt in zufälliger Reihenfolge unter die Bibliothek.";
     case "livingWeapon": return "Erzeugt einen 0/0-Germ-Spielstein und hängt sich daran.";
     case "undying": return `Kam die Karte ohne ${effect.kind}-Marker ins Grab, kehrt sie mit einem ${effect.kind}-Marker zurück.`;
+    case "keepGrant": return `Diese Kreatur hat dauerhaft ${effect.kws.join(", ")}.`;
+    case "withCard": return `Verzauberte/ausgerüstete Karte: ${effect.effects.map(describeEffect).filter(Boolean).join(" ")}`;
+    case "groupAct": return { damage: `${effect.n} Schaden an jeder passenden Karte.`, destroy: "Zerstört alle passenden Karten.", exile: "Schickt alle passenden Karten ins Exil." }[effect.act];
+    case "exileIfDies": return "Stirbt die Kreatur in diesem Zug, kommt sie stattdessen ins Exil.";
+    case "amass": return `Amass ${effect.subtype} ${effect.n}: Marker auf deine Armee (oder neue Armee).`;
+    case "populate": return "Populate: Kopiere einen deiner Kreaturen-Spielsteine.";
+    case "bolster": return `Bolster ${effect.n}: Marker auf deine Kreatur mit der geringsten Widerstandskraft.`;
+    case "conniveOf": return "Connive: ziehen, abwerfen, bei Nichtland ein +1/+1-Marker.";
+    case "switchPT": return "Tauscht Stärke und Widerstandskraft bis zum Zugende.";
+    case "gyShuffle": return "Mischt den Friedhof in die Bibliothek.";
     case "melee": return "+1/+1 für jeden Gegner, den du in diesem Kampf angegriffen hast.";
     case "adapt": return `Adapt ${effect.n}: ${effect.n} +1/+1-Marker, falls die Karte keine hat.`;
     case "bounceOwn": return "Du legst ein eigenes Permanent zurück auf die Hand.";
@@ -1843,7 +2263,7 @@ function describeBase(effect) {
 const KIND_DE = {
   creature: "Kreatur", permanent: "Permanent", artifact: "Artefakt", enchantment: "Verzauberung", land: "Land", planeswalker: "Planeswalker",
   creatureOrPlaneswalker: "Kreatur oder Planeswalker", artifactOrEnchantment: "Artefakt oder Verzauberung", player: "Spieler", opponent: "Gegner",
-  any: "beliebiges Ziel (Spieler, Kreatur oder Planeswalker)", myCreature: "eigene Kreatur", playerOrPlaneswalker: "Spieler oder Planeswalker",
+  any: "beliebiges Ziel (Spieler, Kreatur oder Planeswalker)", myCreature: "eigene Kreatur", playerOrPlaneswalker: "Spieler oder Planeswalker", opponentOrPlaneswalker: "Gegner oder Planeswalker",
   spell: "Zauber", creatureSpell: "Kreaturenzauber", noncreatureSpell: "Nichtkreaturenzauber", instantOrSorcerySpell: "Spontan- oder Hexereizauber",
   gyAny: "Karte aus deinem Friedhof", gyCreature: "Kreaturenkarte aus deinem Friedhof", gyCreatureAny: "Kreaturenkarte aus einem Friedhof",
   gyArtifact: "Artefaktkarte aus deinem Friedhof", gyEnchantment: "Verzauberungskarte aus deinem Friedhof", gyLand: "Landkarte aus deinem Friedhof", gyPermanent: "Permanent-Karte aus deinem Friedhof"
@@ -1888,6 +2308,7 @@ function parseEffectText(text) {
   const unparsed = [];
   // „Choose a color. Add one mana of that color for each …“ / „… an amount of mana of that color equal to …“: ein Satz
   text = text.replace(/choose a color\. add (one mana of that color for each|an amount of mana of that color equal to) /i, (all, kind) => `Add mana of one chosen color ${/for each/i.test(kind) ? "for each" : "equal to"} `);
+  text = text.replace(/that player may pay ((?:\{[^}]+\})+)\. if (?:the|that) player doesn't, (?:you )?([^.]+)/i, (all, cost, then) => `${then[0].toUpperCase()}${then.slice(1)} unless that player pays ${cost}`);
   // Sätze trennen – aber nicht innerhalb von Anführungszeichen (verliehene Fähigkeiten enthalten eigene Punkte)
   const sentences = [];
   let current = "";
@@ -1913,8 +2334,21 @@ function parseEffectText(text) {
   while (sentences.length && !sentences.at(-1)) sentences.pop();
   for (let i = sentences.length - 1; i >= 0; i -= 1) if (!sentences[i]) sentences.splice(i, 1);
   let lastSentence = [];
+  let sharedX = null; // „draw X cards, where X is …. If you do, you lose X life“: dieselbe Menge gilt in den Folgesätzen
+  const findX = list => list.reduce((found, effect) => found ?? effect.xRef ?? (Array.isArray(effect.effects) ? findX(effect.effects) : null), null);
+  /** Mengen nachtragen; `null`, wenn der Satz ein X beschreibt, das niemand versteht (sonst wäre es stillschweigend 0). */
+  const settleX = (parsed, sentence, mark) => {
+    if (!parsed) return null;
+    const described = /\bwhere x is\b/i.test(sentence);
+    if (described) sharedX = findX(parsed);
+    const bound = sharedX && unboundX(parsed) ? bindX(parsed, sharedX) : parsed;
+    if (!described || !unboundX(bound)) return bound;
+    specs.length = mark;
+    return null;
+  };
   for (const sentence of sentences) {
-    const tryParts = parts => {
+    const sentenceMark = specs.length;
+    const tryParts = (parts, subject = null) => {
       const mark = specs.length;
       const out = [];
       for (const part of parts) {
@@ -1931,11 +2365,20 @@ function parseEffectText(text) {
           specs.length = mark;
           return null;
         }
+        // „Target player draws two cards and loses 2 life“: Verben in der dritten Person meinen das Subjekt des ersten Teils, nicht dich
+        if (subject && out.length > 0 && /^(?:loses|gains|draws|discards|mills|sacrifices)\b/i.test(part)) {
+          const who = out.find(effect => effect.who)?.who;
+          if (!who || !parsed.every(effect => effect.who)) {
+            specs.length = mark;
+            return null;
+          }
+          parsed = parsed.map(effect => (effect.who.k === "you" ? { ...effect, who } : effect));
+        }
         out.push(...parsed);
       }
       return out;
     };
-    const whole = tryParts([sentence]);
+    const whole = settleX(tryParts([sentence]), sentence, sentenceMark);
     if (whole?.length === 1 && whole[0].type === "insteadIf" && whole[0].effects.length === 1 && whole[0].effects[0].type === "thoseTokens") {
       // „If this spell was kicked, create five of those tokens instead.“: wiederholt die vorige Spielstein-Erzeugung mit anderer Anzahl
       const last = lastSentence.length === 1 && ["copyOf", "token"].includes(lastSentence[0].type) ? lastSentence[0] : null;
@@ -1958,7 +2401,9 @@ function parseEffectText(text) {
       continue;
     }
     const pieces = sentence.split(/,? then | and /).map(piece => piece.trim()).map((piece, index) => (index > 0 && /^\d+ damage to /i.test(piece) ? `~ deals ${piece}` : piece));
-    const split = pieces.length > 1 ? tryParts(pieces) : null;
+    const subject = pieces.length > 1 ? pieces[0].match(/^(?:target player|target opponent|each player|each opponent|that player|each other player)\b/i) : null;
+    // „draw X cards and lose X life, where X is …“: die Menge gilt für alle Teilsätze
+    const split = pieces.length > 1 ? settleX(tryParts(pieces, subject), sentence, sentenceMark) : null;
     if (split) {
       effects.push(...split);
       lastSentence = split;
@@ -2010,9 +2455,30 @@ function parseEntryCondition(text) {
 
 /** Bedingung eines Auslösers → Ereignis (`null`, wenn nicht unterstützt). */
 function triggerEvent(word, condition) {
+  return knownEvent(word, condition) ?? (/^when/i.test(word) ? commonEvent(condition) : null);
+}
+
+function knownEvent(word, condition) {
   let m;
   if (/^~ enters( the battlefield)?$/.test(condition)) return { event: "etb" };
   if (/^(equipped|enchanted) creature attacks$/.test(condition)) return { event: "attachedAttacks" };
+  if ((m = condition.match(/^(you|a player|an opponent) casts? (?:your|their) (first|second|third) (noncreature )?spell each turn$/)) && !(m[1] === "you" && m[2] === "second" && !m[3])) {
+    return { event: "castNth", castNth: { first: 1, second: 2, third: 3 }[m[2]], ...(m[3] ? { noncreature: true } : {}), scope: { owner: m[1] === "you" ? "you" : m[1] === "a player" ? "any" : "opp", another: false } };
+  }
+  if ((m = condition.match(/^(a player|an opponent) draws their second card each turn$/))) return { event: "youDrawSecond", scope: { owner: m[1] === "a player" ? "any" : "opp", another: false } };
+  if ((m = condition.match(/^you (create or sacrifice a token|create a token|create one or more tokens|sacrifice a token)$/))) {
+    const kind = /^create or/.test(m[1]) ? "tokenEither" : /^create/.test(m[1]) ? "tokenCreated" : "tokenSacrificed";
+    return { event: kind, ...(/one or more/.test(m[1]) ? { batch: true } : {}), scope: { owner: "you", another: false } };
+  }
+  if ((m = condition.match(/^one or more (other )?(.+?) (enter|die)$/)) && !/^creatures$/.test(m[2])) {
+    const words = m[2].match(/^(.+?)( you control.*| your opponents control.*| with .*)?$/);
+    const single = genericSubjectEvent(`${m[1] ? "another" : "a"} ${singular(words[1])}${(words[2] ?? "").replace("your opponents control", "an opponent controls")} ${m[3]}s`);
+    if (single) return { ...single, batch: true };
+  }
+  if (condition === "~ or another creature enters from your graveyard") return { event: "creatureEnters", scope: { owner: "any", another: false, fromGy: "yours" } };
+  if (condition === "one or more goaded creatures attack") return { event: "goadedAttack", scope: { owner: "any", another: false } };
+  if (condition === "you win a coin flip") return { event: "coinWon", scope: { owner: "you", another: false } };
+  if (condition === "a vehicle you control deals combat damage to a player") return { event: "creatureDealsCombatDamage", scope: { owner: "you", another: false, anyOf: ["vehicle"] } };
   if (condition === "you cycle a card" || condition === "you cycle another card") return { event: "youCycle", scope: { owner: "you", another: false } };
   if (/^you (?:cycle or discard|discard or cycle|discard) (?:a|another) card$/.test(condition)) return { event: "youDiscard", scope: { owner: "you", another: false } };
   if (condition === "you cycle ~" || condition === "you cycle this card") return { event: "cycled" };
@@ -2154,13 +2620,21 @@ function triggerEvent(word, condition) {
   return genericCastEvent(condition) ?? genericSubjectEvent(condition);
 }
 
+const MANA_HELPERS = {
+  quantity: text => parseQuantity(text, phrase => parseTargetSpec(phrase)),
+  forEach: text => parseForEach(text, phrase => parseTargetSpec(phrase)),
+  condition: text => parseCondition(text, phrase => parseTargetSpec(phrase)),
+  castFilter: words => genericCastEvent(`you cast ${words}`)?.castFilter ?? null
+};
+
 /** „Whenever you cast a <Filter> spell (with mana value N or greater | with {X} in its mana cost)“. */
 function genericCastEvent(condition) {
-  const m = condition.match(/^(you cast|an opponent casts|a player casts) (?:an? )?(?:(.+?) )?spell( with mana value (\d+) or (greater|less)| with \{x\} in its mana cost)?$/);
+  const m = condition.match(/^(you cast|an opponent casts|a player casts) (?:an? )?(?:(.+?) )?spell( with mana value (\d+)(?: or (greater|less))?| with \{x\} in its mana cost)?$/);
   if (!m) return null;
   const filter = {};
-  const words = (m[2] ?? "").replace(/ or /g, " | ").split(" ").filter(Boolean);
+  const words = (m[2] ?? "").replace(/,? (?:or|and\/or) |, /g, " | ").split(" ").filter(Boolean);
   const anyTypes = [];
+  const subtypes = [];
   for (const word of words) {
     if (word === "|") continue;
     if (["creature", "artifact", "enchantment", "instant", "sorcery", "planeswalker", "land", "battle"].includes(word)) anyTypes.push(word);
@@ -2170,10 +2644,21 @@ function genericCastEvent(condition) {
     else if (word === "colorless") filter.colorless = true;
     else if (word === "legendary") filter.legendary = true;
     else if (word === "historic") filter.historic = true;
+    else if (SUBTYPES.has(word)) subtypes.push(word);
+    else if (/^non-[a-z]+$/.test(word) && SUBTYPES.has(word.slice(4))) filter.nonSubtypes = [...(filter.nonSubtypes ?? []), word.slice(4)];
     else return null;
   }
+  if (words.includes("|") && [anyTypes.length, subtypes.length, filter.colors?.length, filter.nonTypes?.length].filter(Boolean).length > 1) {
+    // „a noncreature or Dragon spell“: verschiedenartige Alternativen, jede für sich; mit Zusätzen wird nicht geraten
+    const parts = words.join(" ").split(" | ");
+    if (m[3] || parts.some(part => part.includes(" "))) return null;
+    const single = parts.map(part => genericCastEvent(`${m[1]} a ${part} spell`)?.castFilter);
+    return single.every(Boolean) ? { event: "castSpell", castFilter: { anyOf: single }, scope: { owner: m[1] === "you cast" ? "you" : m[1] === "an opponent casts" ? "opp" : "any", another: false } } : null;
+  }
   if (anyTypes.length) filter.anyTypes = anyTypes;
-  if (m[4]) filter[m[5] === "greater" ? "mvMin" : "mvMax"] = Number(m[4]);
+  if (subtypes.length) filter.subtypes = subtypes;
+  if (m[4] && !m[5]) Object.assign(filter, { mvMin: Number(m[4]), mvMax: Number(m[4]) });
+  else if (m[4]) filter[m[5] === "greater" ? "mvMin" : "mvMax"] = Number(m[4]);
   if (m[3] && /\{x\}/.test(m[3])) filter.hasX = true;
   if (Object.keys(filter).length === 0) return null;
   return { event: "castSpell", castFilter: filter, scope: { owner: m[1] === "you cast" ? "you" : m[1] === "an opponent casts" ? "opp" : "any", another: false } };
@@ -2271,6 +2756,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
     stationAt = Number(/artifact creature at (\d+)\+/i.exec(String(oracleText))?.[1]) || (tiers.length > 0 ? tiers[tiers.length - 1].n : null);
   }
   // Modale Auslöser: „When ~ enters, choose one —“ mit Aufzählung (• …); ohne Aufzählung bleibt die Zeile unverändert.
+  const chapterModals = [];
   const modalTriggers = [];
   if (!/Instant|Sorcery/.test(typeLine ?? "")) {
     const keep = [];
@@ -2286,6 +2772,17 @@ export function parseCardText({ name, typeLine, oracleText }) {
         }
         i -= modeLines.length;
       }
+      const freeHeader = rawLines[i].match(/^(When|Whenever|At) (.+), choose (one or more|up to one|up to two|one or both|any number)\s*[\u2014-]\s*$/i);
+      if (freeHeader) {
+        const modes = [];
+        while (i + 1 < rawLines.length && /^[•*]\s*/.test(rawLines[i + 1])) modes.push(rawLines[(i += 1)].replace(/^[•*]\s*/, "").replace(/^[A-Z][A-Za-z' ,-]{2,40} \u2014 /, ""));
+        if (modes.length >= 2) {
+          const [min, max] = { "one or more": [1, modes.length], "up to one": [0, 1], "up to two": [0, 2], "one or both": [1, 2], "any number": [0, modes.length] }[freeHeader[3].toLowerCase()];
+          modalTriggers.push({ word: freeHeader[1], condition: freeHeader[2].toLowerCase(), modes, line: rawLines[i - modes.length], pick: 1, range: [min, max] });
+          continue;
+        }
+        i -= modes.length;
+      }
       const header = rawLines[i].match(/^(When|Whenever|At) (.+), choose (one|two)( at random)?\s*[\u2014-]\s*$/i);
       if (header) {
         const modes = [];
@@ -2296,17 +2793,47 @@ export function parseCardText({ name, typeLine, oracleText }) {
         }
         i -= modes.length;
       }
+      const commanderHeader = rawLines[i].match(/^(When|Whenever|At) (.+), choose one\. if you control a commander[^.]*, you may choose both instead\.?$/i);
+      if (commanderHeader) {
+        const modes = [];
+        while (i + 1 < rawLines.length && /^[•*]\s*/.test(rawLines[i + 1])) modes.push(rawLines[(i += 1)].replace(/^[•*]\s*/, ""));
+        if (modes.length === 2) {
+          modalTriggers.push({ word: commanderHeader[1], condition: commanderHeader[2].toLowerCase(), modes, line: rawLines[i - 2], pick: 1, commanderPick: 2 });
+          continue;
+        }
+        i -= modes.length;
+      }
+      // Saga-Kapitel mit Zufallsmodus: „I, II, III — Choose one at random —“
+      const chapterModes = rawLines[i].match(/^((?:I|II|III|IV|V|VI)(?:, (?:I|II|III|IV|V|VI))*) \u2014 choose one( at random)?\s*[\u2014-]\s*$/i);
+      if (chapterModes) {
+        const modes = [];
+        while (i + 1 < rawLines.length && /^[•*]\s*/.test(rawLines[i + 1])) modes.push(rawLines[(i += 1)].replace(/^[•*]\s*/, "").replace(/^[A-Z][A-Za-z' ]{2,30}! \u2014 /, ""));
+        if (modes.length >= 2) {
+          chapterModals.push({ chapters: chapterModes[1].split(", "), modes, line: rawLines[i - modes.length], random: Boolean(chapterModes[2]) });
+          continue;
+        }
+        i -= modes.length;
+      }
       keep.push(rawLines[i]);
     }
     rawLines = keep;
   }
   const result = { spell: null, triggers: [], activated: [], notes: [], statics: [], flashback: null, cycling: null, entersTapped: false, entersTappedUnless: null, shock: null, reveal: null };
 
+  // „{T}: Add … When you next cast a creature spell this turn, that creature enters with two additional +1/+1 counters on it.“
+  for (const line of rawLines) {
+    const rider = line.match(/\{T\}: Add .+\. When you next cast a creature spell this turn, that creature enters with (an|two|three) additional \+1\/\+1 counters? on it\.?$/i);
+    if (rider) result.manaRider = { creatureCounters: COUNT_WORD[rider[1].toLowerCase()] ?? 1 };
+  }
+
   // Cycling (Abwerfen aus der Hand gegen Mana: eine Karte ziehen oder nach Land suchen)
   for (const line of rawLines) {
     const cycling = line.match(/^(basic land|land|plains|island|swamp|mountain|forest)?cycling (\{[^}]+\}(?:\{[^}]+\})*)$/i);
     if (cycling) result.cycling = { cost: cycling[2], search: cycling[1] ? cycling[1].toLowerCase() : null };
   }
+  rawLines = expandKeywords(rawLines, result);
+  // „Whenever you cast an Aura, Equipment, or Vehicle spell, …“: Aufzählung ohne Kommas, damit die Bedingung ganz bleibt
+  rawLines = rawLines.map(line => line.replace(/^(whenever (?:you cast|an opponent casts|a player casts) an? )((?:[a-z]+, )+or [a-z]+)(?= spell)/i, (all, head, list) => head + list.replace(/, or |, /g, " or ")));
   const lines = rawLines
     .filter(line => !/^(basic land|land|plains|island|swamp|mountain|forest)?cycling \{/i.test(line))
     .map(stripPrefix)
@@ -2365,6 +2892,16 @@ export function parseCardText({ name, typeLine, oracleText }) {
           result.condCost = { amount: Number(condCostSpell[1]), cond };
           continue;
         }
+      }
+      if (/^rebound$/i.test(line)) {
+        result.rebound = true;
+        continue;
+      }
+      const reduceForEach = line.match(/^(?:[A-Z][A-Za-z' ]{2,30} — )?~ costs \{(\d+)\} less to cast for each (.+?)\.?$/);
+      const reduceForEachQ = reduceForEach && !/^(creature|land|artifact) on the battlefield$/i.test(reduceForEach[2]) ? parseForEach(reduceForEach[2], phrase => parseTargetSpec(phrase)) : null;
+      if (reduceForEachQ) {
+        result.costReductionQ = { amount: Number(reduceForEach[1]), q: reduceForEachQ };
+        continue;
       }
       const reduce = line.match(/^~ costs \{(\d+)\} less to cast for each (creature|land|artifact) on the battlefield\.?$/i);
       if (reduce) {
@@ -2428,6 +2965,12 @@ export function parseCardText({ name, typeLine, oracleText }) {
         const kind = additional[1].toLowerCase();
         const what = additional[3].toLowerCase() === "nonland permanent" ? "nonland" : additional[3].toLowerCase();
         result.additionalCost = [{ kind, n: COUNT_WORD[additional[2].toLowerCase()] ?? 1, ...(kind === "sacrifice" ? { what } : {}) }];
+        continue;
+      }
+      const groupCost = line.match(/^as an additional cost to cast ~, sacrifice (a|an|one|two|three) (.+?)\.?$/i);
+      const groupCostSpec = groupCost ? groupSpec(groupCost[2].toLowerCase()) : null;
+      if (groupCostSpec && !/target/.test(groupCost[2])) {
+        result.additionalCost = [{ kind: "sacrifice", n: COUNT_WORD[groupCost[1].toLowerCase()] ?? 1, what: "permanent", spec: groupCostSpec }];
         continue;
       }
       const lifeCost = line.match(/^as an additional cost to cast ~, pay (\d+|x) life\.?$/i);
@@ -3084,6 +3627,12 @@ export function parseCardText({ name, typeLine, oracleText }) {
       continue;
     }
     // Verzauberung (Aura): Ziel beim Wirken, bleibt danach an der Karte hängen.
+    const enchantBasic = line.match(/^enchant (plains|island|swamp|mountain|forest)$/i);
+    if (enchantBasic) {
+      result.aura = true;
+      result.spell = { effects: [], specs: [{ kind: "land", subtypes: [enchantBasic[1].toLowerCase()] }], unparsed: [], summary: "Verzauberung: hängt sich beim Auflösen an das Ziel." };
+      continue;
+    }
     const enchant = line.match(/^enchant (creature you control|creature|land|artifact|permanent)$/i);
     if (enchant) {
       const kind = { "creature you control": "myCreature", creature: "creature", land: "land", artifact: "artifact", permanent: "permanent" }[enchant[1].toLowerCase()];
@@ -3191,15 +3740,43 @@ export function parseCardText({ name, typeLine, oracleText }) {
     const colon = line.indexOf(": ");
     if (colon > 0 && colon < 90 && !/^(when|whenever|at) /i.test(line)) {
       const cost = parseAbilityCost(line.slice(0, colon));
-      const effectText = line.slice(colon + 2);
+      let effectText = line.slice(colon + 2);
       if (cost) {
-        const plainTap = cost.tap && !cost.mana && !cost.sacrifice && !cost.extra && !cost.mill && !/activate only/i.test(effectText);
-        if (/^add\b/i.test(effectText) && plainTap) continue; // einfaches Mana: wird als Manaquelle behandelt
+        // Einfaches Mana („{T}: Add …“) ist eine Manaquelle und benutzt den Stapel nicht; unverstandene Zusätze bleiben als Hinweis stehen
+        const plainTap = cost.tap && !cost.mana && !cost.sacrifice && !cost.extra && !cost.mill;
+        if (/^(?:add\b|for each color among permanents you control, add)/i.test(effectText) && plainTap) {
+          const mana = parseManaLine(effectText, MANA_HELPERS);
+          if (mana) {
+            result.manaAbilities = [...(result.manaAbilities ?? []), mana];
+            continue;
+          }
+          if (!/activate only/i.test(effectText)) {
+            result.notes.push(line);
+            continue;
+          }
+        }
         // „Activate only if <Bedingung>.“ wird zur Aktivierungsbedingung
+        // „Activate only during your turn / once each turn / as an instant“ als echte Einschränkung
+        const limits = {};
+        const restrict = effectText.match(/^(.*?)\s*activate only (during your turn, before attackers are declared|during your turn|during your upkeep|during combat|once each turn|as an instant|as a sorcery|during your turn and only once each turn|during your upkeep and only once each turn|as a sorcery and only once each turn)\.?$/i);
+        if (restrict) {
+          const words = restrict[2].toLowerCase();
+          if (/your turn/.test(words)) limits.activateIf = { kind: "yourTurn" };
+          if (/before attackers/.test(words)) limits.activateIf = { kind: "beforeAttackers" };
+          if (/combat/.test(words)) limits.activateIf = { kind: "inCombat" };
+          if (/once each turn/.test(words)) limits.perTurn = 1;
+          if (/upkeep/.test(words)) {
+            // Es gibt im Spiel kein Prioritätsfenster in der Versorgung
+            result.notes.push(line);
+            continue;
+          }
+          if (/as a sorcery/.test(words)) limits.sorcery = true;
+          effectText = restrict[1];
+        }
         const onlyIf = effectText.match(/^(.*?)\s*activate only if (.+?)\.?$/i);
         const activateIf = onlyIf ? parseCondition(onlyIf[2], phrase => parseTargetSpec(phrase)) : null;
         const parsed = parseEffectText(activateIf ? onlyIf[1] : effectText);
-        result.activated.push({ index: result.activated.length, text: line, cost, sorcery: /activate (this ability )?only as a sorcery/i.test(line), ...(cost.discardSelf ? { zone: "hand" } : {}), ...(activateIf ? { activateIf } : {}), ...parsed });
+        result.activated.push({ index: result.activated.length, text: line, cost, sorcery: /activate (this ability )?only as a sorcery/i.test(line), ...(cost.discardSelf ? { zone: "hand" } : {}), ...(activateIf ? { activateIf } : {}), ...parsed, ...limits });
         continue;
       }
       if (/^(\{|sacrifice|discard|pay|exile|remove|tap|untap|return)/i.test(line)) {
@@ -3279,6 +3856,82 @@ export function parseCardText({ name, typeLine, oracleText }) {
       continue;
     }
 
+    // „As ~ enters, remove all counters from any number of artifacts, creatures, and enchantments. ~ enters with X +1/+1 counters …“
+    if (/^as ~ enters, remove all counters from any number of artifacts, creatures, and enchantments\. ~ enters with x \+1\/\+1 counters on it, where x is twice the number of counters removed this way\.?$/i.test(line)) {
+      result.absorbCounters = { types: ["artifact", "creature", "enchantment"], mult: 2 };
+      continue;
+    }
+    // Exert: „If ~ hasn't been exerted this turn, you may exert it as it attacks. When you do, …“ / „You may exert ~ as it attacks. When you do, …“
+    const exert = line.match(/^(if ~ hasn't been exerted this turn, )?you may exert (?:it|~) as it attacks\. when you do, (.+)$/i);
+    if (exert) {
+      const parsed = parseEffectText(exert[2]);
+      if (parsed.specs.length === 0) {
+        const may = { type: "may", effects: [{ type: "exert" }, ...parsed.effects] };
+        result.triggers.push({ event: "attacks", text: line, ...parsed, effects: exert[1] ? [{ type: "ifCond", cond: { kind: "notExerted" }, effects: [may] }] : [may] });
+        continue;
+      }
+    }
+    // Ländern Grundland-Typen geben (Urborg, Yavimaya, Dryad) bzw. sie darin verwandeln (Blood Moon)
+    const landTypes = line.match(/^(each land is an? (plains|island|swamp|mountain|forest) in addition to its other land types|lands you control are every basic land type in addition to their other types|nonbasic lands are (plains|islands|swamps|mountains|forests))\.?$/i);
+    if (landTypes) {
+      const word = (landTypes[2] ?? landTypes[3] ?? "").toLowerCase();
+      result.landsAre = { types: word ? [word === "plains" ? word : word.replace(/s$/, "")] : ["plains", "island", "swamp", "mountain", "forest"], mine: !word, replace: Boolean(landTypes[3]) };
+      continue;
+    }
+    const moreLands = line.match(/^you may play (two|three) additional lands on each of your turns\.?$/i);
+    if (moreLands) {
+      result.extraLand = COUNT_WORD[moreLands[1].toLowerCase()];
+      continue;
+    }
+    const sureSpells = line.match(/^(?:(.+?) )?spells you control can't be countered\.?$/i);
+    const sureFilter = sureSpells?.[1] ? MANA_HELPERS.castFilter(`${sureSpells[1].toLowerCase()} spell`) : null;
+    if (sureSpells && (!sureSpells[1] || sureFilter)) {
+      result.spellsUncounterable = sureFilter ?? {};
+      continue;
+    }
+    const enterDouble = line.match(/^if an? (artifact or creature|creature|permanent|artifact|enchantment) entering causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time\.?$/i);
+    if (enterDouble) {
+      result.enterDouble = enterDouble[1].toLowerCase() === "permanent" ? [] : enterDouble[1].toLowerCase().split(" or ");
+      continue;
+    }
+    // Wild Growth, Overgrowth, Utopia Sprawl: zusätzliches Mana der verzauberten Länder
+    const landAura = line.match(/^whenever enchanted (?:land|forest) is tapped for mana, its controller adds an additional (.+?)\.?$/i);
+    if (landAura) {
+      const symbols = [...landAura[1].matchAll(/\{([WUBRGC])\}/gi)].map(match => [match[1].toUpperCase()]);
+      const extra = /^(?:\{[WUBRGC]\})+$/i.test(landAura[1]) ? symbols : { "one mana of any color": [["W", "U", "B", "R", "G"]], "one mana of the chosen color": [["chosen"]], "two mana of any one color": null }[landAura[1].toLowerCase()];
+      if (extra) {
+        result.landAuraMana = extra;
+        continue;
+      }
+    }
+    // „Whenever one or more other creatures you control enter, if one or more of them entered from a graveyard or was cast from a graveyard, …“
+    const fromGrave = line.match(/^whenever one or more other creatures you control enter, if one or more of them entered from a graveyard or was cast from a graveyard, (.+)$/i);
+    if (fromGrave) {
+      result.triggers.push({ event: "creatureEnters", scope: { owner: "you", another: true, fromGy: "any" }, batch: true, text: line, ...parseEffectText(fromGrave[1]) });
+      continue;
+    }
+    const equipLess = line.match(/^equip abilities you activate that target ~ cost \{(\d+)\} less to activate\.?$/i);
+    if (equipLess) {
+      result.equipDiscount = Number(equipLess[1]);
+      continue;
+    }
+    if (/^(?:metalcraft \u2014 )?equipment you control have equip \{0\} as long as you control three or more artifacts\.?$/i.test(line)) {
+      result.equipFree = { artifacts: 3 };
+      continue;
+    }
+    if (/^if a land entering causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time\.?$/i.test(line)) {
+      result.landTriggerDouble = true;
+      continue;
+    }
+    // „Whenever (another) permanent you control is put into a graveyard/leaves the battlefield, if it had counters on it, …“
+    const counterLeave = line.match(/^whenever (a|another) (.+?) you control (is put into a graveyard from the battlefield|dies|leaves the battlefield), if it had (?:one or more )?counters on it, (.+)$/i);
+    const counterSpec = counterLeave ? parseTargetSpec(`target ${counterLeave[2].toLowerCase()}`) : null;
+    if (counterSpec) {
+      const parsed = parseEffectText(counterLeave[4]);
+      result.triggers.push({ event: /^leaves/i.test(counterLeave[3]) ? "permanentLeaves" : "permanentDies", scope: { owner: "you", another: /another/i.test(counterLeave[1]), counter: "any", spec: counterSpec }, text: line, ...parsed });
+      continue;
+    }
+
     // Auslöser
     const trigger = line.match(/^(When|Whenever|At) (.+?), (.+)$/);
     if (trigger) {
@@ -3289,8 +3942,8 @@ export function parseCardText({ name, typeLine, oracleText }) {
           ? [{ event: "creatureEnters", scope: { owner: "you", another: false, commander: true } }, { event: "creatureAttacks", scope: { owner: "you", another: false, commander: true } }]
           : /^~ enters( the battlefield)? or dies$/.test(condition)
           ? [triggerEvent(trigger[1], "~ enters"), triggerEvent(trigger[1], "~ dies")]
-          : /^~ attacks or blocks$/.test(condition)
-          ? [triggerEvent(trigger[1], "~ attacks"), triggerEvent(trigger[1], "~ blocks")]
+          : /^~ (attacks or blocks|blocks or becomes blocked|attacks or becomes blocked)$/.test(condition)
+          ? condition.slice(2).split(" or ").map(part => triggerEvent(trigger[1], `~ ${part}`))
           : /^.+? and (?:whenever|at) .+$/.test(condition)
           ? // „When ~ enters and whenever you cast …“ / „When ~ enters and at the beginning of your upkeep“: zwei Auslöser, ein Effekt
             (() => {
@@ -3299,8 +3952,8 @@ export function parseCardText({ name, typeLine, oracleText }) {
             })()
           : [triggerEvent(trigger[1], condition)];
       if (events.every(Boolean)) {
-        const selfEvent = events.every(event => ["etb", "attacks", "blocks", "dealsCombatDamage", "dies", "leaves", "dealtDamage", "selfCounter"].includes(event.event));
-        const effectText = selfEvent ? trigger[3].replace(/\b(on|it deals|returns?|gets?) (?:it|her|him)\b/g, match => match.replace(/\b(?:it|her|him)$/, "~")) : trigger[3];
+        const selfEvent = events.every(event => ["etb", "attacks", "blocks", "dealsCombatDamage", "dies", "leaves", "dealtDamage", "selfCounter", "becomesBlocked", "becomesTarget", "dealsDamage"].includes(event.event));
+        const effectText = selfEvent ? trigger[3].replace(/\b(on|it deals|returns?|gets?) (?:it|her|him)\b/g, match => match.replace(/\b(?:it|her|him)$/, "~")).replace(/^(you may )?sacrifice it\.?$/i, "$1sacrifice ~") : trigger[3];
         const parsed = parseEffectText(effectText);
         if (parsed.specs.filter(spec => spec.limitGroup === undefined).length <= 3) {
           for (const event of events) result.triggers.push({ ...event, text: line, ...parsed });
@@ -3308,6 +3961,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
         }
       }
     }
+    if (commonLine(line, result, COMMON_HELPERS)) continue;
     const generic = genericStatic(line);
     if (generic) {
       result.statics.push(generic);
@@ -3315,10 +3969,16 @@ export function parseCardText({ name, typeLine, oracleText }) {
     }
     result.notes.push(line);
   }
+  for (const modal of chapterModals) {
+    const numbers = modal.chapters.map(item => ({ I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6 })[item.toUpperCase()]);
+    const modes = modal.modes.map(text => ({ label: text, ...parseEffectText(text) }));
+    result.saga = { max: Math.max(result.saga?.max ?? 0, ...numbers) };
+    for (const chapter of numbers) result.triggers.push({ event: "chapter", chapter, text: modal.line, modes, ...(modal.random ? { random: true } : {}), effects: [], specs: [], unparsed: modes.flatMap(mode => mode.unparsed) });
+  }
   for (const modal of modalTriggers) {
     const events = modal.condition === "~ attacks or blocks" ? [triggerEvent(modal.word, "~ attacks"), triggerEvent(modal.word, "~ blocks")] : modal.condition === "~ enters or attacks" ? [triggerEvent(modal.word, "~ enters"), triggerEvent(modal.word, "~ attacks")] : [triggerEvent(modal.word, modal.condition)];
     const modes = modal.modes.map(text => ({ label: text, ...parseEffectText(text) }));
-    if (events.every(Boolean) && modes.every(mode => mode.specs.length <= 2)) for (const event of events) result.triggers.push({ ...event, text: modal.line, modes, ...(modal.pick > 1 ? { pick: modal.pick } : {}), ...(modal.random ? { random: true } : {}), effects: [], specs: [], unparsed: modes.flatMap(mode => mode.unparsed) });
+    if (events.every(Boolean) && modes.every(mode => mode.specs.length <= 2)) for (const event of events) result.triggers.push({ ...event, text: modal.line, modes, ...(modal.pick > 1 ? { pick: modal.pick } : {}), ...(modal.commanderPick ? { commanderPick: modal.commanderPick } : {}), ...(modal.range ? { range: modal.range } : {}), ...(modal.random ? { random: true } : {}), effects: [], specs: [], unparsed: modes.flatMap(mode => mode.unparsed) });
     else result.notes.push(`${modal.word} ${modal.condition}, choose one — ${modal.modes.join(" • ")}`);
   }
   for (const tier of tiers) {
@@ -3337,6 +3997,11 @@ export function parseCardText({ name, typeLine, oracleText }) {
   }
   if (result.returnExiled) {
     for (const trigger of result.triggers) for (const effect of trigger.effects) if (effect.type === "exile") effect.until = true;
+  }
+  // Aura mit „Other creatures …“ (Vampirism): gemeint sind alle außer der verzauberten Kreatur, das kann die Engine noch nicht
+  if (result.aura && result.statics.some(item => item.scope === "youOther")) {
+    result.statics = result.statics.filter(item => item.scope !== "youOther");
+    result.notes.push("Other creatures (außer der verzauberten Kreatur)");
   }
   return checkOverload(result);
 }

@@ -16,7 +16,7 @@ describe("quantity: Mengenangaben", () => {
   });
 
   it("lehnt Unbekanntes ab (kein Raten)", () => {
-    expect(parseQuantity("the number of colors of mana spent to cast ~", spec)).toBeNull();
+    expect(parseQuantity("the number of planets you have visited this game", spec)).toBeNull();
     expect(parseQuantity("the amount of mana spent to cast it", spec)).toBeNull();
   });
 

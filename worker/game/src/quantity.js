@@ -15,7 +15,7 @@ export function singular(phrase) {
     .join(" ");
 }
 
-const REF = { its: "it", "~'s": "self", "that creature's": "it", "that permanent's": "it", "that card's": "it", "that spell's": "it", "that artifact's": "it", "the sacrificed creature's": "it", "the exiled creature's": "it", "the exiled card's": "it", "enchanted creature's": "attached", "equipped creature's": "attached" };
+const REF = { its: "it", "~'s": "self", "that creature's": "it", "that permanent's": "it", "that card's": "it", "that spell's": "it", "that artifact's": "it", "the sacrificed creature's": "sacrificed", "the exiled creature's": "it", "the exiled card's": "it", "enchanted creature's": "attached", "equipped creature's": "attached" };
 
 /**
  * @param {string} text Mengenangabe (ohne „where X is“/„equal to“)
@@ -28,7 +28,10 @@ export function parseQuantity(text, parseSpec) {
     mult = 2;
     t = t.slice(6);
   }
-  const done = q => (q ? { ...q, ...(mult !== 1 ? { mult } : {}) } : null);
+  let half = null;
+  const halved = t.match(/^half (.+?), rounded (up|down)$/);
+  if (halved && mult === 1) [, t, half] = halved;
+  const done = q => (q ? { ...q, ...(mult !== 1 ? { mult } : {}), ...(half ? { half } : {}) } : null);
   let m;
   if ((m = t.match(/^(its|~'s|that creature's|that permanent's|that card's|that spell's|that artifact's|the sacrificed creature's|the exiled creature's|the exiled card's|enchanted creature's|equipped creature's) (power|toughness|mana value)$/))) {
     return done({ kind: "stat", ref: REF[m[1]], stat: m[2] === "mana value" ? "mv" : m[2] });
@@ -37,6 +40,15 @@ export function parseQuantity(text, parseSpec) {
     return done({ kind: "stat", ref: /sacrificed/.test(t) ? "sacrificed" : "it", stat: m[1] === "mana value" ? "mv" : m[1] });
   }
   if ((m = t.match(/^the sacrificed (?:permanent|creature|artifact)'s (power|toughness|mana value)$/))) return done({ kind: "stat", ref: "sacrificed", stat: m[1] === "mana value" ? "mv" : m[1] });
+  if (/^your life total$/.test(t)) return done({ kind: "life" });
+  if (/^the (?:amount of )?life you(?:'ve)? gained this turn$/.test(t)) return done({ kind: "lifeGained" });
+  if (/^the number of basic land types among lands you control$/.test(t)) return done({ kind: "domain" });
+  if (/^the number of cards you've drawn this turn$/.test(t)) return done({ kind: "drawnThisTurn" });
+  if (/^the number of card types among cards in your graveyard$/.test(t)) return done({ kind: "graveyardTypes" });
+  if (/^the number of creatures that died this turn$/.test(t)) return done({ kind: "diedThisTurn" });
+  if (/^the number of creatures in your party$/.test(t)) return done({ kind: "party" });
+  if (/^the total power of creatures you control$/.test(t)) return done({ kind: "totalPower" });
+  if ((m = t.match(/^the number of (?:(creature|land|artifact|enchantment|instant and sorcery|instant|sorcery) )?cards in all graveyards$/))) return done({ kind: "zone", zone: "allGraveyards", type: m[1] ?? null });
   if (/^the life lost this way$/.test(t)) return done({ kind: "lifeLost" });
   if (/^the number of opponents?(?: you have)?$/.test(t)) return done({ kind: "opponents" });
   if (/^the number of opponents? you attacked this turn$/.test(t)) return done({ kind: "oppAttacked" });
@@ -46,6 +58,21 @@ export function parseQuantity(text, parseSpec) {
   if ((m = t.match(/^the greatest (power|toughness|mana value) among (creatures|artifacts|permanents|other creatures) you control$/))) {
     return done({ kind: "greatest", stat: m[1] === "mana value" ? "mv" : m[1], what: m[2].replace(/^other /, "").replace(/s$/, ""), other: m[2].startsWith("other") });
   }
+  if (/^the greatest mana value among cards revealed this way$/.test(t)) return done({ kind: "revealed", stat: "greatest" });
+  if ((m = t.match(/^the number of (nonland )?cards? revealed this way$/))) return done({ kind: "revealed", nonland: Boolean(m[1]) });
+  if (/^the total mana value of those cards$/.test(t)) return done({ kind: "milledTotal" });
+  if ((m = t.match(/^the number of opponents who control an? (.+)$/))) {
+    const spec = parseSpec(`target ${m[1]}`);
+    return spec ? done({ kind: "oppsControl", spec }) : null;
+  }
+  if ((m = t.match(/^your devotion to (white|blue|black|red|green)(?: and (white|blue|black|red|green))?$/))) return done({ kind: "devotion", colors: [m[1], m[2]].filter(Boolean).map(word => COLOR_WORDS[word]) });
+  if (/^(?:the number of spells|the number of spell) you've cast this turn$/.test(t)) return done({ kind: "castsThisTurn" });
+  if ((m = t.match(/^the number of (.+?) you control (with .+)$/))) {
+    const spec = parseSpec(`target ${singular(m[1])} ${m[2]}`);
+    return spec ? done({ kind: "count", spec, who: "you" }) : null;
+  }
+  if (/^the number of colors of mana spent to cast ~$/.test(t)) return done({ kind: "colorsSpent" });
+  if (/^the number of your opponents who were dealt combat damage by ~ or a dragon this turn$/.test(t)) return done({ kind: "oppsHitBySelfOrDragon" });
   if (/^the number of differently named lands you control$/.test(t)) return done({ kind: "distinctLands" });
   if ((m = t.match(/^the number of (nonartifact creatures|permanents?|creatures?) destroyed this way$/))) return done({ kind: "destroyedThisWay", ...(/nonartifact/.test(m[1]) ? { nonartifactCreatures: true } : {}) });
   if ((m = t.match(/^the number of (creature |land |artifact )?cards? exiled this way$/))) return done({ kind: "exiledThisWay", type: m[1] ? m[1].trim() : null });
@@ -84,6 +111,18 @@ export function attachQuantity(effects, quantity, field = "xRef") {
 /** Hat ein Effekt (oder ein verschachtelter) eine X-Zahl? */
 export const usesX = effects => effects.some(effect => ["X", "-X"].includes(effect.n) || effect.count === "X" || ["X", "-X"].includes(effect.p) || ["X", "-X"].includes(effect.th) || (Array.isArray(effect.effects) && usesX(effect.effects)));
 
+const ownX = effect => [effect.n, effect.count, effect.p, effect.th].some(v => v === "X" || v === "-X") || Object.values(effect.filter ?? {}).includes("X") || /\{x\}/i.test(effect.unlessPay ?? "");
+
+/** Steht irgendwo ein X, dessen Wert nirgends beschrieben ist? */
+export const unboundX = effects => effects.some(effect => (ownX(effect) && !effect.xRef && !effect.xPer && !effect.nFromDamage) || (Array.isArray(effect.effects) && unboundX(effect.effects)));
+
+/** Trägt eine Menge überall dort nach, wo sie noch fehlt (Vorhandenes bleibt). */
+export const bindX = (effects, quantity) =>
+  effects.map(effect => {
+    const next = Array.isArray(effect.effects) ? { ...effect, effects: bindX(effect.effects, quantity) } : effect;
+    return unboundX([{ ...effect, effects: undefined }]) ? attachQuantity([{ ...next, effects: undefined }], quantity).map(item => ({ ...item, ...(next.effects ? { effects: next.effects } : {}) }))[0] : next;
+  });
+
 /**
  * Formt „… equal to <Menge>“ in die X-Form um, damit die normalen Satzregeln greifen.
  * @returns {{ text: string, quantity: string } | null}
@@ -121,6 +160,7 @@ const countOf = word => (/^\d+$/.test(word) ? Number(word) : COUNT[word] ?? null
 export function parseCondition(text, parseSpec) {
   const t = String(text ?? "").toLowerCase().trim();
   let m;
+  if ((m = t.match(/^you control (\w+) or more lands with different names$/))) return countOf(m[1]) ? { kind: "quantityAtLeast", n: countOf(m[1]), q: { kind: "distinctLands" } } : null;
   if (/^you control three or more creatures with different powers$/.test(t)) return { kind: "coven" };
   if ((m = t.match(/^you control (a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|\d+)(?: or more)? (.+)$/)) && !/^(commander|your commander)$/.test(m[2])) {
     const n = countOf(m[1]);
@@ -141,7 +181,9 @@ export function parseCondition(text, parseSpec) {
   if (/^an opponent controls more lands than you$/.test(t)) return { kind: "oppMoreLands" };
   if ((m = t.match(/^you have (\d+) or (more|less) life$/))) return { kind: "life", n: Number(m[1]), op: m[2] === "more" ? "gte" : "lte" };
   if (/^you have no cards in hand$/.test(t)) return { kind: "emptyHand" };
-  if ((m = t.match(/^there are (\w+) or more cards in your graveyard$/))) return countOf(m[1]) ? { kind: "graveyard", n: countOf(m[1]) } : null;
+  if ((m = t.match(/^(?:there are )?(\w+) or more cards (?:are )?in your graveyard$/))) return countOf(m[1]) ? { kind: "graveyard", n: countOf(m[1]) } : null;
+  if (/^(?:~|it|this spell) was cast from your hand$/.test(t)) return { kind: "castFromHand" };
+  if (/^it's the first combat phase of (?:your|the) turn$/.test(t)) return { kind: "firstCombat" };
   if ((m = t.match(/^(?:~|it|this spell) was cast from exile$/))) return { kind: "castFromExile" };
   if ((m = t.match(/^you cast (?:~|it|this spell) during your main phase$/))) return { kind: "castInMain" };
   if (/^(?:~|it|this spell) was kicked$/.test(t)) return { kind: "kicked" };

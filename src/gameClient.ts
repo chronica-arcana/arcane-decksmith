@@ -133,6 +133,8 @@ export type GamePlayer = {
   graveyard: GameCard[];
   exile: GameCard[];
   command: GameCard[];
+  /** Ausgephaste Permanents: existieren bis zum nächsten Zug ihres Kontrolleurs nicht (fehlt bei älterem Spielserver). */
+  phased?: GameCard[];
   /** Nur für den Besitzer: gerade angesehene Bibliothekskarten (oberste zuerst). */
   looking: GameCard[] | null;
   /** Oberste Bibliothekskarte, wenn sie sichtbar ist (offen gespielt oder eigene Erlaubnis „from the top of your library“). */
@@ -222,7 +224,7 @@ export type GameAction =
   | { type: "foretell"; id: string; tap?: string[] }
   | { type: "damage"; id: string; delta: number }
   | { type: "moveOther"; id: string; to: "graveyard" | "exile" | "hand" }
-  | { type: "activate"; id: string; index: number; targets?: string[]; tap?: string[]; pay?: string[] }
+  | { type: "activate"; id: string; index: number; x?: number; targets?: string[]; tap?: string[]; pay?: string[] }
   | { type: "choose"; ids: string[] }
   | { type: "manualDone" }
   | { type: "ability"; text: string }

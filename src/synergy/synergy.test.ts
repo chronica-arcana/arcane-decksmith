@@ -40,6 +40,50 @@ describe("Tags", () => {
   });
 });
 
+describe("Karten, die auf das ganze Team wirken", () => {
+  const thicket = card("Thickest in the Thicket", "Enchantment", "When this enchantment enters, put X +1/+1 counters on target creature, where X is that creature's power.\nAt the beginning of your end step, draw two cards if you control the creature with the greatest power or tied for the greatest power.", { cmc: 5 });
+  const giant = card("Koloss", "Creature — Giant", "", { cmc: 7 });
+  const anthem = card("Glorious Anthem", "Enchantment", "Creatures you control get +1/+1.");
+  const reasons = (cards: SynergyCard[], a: SynergyCard, b: SynergyCard) => edge(cards, a, b).flatMap(item => item.reasons.map(reason => reason.ruleId));
+
+  it("Thickest in the Thicket arbeitet mit jeder Kreatur, am besten mit starken und mit Verstärkern", () => {
+    const cards = [thicket, giant, vanilla, anthem];
+    expect(edge(cards, thicket, vanilla)).toHaveLength(1);
+    expect(edge(cards, thicket, giant)[0].weight).toBeGreaterThan(edge(cards, thicket, vanilla)[0].weight);
+    expect(reasons(cards, thicket, giant)).toContain("power-body");
+    expect(reasons(cards, thicket, anthem)).toContain("power-boost");
+    expect(connectivityOf(buildSynergyGraph(cards)).get(thicket.id)).toBe("connected");
+  });
+
+  it("ein Bonus für alle Kreaturen verbindet Kreaturen und Spielsteinerzeuger, aber keine übrigen Karten", () => {
+    const maker = card("Raise the Alarm", "Instant", "Create two 1/1 white Soldier creature tokens.");
+    const cards = [anthem, vanilla, maker, altar];
+    expect(reasons(cards, anthem, vanilla)).toEqual(["team-boost"]);
+    expect(reasons(cards, anthem, maker)).toContain("team-boost");
+    expect(edge(cards, anthem, altar)).toEqual([]);
+  });
+
+  it("gezielte, farb- oder stammesgebundene Boni und Entfernung gelten nicht als teamweit", () => {
+    for (const text of ["Target creature you control gains hexproof until end of turn.", "White creatures you control get +1/+1.", "Other Merfolk creatures you control get +1/+1.", "Creatures you don't control get -1/-1."]) {
+      expect(tagsOf(card("Probe", "Enchantment", text)), text).not.toContain("team_boost");
+    }
+    const swords = tagsOf(card("Swords to Plowshares", "Instant", "Exile target creature. Its controller gains life equal to its power."));
+    expect(swords).not.toContain("power_payoff");
+    expect(swords).not.toContain("creature_care");
+  });
+
+  it.each([
+    ["Umwandlung", card("Lightning Rift", "Enchantment", "Whenever a player cycles a card, you may pay {1}. If you do, Lightning Rift deals 2 damage to any target."), card("Windfall Bird", "Creature — Bird", "Flying\nCycling {U}"), "cycling"],
+    ["Kreaturenzauber", card("Beast Whisperer", "Creature — Elf Druid", "Whenever you cast a creature spell, draw a card."), vanilla, "creature-spells"],
+    ["−1/−1-Marker", card("Obelisk Spider", "Creature — Spider", "Whenever you put one or more -1/-1 counters on a creature, each opponent loses 1 life and you gain 1 life."), card("Incremental Blight", "Sorcery", "Put a -1/-1 counter on target creature."), "minus-counters"],
+    ["Enttappen", card("Seedborn Muse", "Creature — Spirit", "Untap all permanents you control during each other player's untap step."), card("Llanowar Elves", "Creature — Elf Druid", "{T}: Add {G}."), "untap-team"],
+    ["Opfern durch beliebige Spieler", card("Mayhem Devil", "Creature — Devil", "Whenever a player sacrifices a permanent, Mayhem Devil deals 1 damage to any target."), altar, "outlet-payoff"],
+    ["Aktivierte Fähigkeiten", card("Training Grounds", "Enchantment", "Activated abilities of creatures you control cost {2} less to activate."), card("Shivan Dragon", "Creature — Dragon", "Flying\n{R}: Shivan Dragon gets +1/+0 until end of turn."), "activated"]
+  ])("%s", (_, a, b, rule) => {
+    expect(reasons([a, b], a, b)).toContain(rule);
+  });
+});
+
 describe("Graph", () => {
   it("verbindet Futter, Outlet und Payoff mit Begründung", () => {
     const [found] = edge([altar, artist, fodder], altar, artist);
