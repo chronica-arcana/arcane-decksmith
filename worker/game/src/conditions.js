@@ -57,7 +57,16 @@ export function broadCondition(text, { parseCondition, parseQuantity, parseSpec,
   }
   if ((m = t.match(/^x is (\w+) or (more|less|greater)$/)) && countOf(m[1])) return fact("x", { n: countOf(m[1]), less: m[2] === "less" });
   if (/^~ attacks the most life$/.test(t)) return fact("attacksMostLife");
+  if (/^an opponent lost life this turn$/.test(t)) return fact("oppLostLife");
+  if (/^you attacked this turn$/.test(t)) return fact("attacked");
+  if ((m = t.match(/^an opponent controls (\w+) or more (.+)$/)) && countOf(m[1])) {
+    const what = spec(m[2]);
+    return what && !what.ctrl && !what.optional ? fact("oppControls", { n: countOf(m[1]), spec: what }) : null;
+  }
+  if ((m = t.match(/^you(?:'ve)? sacrificed an? (artifact|creature|food|clue|treasure|land|enchantment|blood) this turn$/))) return fact("turnLog", { key: `sacrificed:${m[1]}`, n: 1 });
+  if ((m = t.match(/^(a|\w+ or more) cards? left your graveyard this turn$/))) return fact("turnLog", { key: "leftGy", n: countOf(m[1].split(" ")[0]) });
   // Eigene Zonen
+  if ((m = t.match(/^you have (?:exactly )?(\w+) cards in (?:your )?hand$/)) && countOf(m[1])) return { kind: "allOf", conds: ["more", "less"].map(side => compare({ kind: "zone", zone: "hand" }, m[1], side)) };
   if ((m = t.match(new RegExp(`^you have ${HOW_MANY} cards in (?:your )?hand$`)))) return compare({ kind: "zone", zone: "hand" }, m[1], m[2]);
   if ((m = t.match(/^there (?:are|is) (\w+) or more (.+?) cards in your graveyard$/)) || (m = t.match(/^there's (an?) (.+?) card in your graveyard$/)) || (m = t.match(/^there is (an?) (.+?) card in your graveyard$/))) {
     const n = countOf(m[1]);
@@ -140,6 +149,10 @@ export function factHolds(game, ctx, cond, k) {
   const statOf = (player, stat) => stat === "life" ? player.life : stat === "hand" ? player.hand.length : player.battlefield.filter(id => k.defOf(game, game.cards[id]).types[stat]).length;
   switch (cond.fact) {
     case "turnLog": return (cond.any ? game.seats.reduce((sum, id) => sum + (log(id)[cond.key] ?? 0), 0) : log(ctx.controller)[cond.key] ?? 0) >= cond.n;
+    case "oppTurn": return game.turn.active !== ctx.controller;
+    case "oppLostLife": return k.alive(game).some(id => id !== ctx.controller && k.lifeLost(game, id) > 0);
+    case "attacked": return Boolean(log(ctx.controller).attacked);
+    case "oppControls": return others.some(player => player.battlefield.filter(id => k.fitsSpec(game, id, cond.spec, ctx.controller, source)).length >= cond.n);
     case "atMost": return k.evalQuantity(game, ctx, cond.q) <= cond.n;
     case "crime": return me.crimeTurn === game.turn.number;
     case "castKinds": {

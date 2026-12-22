@@ -302,6 +302,11 @@ export function parseCopyExceptions(text) {
       mods.addSubtypes.push(m[4]);
     } else if ((m = part.match(/^(?:it|they) (?:enters|enter) with (\w+) additional \+1\/\+1 counters? on (?:it|them)$/))) mods.plusCounters = m[1];
     else if (/^it's an artifact in addition to its other types$/.test(part)) mods.artifact = true;
+    else if (/^it's an enchantment in addition to its other types$/.test(part)) mods.enchantment = true;
+    else if (/^it's legendary$/.test(part)) mods.legendary = true;
+    else if (/^it has changeling$/.test(part)) mods.kws.push("changeling");
+    else if ((m = part.match(/^it's (?:a|an) ([a-z]+)(?: creature)? in addition to its other (?:creature|land) types$/))) mods.addSubtypes.push(m[1]);
+    else if ((m = part.match(/^it enters with an? ([a-z]+) counter on it$/))) mods.enterCounter = m[1];
     else return null;
   }
   return mods;

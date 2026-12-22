@@ -260,6 +260,10 @@ export const REWRITES = [
     result.triggers.push({ event: "etb", text: "Exploit", summary: "Exploit: Du darfst eine Kreatur opfern.", specs: [], unparsed: [], effects: [{ type: "may", effects: [{ type: "sacrifice", who: { k: "you" }, what: "creature" }] }, { type: "ifDid", effects: [{ type: "fireSelf", event: "exploits" }] }] });
   }],
   [/^graft (\d+)$/i, m => [`~ enters with ${m[1] === "1" ? "a" : ["", "", "two", "three", "four", "five", "six"][m[1]]} +1/+1 counter${m[1] === "1" ? "" : "s"} on it.`, "Whenever another creature enters, you may move a +1/+1 counter from ~ onto it."]],
+  [new RegExp(`^offspring (${COST})$`, "i"), m => [`Kicker ${m[1]}`, "When ~ enters, if ~ was kicked, create a token that's a copy of ~, except it's 1/1."]],
+  [/^devour (?:(land|food|artifact) )?(\d+)$/i, (m, result) => {
+    result.devour = { what: (m[1] ?? "creature").toLowerCase(), n: Number(m[2]) };
+  }],
   [/^sunburst$/i, () => "~ enters with a +1/+1 counter on it for each color of mana spent to cast it."],
   [/^ravenous$/i, () => ["~ enters with X +1/+1 counters on it.", "When ~ enters, if X is 5 or more, draw a card."]],
   [/^dethrone$/i, () => "Whenever ~ attacks the player with the most life or tied for most life, put a +1/+1 counter on ~."],
