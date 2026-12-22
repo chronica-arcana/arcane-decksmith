@@ -181,7 +181,7 @@ export function parseCondition(text, parseSpec) {
   if (/^an opponent controls more lands than you$/.test(t)) return { kind: "oppMoreLands" };
   if ((m = t.match(/^you have (\d+) or (more|less) life$/))) return { kind: "life", n: Number(m[1]), op: m[2] === "more" ? "gte" : "lte" };
   if (/^you have no cards in hand$/.test(t)) return { kind: "emptyHand" };
-  if ((m = t.match(/^there are (\w+) or more cards in your graveyard$/))) return countOf(m[1]) ? { kind: "graveyard", n: countOf(m[1]) } : null;
+  if ((m = t.match(/^(?:there are )?(\w+) or more cards (?:are )?in your graveyard$/))) return countOf(m[1]) ? { kind: "graveyard", n: countOf(m[1]) } : null;
   if (/^(?:~|it|this spell) was cast from your hand$/.test(t)) return { kind: "castFromHand" };
   if (/^it's the first combat phase of (?:your|the) turn$/.test(t)) return { kind: "firstCombat" };
   if ((m = t.match(/^(?:~|it|this spell) was cast from exile$/))) return { kind: "castFromExile" };

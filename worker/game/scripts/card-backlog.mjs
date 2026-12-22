@@ -52,7 +52,7 @@ const cards = [];
 for (const [name, faces] of Object.entries(JSON.parse(fs.readFileSync(args[0], "utf8")).data)) {
   if (!playable(faces[0])) continue;
   if (faces[0].layout === "reversible_card" && new Set(name.split(" // ")).size === 1) continue; // Sonderdruck mit derselben Karte auf beiden Seiten
-  const gaps = faces.flatMap(face => gapsOf({ name: face.faceName ?? face.name, type: face.type, text: face.text }));
+  const gaps = faces.flatMap(face => gapsOf({ name: face.faceName ?? face.name, type: face.type, text: face.text, manaCost: face.manaCost }));
   const layout = faces[0].layout;
   cards.push({ name, layout, rank: faces[0].edhrecRank ?? Infinity, type: faces.map(face => face.type).join(" // "), text: faces.map(face => face.text ?? "").join("\n//\n"), gaps, done: gaps.length === 0 && SINGLE_FACED.has(layout) });
 }

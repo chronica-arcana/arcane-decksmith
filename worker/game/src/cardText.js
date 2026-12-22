@@ -10,6 +10,7 @@
 import { parseManaLine } from "./manaText.js";
 import { SUBTYPES } from "./subtypes.js";
 import { KEYWORDS, parseManaCost, typesOf } from "./cardFacts.js";
+import { commonEvent, commonLine, commonSentence, expandKeywords } from "./commonText.js";
 import { attachQuantity, bindX, parseCondition, parseCopyExceptions, parseForEach, parseQuantity, rewriteEqualTo, singular, unboundX, usesX } from "./quantity.js";
 
 const WORDS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20 };
@@ -86,6 +87,7 @@ const TARGET_KINDS = [
   [/^target permanent$/, "permanent"],
   [/^(any target|target creature or player|target creature, planeswalker, or player)$/, "any"],
   [/^target player or planeswalker$/, "playerOrPlaneswalker"],
+  [/^target opponent or planeswalker$/, "opponentOrPlaneswalker"],
   [/^target player$/, "player"],
   [/^target opponent$/, "opponent"],
   [/^target spell$/, "spell"],
@@ -174,6 +176,14 @@ function parseTargetSpec(phrase) {
     }
     return out;
   }
+  if ((c = rest.match(/^(?:attacking or blocking|blocking or attacking) (.+)$/))) {
+    rest = c[1];
+    spec.inCombat = true;
+  }
+  if ((c = rest.match(/^(.+) that was dealt damage this turn$/))) {
+    rest = c[1];
+    spec.damaged = true;
+  }
   let words = rest.split(" ");
   // Eigenschaftswörter vor einem Untertyp („nontoken Vampire“, „legendary Dragon“, „white Soldier“)
   const ADJ = { nontoken: ["token", false], token: ["token", true], legendary: ["legendary", true], nonlegendary: ["legendary", false], tapped: ["tapped", true], untapped: ["tapped", false], attacking: ["attacking", true] };
@@ -234,6 +244,7 @@ const MAX_X_TARGETS = 5; // „up to X target …“: so viele optionale Ziele w
 function shiftEffectTargets(effect, base) {
   if (base === 0) return effect;
   const out = { ...effect };
+  if (out.type === "withCard") return out; // eigene Zielliste
   if (typeof out.t === "number") out.t += base;
   if (out.to?.t !== undefined) out.to = { ...out.to, t: out.to.t + base };
   if (Array.isArray(out.effects)) out.effects = out.effects.map(item => shiftEffectTargets(item, base));
@@ -563,7 +574,19 @@ function parseRevealSentence(s, lower, specs) {
 }
 
 /** Ein einzelner Satz (ohne Schlusspunkt, kleingeschrieben außer Symbolen). Gibt Effekte zurück oder `null`. */
+/** Satz lesen: erst die kartennahen Regeln, dann die häufigen Formulierungen aus commonText.js. */
 function parseSentence(raw, specs) {
+  const mark = specs.length;
+  const known = parseKnownSentence(raw, specs);
+  if (known) return known;
+  specs.length = mark;
+  const common = commonSentence(raw, specs, COMMON_HELPERS);
+  if (!common) specs.length = mark;
+  return common;
+}
+const COMMON_HELPERS = { parseSentence, addTarget, parseTargetSpec, groupSpec, isSubtype: word => SUBTYPES.has(word) };
+
+function parseKnownSentence(raw, specs) {
   // Fähigkeitswort vor einer Bedingung („Metalcraft — If you control …“, „Threshold — …“) trägt keine Regel
   // „her“/„him“ meint in Kartentexten immer die (benannte) Karte selbst
   const s = raw.trim().replace(/\.$/, "").replace(/^(search your library .+?), reveal (?:it|them)(?=,)/i, "$1").replace(/^that (?:land|creature|permanent|artifact)'s controller /i, "Its controller ").replace(/^[A-Z][A-Za-z' ]{2,30} — (?=if |as long as )/i, "").replace(/\b(on|from|to) (?:her|him)\b/gi, "$1 ~");
@@ -2187,6 +2210,16 @@ function describeBase(effect) {
     case "lookRest": return effect.to === "graveyard" ? "Der Rest kommt auf den Friedhof." : "Der Rest kommt in zufälliger Reihenfolge unter die Bibliothek.";
     case "livingWeapon": return "Erzeugt einen 0/0-Germ-Spielstein und hängt sich daran.";
     case "undying": return `Kam die Karte ohne ${effect.kind}-Marker ins Grab, kehrt sie mit einem ${effect.kind}-Marker zurück.`;
+    case "keepGrant": return `Diese Kreatur hat dauerhaft ${effect.kws.join(", ")}.`;
+    case "withCard": return `Verzauberte/ausgerüstete Karte: ${effect.effects.map(describeEffect).filter(Boolean).join(" ")}`;
+    case "groupAct": return { damage: `${effect.n} Schaden an jeder passenden Karte.`, destroy: "Zerstört alle passenden Karten.", exile: "Schickt alle passenden Karten ins Exil." }[effect.act];
+    case "exileIfDies": return "Stirbt die Kreatur in diesem Zug, kommt sie stattdessen ins Exil.";
+    case "amass": return `Amass ${effect.subtype} ${effect.n}: Marker auf deine Armee (oder neue Armee).`;
+    case "populate": return "Populate: Kopiere einen deiner Kreaturen-Spielsteine.";
+    case "bolster": return `Bolster ${effect.n}: Marker auf deine Kreatur mit der geringsten Widerstandskraft.`;
+    case "conniveOf": return "Connive: ziehen, abwerfen, bei Nichtland ein +1/+1-Marker.";
+    case "switchPT": return "Tauscht Stärke und Widerstandskraft bis zum Zugende.";
+    case "gyShuffle": return "Mischt den Friedhof in die Bibliothek.";
     case "melee": return "+1/+1 für jeden Gegner, den du in diesem Kampf angegriffen hast.";
     case "adapt": return `Adapt ${effect.n}: ${effect.n} +1/+1-Marker, falls die Karte keine hat.`;
     case "bounceOwn": return "Du legst ein eigenes Permanent zurück auf die Hand.";
@@ -2230,7 +2263,7 @@ function describeBase(effect) {
 const KIND_DE = {
   creature: "Kreatur", permanent: "Permanent", artifact: "Artefakt", enchantment: "Verzauberung", land: "Land", planeswalker: "Planeswalker",
   creatureOrPlaneswalker: "Kreatur oder Planeswalker", artifactOrEnchantment: "Artefakt oder Verzauberung", player: "Spieler", opponent: "Gegner",
-  any: "beliebiges Ziel (Spieler, Kreatur oder Planeswalker)", myCreature: "eigene Kreatur", playerOrPlaneswalker: "Spieler oder Planeswalker",
+  any: "beliebiges Ziel (Spieler, Kreatur oder Planeswalker)", myCreature: "eigene Kreatur", playerOrPlaneswalker: "Spieler oder Planeswalker", opponentOrPlaneswalker: "Gegner oder Planeswalker",
   spell: "Zauber", creatureSpell: "Kreaturenzauber", noncreatureSpell: "Nichtkreaturenzauber", instantOrSorcerySpell: "Spontan- oder Hexereizauber",
   gyAny: "Karte aus deinem Friedhof", gyCreature: "Kreaturenkarte aus deinem Friedhof", gyCreatureAny: "Kreaturenkarte aus einem Friedhof",
   gyArtifact: "Artefaktkarte aus deinem Friedhof", gyEnchantment: "Verzauberungskarte aus deinem Friedhof", gyLand: "Landkarte aus deinem Friedhof", gyPermanent: "Permanent-Karte aus deinem Friedhof"
@@ -2422,6 +2455,10 @@ function parseEntryCondition(text) {
 
 /** Bedingung eines Auslösers → Ereignis (`null`, wenn nicht unterstützt). */
 function triggerEvent(word, condition) {
+  return knownEvent(word, condition) ?? (/^when/i.test(word) ? commonEvent(condition) : null);
+}
+
+function knownEvent(word, condition) {
   let m;
   if (/^~ enters( the battlefield)?$/.test(condition)) return { event: "etb" };
   if (/^(equipped|enchanted) creature attacks$/.test(condition)) return { event: "attachedAttacks" };
@@ -2794,6 +2831,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
     const cycling = line.match(/^(basic land|land|plains|island|swamp|mountain|forest)?cycling (\{[^}]+\}(?:\{[^}]+\})*)$/i);
     if (cycling) result.cycling = { cost: cycling[2], search: cycling[1] ? cycling[1].toLowerCase() : null };
   }
+  rawLines = expandKeywords(rawLines, result);
   // „Whenever you cast an Aura, Equipment, or Vehicle spell, …“: Aufzählung ohne Kommas, damit die Bedingung ganz bleibt
   rawLines = rawLines.map(line => line.replace(/^(whenever (?:you cast|an opponent casts|a player casts) an? )((?:[a-z]+, )+or [a-z]+)(?= spell)/i, (all, head, list) => head + list.replace(/, or |, /g, " or ")));
   const lines = rawLines
@@ -3720,10 +3758,11 @@ export function parseCardText({ name, typeLine, oracleText }) {
         // „Activate only if <Bedingung>.“ wird zur Aktivierungsbedingung
         // „Activate only during your turn / once each turn / as an instant“ als echte Einschränkung
         const limits = {};
-        const restrict = effectText.match(/^(.*?)\s*activate only (during your turn|during your upkeep|during combat|once each turn|as an instant|as a sorcery|during your turn and only once each turn|during your upkeep and only once each turn|as a sorcery and only once each turn)\.?$/i);
+        const restrict = effectText.match(/^(.*?)\s*activate only (during your turn, before attackers are declared|during your turn|during your upkeep|during combat|once each turn|as an instant|as a sorcery|during your turn and only once each turn|during your upkeep and only once each turn|as a sorcery and only once each turn)\.?$/i);
         if (restrict) {
           const words = restrict[2].toLowerCase();
           if (/your turn/.test(words)) limits.activateIf = { kind: "yourTurn" };
+          if (/before attackers/.test(words)) limits.activateIf = { kind: "beforeAttackers" };
           if (/combat/.test(words)) limits.activateIf = { kind: "inCombat" };
           if (/once each turn/.test(words)) limits.perTurn = 1;
           if (/upkeep/.test(words)) {
@@ -3903,8 +3942,8 @@ export function parseCardText({ name, typeLine, oracleText }) {
           ? [{ event: "creatureEnters", scope: { owner: "you", another: false, commander: true } }, { event: "creatureAttacks", scope: { owner: "you", another: false, commander: true } }]
           : /^~ enters( the battlefield)? or dies$/.test(condition)
           ? [triggerEvent(trigger[1], "~ enters"), triggerEvent(trigger[1], "~ dies")]
-          : /^~ attacks or blocks$/.test(condition)
-          ? [triggerEvent(trigger[1], "~ attacks"), triggerEvent(trigger[1], "~ blocks")]
+          : /^~ (attacks or blocks|blocks or becomes blocked|attacks or becomes blocked)$/.test(condition)
+          ? condition.slice(2).split(" or ").map(part => triggerEvent(trigger[1], `~ ${part}`))
           : /^.+? and (?:whenever|at) .+$/.test(condition)
           ? // „When ~ enters and whenever you cast …“ / „When ~ enters and at the beginning of your upkeep“: zwei Auslöser, ein Effekt
             (() => {
@@ -3913,8 +3952,8 @@ export function parseCardText({ name, typeLine, oracleText }) {
             })()
           : [triggerEvent(trigger[1], condition)];
       if (events.every(Boolean)) {
-        const selfEvent = events.every(event => ["etb", "attacks", "blocks", "dealsCombatDamage", "dies", "leaves", "dealtDamage", "selfCounter"].includes(event.event));
-        const effectText = selfEvent ? trigger[3].replace(/\b(on|it deals|returns?|gets?) (?:it|her|him)\b/g, match => match.replace(/\b(?:it|her|him)$/, "~")) : trigger[3];
+        const selfEvent = events.every(event => ["etb", "attacks", "blocks", "dealsCombatDamage", "dies", "leaves", "dealtDamage", "selfCounter", "becomesBlocked", "becomesTarget", "dealsDamage"].includes(event.event));
+        const effectText = selfEvent ? trigger[3].replace(/\b(on|it deals|returns?|gets?) (?:it|her|him)\b/g, match => match.replace(/\b(?:it|her|him)$/, "~")).replace(/^(you may )?sacrifice it\.?$/i, "$1sacrifice ~") : trigger[3];
         const parsed = parseEffectText(effectText);
         if (parsed.specs.filter(spec => spec.limitGroup === undefined).length <= 3) {
           for (const event of events) result.triggers.push({ ...event, text: line, ...parsed });
@@ -3922,6 +3961,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
         }
       }
     }
+    if (commonLine(line, result, COMMON_HELPERS)) continue;
     const generic = genericStatic(line);
     if (generic) {
       result.statics.push(generic);

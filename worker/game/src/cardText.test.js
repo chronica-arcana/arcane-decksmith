@@ -37,7 +37,7 @@ describe("cardText: Zauber", () => {
   });
 
   it("alles Unverstandene bleibt unausgeführt und wird gemeldet", () => {
-    expect(spell("Doom Blade", "Instant", "Destroy target creature that was dealt damage this turn.")).toMatchObject({ effects: [], unparsed: ["Destroy target creature that was dealt damage this turn"] });
+    expect(spell("Doom Blade", "Instant", "Destroy target creature that lost its hat this turn.")).toMatchObject({ effects: [], unparsed: ["Destroy target creature that lost its hat this turn"] });
     expect(spell("Wahl", "Instant", "Choose one or both —\n• Counter target spell.\n• Draw a card.").unparsed).toHaveLength(1);
     const mixed = spell("Mix", "Sorcery", "Draw a card. Exile all cards from each graveyard.");
     expect(mixed.effects).toHaveLength(1);

@@ -1143,8 +1143,9 @@ describe("Dauertest: das Spiel bleibt nie stehen", () => {
     return [uid, options[Math.floor(random() * options.length)]];
   }
 
-  it("zufällige Spiele laufen ohne Fehler und ohne Stillstand", () => {
-    for (let seed = 1; seed <= 12; seed += 1) {
+  // je Startwert ein eigener Test: gleiche Abdeckung, aber keine gemeinsame Zeitgrenze
+  it.each(Array.from({ length: 12 }, (_, index) => index + 1))("zufälliges Spiel %i läuft ohne Fehler und ohne Stillstand", seed => {
+    {
       const random = seeded(seed * 97);
       const players = seed % 3 === 0 ? 3 : 2;
       const game = createGame({ room: room(players === 3 ? "commander" : "standard", players), random, now: 1, facts });
