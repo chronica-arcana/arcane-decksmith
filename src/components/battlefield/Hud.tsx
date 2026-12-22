@@ -59,7 +59,7 @@ export default function Hud({ player, own }: { player: GamePlayer; own: boolean 
               ✋ {player.counts.hand}
             </span>
           )}
-          <ManaPool player={player} />
+          {!own && <ManaPool player={player} />}
         </div>
         {chips.length > 0 && (
           <div className="hud-line">

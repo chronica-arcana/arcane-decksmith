@@ -268,6 +268,40 @@ describe("Spielraum", () => {
     expect(send).toHaveBeenLastCalledWith({ type: "tapMana", id: "l2", color: "R" });
   });
 
+  describe("Manazähler", () => {
+    const land = (id: string, name: string, tapped = true) => card(id, name, { kind: "land", mana: true, manaColors: ["G"], tapped });
+    const pool = { W: 0, U: 1, B: 0, R: 0, G: 2, C: 0 };
+    const mine = { pool, battlefield: [land("l1", "Wald"), land("l2", "Hain"), land("l3", "Verbraucht")], manaUndo: ["l1", "l2"] };
+
+    it("zeigt Summe und Farben und nimmt die letzte oder alle Quellen zurück", () => {
+      const { send } = setup(view({}, mine));
+      const counter = within(screen.getByRole("group", { name: "Verfügbares Mana" }));
+      expect(counter.getByLabelText("3 Mana verfügbar").textContent).toBe("3");
+      expect(counter.getByLabelText("Grün: 2")).toBeTruthy();
+      expect(counter.getByLabelText("Blau: 1")).toBeTruthy();
+      fireEvent.click(counter.getByRole("button", { name: "↶ Zurück" }));
+      expect(send).toHaveBeenLastCalledWith({ type: "untapMana", id: "l2" });
+      fireEvent.click(counter.getByRole("button", { name: "Alle zurück" }));
+      expect(send).toHaveBeenLastCalledWith({ type: "untapMana", all: true });
+    });
+
+    it("Klick auf ein getapptes Land nimmt sein Mana zurück, solange es nicht ausgegeben ist", () => {
+      const { send } = setup(view({}, mine));
+      fireEvent.click(screen.getByRole("button", { name: /^Verbraucht/ }));
+      expect(send).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: /^Wald/ }));
+      expect(send).toHaveBeenCalledWith({ type: "untapMana", id: "l1" });
+    });
+
+    it("fehlt ohne Mana; mit älterem Spielserver fehlen nur die Knöpfe", () => {
+      const { unmount } = setup(view());
+      expect(screen.queryByRole("group", { name: "Verfügbares Mana" })).toBeNull();
+      unmount();
+      setup(view({}, { ...mine, manaUndo: undefined }));
+      expect(within(screen.getByRole("group", { name: "Verfügbares Mana" })).queryAllByRole("button")).toHaveLength(0);
+    });
+  });
+
   it("Aktivierte Fähigkeit: Klick auf die Karte, Ziel wählen, aktivieren", () => {
     const mage = creature("c1", "Magier", "me", {
       abilities: [{ index: 0, text: "{T}: Magier deals 1 damage to any target.", ok: true, manual: false, targets: [{ kind: "any", options: ["they", "me"] }] }]

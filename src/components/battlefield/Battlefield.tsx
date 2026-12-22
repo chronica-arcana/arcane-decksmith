@@ -13,6 +13,7 @@ import ChatDrawer, { type ChatApi } from "./ChatDrawer";
 import ChoiceDialog from "./ChoiceDialog";
 import ContextMenu, { type MenuItem } from "./ContextMenu";
 import FxLayer from "./FxLayer";
+import ManaCounter from "./ManaCounter";
 import MulliganScreen from "./MulliganScreen";
 import PhaseStrip from "./PhaseStrip";
 import PlayerZone from "./PlayerZone";
@@ -311,6 +312,9 @@ export default function Battlefield({
   };
 
   // ---------- Menüs ----------
+  const canUntapMana = canAct && !game.choice && !game.manual && !game.pendingDiscard;
+  const canUntap = (card: GameCard) => canUntapMana && Boolean(me?.manaUndo?.includes(card.id));
+
   const cardMenu = (card: GameCard, x: number, y: number) => {
     const items: MenuItem[] = [{ label: "Groß ansehen", onClick: () => setPinnedId(card.id) }];
     const stackItem = game.stack.find(item => item.card?.id === card.id);
@@ -402,6 +406,7 @@ export default function Battlefield({
             items.push({ label: `Mana ${MANA_NAMES[color] ?? color}`, onClick: () => act({ type: "tapMana", id: card.id, color }) });
           }
         }
+        if (canUntap(card)) items.push({ label: "Zurücktappen (Mana zurücknehmen)", onClick: () => act({ type: "untapMana", id: card.id }) });
         for (const ability of card.abilities ?? []) {
           items.push({ label: `Fähigkeit: ${ability.text}`, disabled: !ability.ok, onClick: () => startActivate(card, ability) });
         }
@@ -543,6 +548,10 @@ export default function Battlefield({
         } else act({ type: "tapMana", id: card.id });
         return;
       }
+      if (canUntap(card)) {
+        act({ type: "untapMana", id: card.id });
+        return;
+      }
       const abilities = card.abilities ?? [];
       if (abilities.length === 1 && abilities[0].ok) {
         startActivate(card, abilities[0]);
@@ -577,6 +586,7 @@ export default function Battlefield({
     me,
     opponents,
     canAct,
+    canUntapMana,
     iHavePriority,
     isActive,
     discarding,
@@ -688,6 +698,7 @@ export default function Battlefield({
               ))}
             </div>
             <CenterZone />
+            <ManaCounter />
             <PlayerZone player={me} />
             {/* Aktionsleiste und Hinweise ganz unten bei den Phasen, nicht mitten auf dem Tisch */}
             <div className="bar-dock">

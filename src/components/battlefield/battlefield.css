@@ -99,6 +99,20 @@
 .mana-pool { display: inline-flex; gap: 3px; padding: 2px 4px; border-radius: 999px; background: #0a0d1099; border: 1px solid #c9a24b44; }
 .mana-slot { display: inline-flex; align-items: center; gap: 2px; padding: 1px 4px 1px 2px; border-radius: 999px; color: var(--ink); opacity: 0.35; }
 .mana-slot.filled { opacity: 1; background: #ffffff18; box-shadow: 0 0 8px #e6c87266; }
+/* Eigenes Mana: groß am rechten Rand, gegenüber den Rückfragen am linken Rand */
+.mana-counter { position: fixed; right: 8px; top: 50%; transform: translateY(-50%); z-index: 39; display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 84px; padding: 8px 10px; border-radius: 12px; background: #0a0d10e6; border: 1px solid var(--gold); box-shadow: 0 4px 16px #000a; }
+.mana-counter-title { font-family: var(--font-fantasy); font-size: 0.72rem; letter-spacing: 0.08em; color: var(--ink-dim); }
+.mana-counter-total { font-size: 1.9rem; line-height: 1; color: var(--gold-bright); }
+.mana-counter-colors { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px 8px; max-width: 110px; }
+.mana-counter-color { display: inline-flex; align-items: center; gap: 3px; font-weight: 700; font-size: 0.9rem; }
+.room .mana-counter button { width: 100%; padding: 4px 8px; font-size: 0.76rem; }
+/* Handy: schmale Leiste am unteren Rand statt über den Karten */
+@media (max-width: 900px) {
+  .mana-counter { position: sticky; right: auto; top: auto; bottom: 0; transform: none; flex: none; flex-direction: row; justify-content: center; gap: 10px; padding: 4px 10px; }
+  .mana-counter-total { font-size: 1.3rem; }
+  .mana-counter-colors { flex-wrap: nowrap; max-width: none; }
+  .room .mana-counter button { width: auto; }
+}
 .mana-count { font-size: 0.8rem; font-weight: 700; min-width: 0.8em; text-align: center; }
 .mana-symbol { display: inline-block; vertical-align: middle; filter: drop-shadow(0 1px 1px #0008); }
 .mana-fallback { display: inline-grid; place-items: center; border-radius: 50%; color: #111; font-weight: 700; }

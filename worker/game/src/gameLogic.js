@@ -951,6 +951,71 @@ function tapSources(game, plan) {
   }
 }
 
+/** Bucht eine Zahlung im Manapool. Ausgegebenes Mana kann nicht mehr durch Zurücktappen zurückgenommen werden. */
+function settlePool(player, plan) {
+  for (const color of Object.keys(plan.poolUsed)) {
+    player.pool[color] -= plan.poolUsed[color];
+    noteManaSpent(player, color, plan.poolUsed[color]);
+  }
+  for (const color of Object.keys(plan.poolAdd)) player.pool[color] += plan.poolAdd[color];
+}
+
+/**
+ * Von Hand getappte Manaquellen lassen sich zurücktappen, solange ihr Mana noch im Pool liegt. `credit` zählt je Farbe, wie viel
+ * davon übrig ist: Mana aus anderen Quellen (z. B. Dark Ritual) darf ein Land nicht wieder enttappen.
+ */
+function noteManaSpent(player, color, n) {
+  if (player.manaTaps && n > 0) player.manaTaps.credit[color] = Math.max(0, (player.manaTaps.credit[color] ?? 0) - n);
+}
+
+function countColors(colors) {
+  const need = {};
+  for (const color of colors) need[color] = (need[color] ?? 0) + 1;
+  return need;
+}
+
+/** Quellen, die dieser Spieler gerade zurücktappen kann (älteste zuerst). */
+function undoableTaps(game, player) {
+  const { entries = [], credit = {} } = player.manaTaps ?? {};
+  return entries.filter(entry => {
+    if (!player.battlefield.includes(entry.id) || !game.cards[entry.id].tapped) return false;
+    return Object.entries(countColors(entry.colors)).every(([color, n]) => Math.min(credit[color] ?? 0, player.pool[color] ?? 0) >= n);
+  });
+}
+
+function untapManaAction(game, userId, action) {
+  const player = game.players[userId];
+  const undo = entry => {
+    game.cards[entry.id].tapped = false;
+    for (const color of entry.colors) {
+      player.pool[color] -= 1;
+      player.manaTaps.credit[color] -= 1;
+    }
+    player.manaTaps.entries = player.manaTaps.entries.filter(other => other !== entry);
+  };
+  if (action.all === true) {
+    let last = undoableTaps(game, player).at(-1);
+    if (!last) return fail("Es gibt kein ungenutztes Mana zum Zurücktappen.");
+    while (last) {
+      undo(last);
+      last = undoableTaps(game, player).at(-1);
+    }
+    return ok();
+  }
+  const entry = undoableTaps(game, player).find(item => item.id === action.id);
+  if (!entry) return fail("Das Mana dieser Karte ist schon ausgegeben oder sie wurde nicht von Hand getappt.");
+  undo(entry);
+  return ok();
+}
+
+/** Zwischenzeitlich enttappte oder verschwundene Quellen vergessen: Danach gehört ihr Zustand nicht mehr zum alten Mana. */
+function pruneManaTaps(game) {
+  for (const player of Object.values(game.players)) {
+    if (!player.manaTaps) continue;
+    player.manaTaps.entries = player.manaTaps.entries.filter(entry => player.battlefield.includes(entry.id) && game.cards[entry.id].tapped);
+  }
+}
+
 function manaSources(game, userId, purpose = null) {
   const sources = [];
   for (const id of game.players[userId].battlefield) {
@@ -1207,6 +1272,7 @@ function eliminate(game, userId, reason, now, random = Math.random) {
   if (player.eliminated || game.phase === "ended") return;
   player.eliminated = reason;
   player.pool = emptyPool();
+  delete player.manaTaps;
   addLog(game, `${player.name} scheidet aus (${reason}).`);
   if (alive(game).length <= 1) {
     finishGame(game, now);
@@ -1268,6 +1334,7 @@ function clearPools(game) {
     for (const color of Object.keys(player.sticky ?? {})) kept[color] = Math.min(player.pool?.[color] ?? 0, player.sticky[color]);
     if (player.sticky) player.sticky = { ...kept };
     player.pool = kept;
+    delete player.manaTaps;
   }
 }
 
@@ -6377,8 +6444,7 @@ function chooseAction(game, userId, action, random, now) {
       }
       tapSources(game, plan);
       spendSacrificial(game, plan.tap);
-      for (const color of Object.keys(plan.poolUsed)) player.pool[color] -= plan.poolUsed[color];
-      for (const color of Object.keys(plan.poolAdd)) player.pool[color] += plan.poolAdd[color];
+      settlePool(player, plan);
       if (madness.life) player.life -= madness.life;
       game.stack.push({ sid: newId(game, "s"), kind: "spell", controller: userId, cardId: card.id, x: 0, flashback: false, mode: null, targets: [], fromExile: true });
       game.priority = userId;
@@ -6461,8 +6527,7 @@ function chooseAction(game, userId, action, random, now) {
         if (plan.ok) {
           tapSources(game, plan);
           spendSacrificial(game, plan.tap);
-          for (const color of Object.keys(plan.poolUsed)) game.players[step.payerId].pool[color] -= plan.poolUsed[color];
-          for (const color of Object.keys(plan.poolAdd)) game.players[step.payerId].pool[color] += plan.poolAdd[color];
+          settlePool(game.players[step.payerId], plan);
           addLog(game, `${game.players[step.payerId].name} bezahlt ${step.cost}.`);
         }
       }
@@ -6478,8 +6543,7 @@ function chooseAction(game, userId, action, random, now) {
       if (plan?.ok) {
         tapSources(game, plan);
   spendSacrificial(game, plan.tap);
-        for (const color of Object.keys(plan.poolUsed)) game.players[payer].pool[color] -= plan.poolUsed[color];
-        for (const color of Object.keys(plan.poolAdd)) game.players[payer].pool[color] += plan.poolAdd[color];
+        settlePool(game.players[payer], plan);
         addLog(game, `${game.players[payer].name} bezahlt ${step.cost}: der Zauber bleibt (${step.sourceName}).`);
       } else {
         const [item] = game.stack.splice(index, 1);
@@ -6549,7 +6613,7 @@ function chooseAction(game, userId, action, random, now) {
       }
       tapSources(game, plan);
       spendSacrificial(game, plan.tap);
-      for (const color of Object.keys(plan.poolUsed)) player.pool[color] += plan.poolAdd[color] - plan.poolUsed[color];
+      settlePool(player, plan);
       player.life -= plan.lifeLoss;
       addLog(game, `${player.name} bezahlt ${step.cost} (${step.name}).`);
       break;
@@ -7070,6 +7134,7 @@ function buildGameView(game, viewerId) {
       mulligans: p.mulligans,
       kept: p.kept,
       pool: p.pool,
+      manaUndo: mine ? undoableTaps(game, p).map(entry => entry.id) : undefined,
       askResponse: p.askResponse,
       autoStart: mine ? p.autoStart : undefined,
       prompts: mine ? p.prompts : [],
@@ -7253,6 +7318,7 @@ export function applyAction(game, userId, action, { random = Math.random, now = 
     // Auslöser und Zauber auf dem Stapel lösen sich auf, sobald niemand mehr antworten kann.
     if (game.phase === "playing" && game.stack.length > 0) settle(game, random, now);
   }
+  pruneManaTaps(game);
   repairGame(game);
   return result;
 }
@@ -7369,6 +7435,8 @@ function handleAction(game, userId, action, random, now) {
       return ok();
     case "tapMana":
       return tapManaAction(game, userId, action);
+    case "untapMana":
+      return untapManaAction(game, userId, action);
     case "damage": {
       // Handarbeit (nur im manuellen Fenster): Schaden auf einer beliebigen Kreatur markieren oder entfernen
       const card = game.cards[action.id];
@@ -7392,6 +7460,7 @@ function handleAction(game, userId, action, random, now) {
       if (!["W", "U", "B", "R", "G", "C"].includes(action.color) || !isInt(action.delta) || action.delta === 0 || Math.abs(action.delta) > 5) {
         return fail("Ungültige Manaangabe.");
       }
+      noteManaSpent(player, action.color, -action.delta);
       player.pool[action.color] = Math.min(99, Math.max(0, player.pool[action.color] + action.delta));
       return ok();
     }
@@ -7593,6 +7662,13 @@ function tapManaAction(game, userId, action) {
   const costs = additions.map(color => alt.side?.[color]).find(Boolean);
   tapSources(game, { tap: [found.card.id], side: costs ? { [found.card.id]: costs } : {} });
   for (const color of additions) found.player.pool[color] += 1;
+  // Zurücknehmen geht nur ohne Nebenwirkung: kein Schaden, kein geopferter Schatz, kein vorgemerkter Bonus
+  const sideEffect = Boolean(costs && (costs.damage || costs.gain || costs.freeze));
+  if (!sideEffect && !def.rules?.manaRider && !(found.card.token && def.rules?.sacMana)) {
+    const taps = (found.player.manaTaps ??= { entries: [], credit: {} });
+    taps.entries.push({ id: found.card.id, colors: additions });
+    for (const color of additions) taps.credit[color] = (taps.credit[color] ?? 0) + 1;
+  }
   spendSacrificial(game, [found.card.id]);
   return ok();
 }
@@ -7698,8 +7774,7 @@ function castAction(game, userId, action) {
   }
   tapSources(game, plan);
   spendSacrificial(game, plan.tap);
-  for (const color of Object.keys(plan.poolUsed)) player.pool[color] -= plan.poolUsed[color];
-  for (const color of Object.keys(plan.poolAdd)) player.pool[color] += plan.poolAdd[color];
+  settlePool(player, plan);
   if (plan.lifeLoss) player.life -= plan.lifeLoss;
   const paid = ` (${describeCost(cost, x, tax)}${flashback ? ", Rückblende" : ""})`;
   player[found.zone].splice(found.index, 1);
@@ -7792,8 +7867,7 @@ function foretellAction(game, userId, action) {
   if (!plan.ok) return fail("Nicht genug Mana für {2}.");
   tapSources(game, plan);
   spendSacrificial(game, plan.tap);
-  for (const color of Object.keys(plan.poolUsed)) player.pool[color] -= plan.poolUsed[color];
-  for (const color of Object.keys(plan.poolAdd)) player.pool[color] += plan.poolAdd[color];
+  settlePool(player, plan);
   player.hand.splice(player.hand.indexOf(found.card.id), 1);
   player.exile.push(found.card.id);
   found.card.faceDown = true;
@@ -7859,8 +7933,7 @@ function cycleAction(game, userId, action) {
   if (!plan.ok) return fail(`Nicht genug Mana für Cycling ${describeCost(cycling.cost)}.`);
   tapSources(game, plan);
   spendSacrificial(game, plan.tap);
-  for (const color of Object.keys(plan.poolUsed)) player.pool[color] -= plan.poolUsed[color];
-  for (const color of Object.keys(plan.poolAdd)) player.pool[color] += plan.poolAdd[color];
+  settlePool(player, plan);
   toGraveyard(game, found.card, "hand");
   fireTriggers(game, found.card, "cycled"); // „When you cycle this card“
   fireGlobal(game, "youCycle", found.card);
@@ -7945,8 +8018,7 @@ function activateAction(game, userId, action) {
     if (!plan.ok) return fail(`Nicht genug Mana für ${describeCost(abilityMana, x)}${abilityWard ? " (inkl. Ward)" : ""}.`);
     tapSources(game, plan);
   spendSacrificial(game, plan.tap);
-    for (const color of Object.keys(plan.poolUsed)) player.pool[color] -= plan.poolUsed[color];
-    for (const color of Object.keys(plan.poolAdd)) player.pool[color] += plan.poolAdd[color];
+    settlePool(player, plan);
   }
   if (ability.cost.tap) {
     card.tapped = true;
@@ -8097,8 +8169,7 @@ function declareAttackersAction(game, userId, action, random, now) {
     if (!plan.ok) return fail(`Für diesen Angriff musst du ${taxCost} bezahlen (Angriffssteuer), hast aber nicht genug Mana.`);
     tapSources(game, plan);
     spendSacrificial(game, plan.tap);
-    for (const color of Object.keys(plan.poolUsed)) game.players[userId].pool[color] -= plan.poolUsed[color];
-    for (const color of Object.keys(plan.poolAdd)) game.players[userId].pool[color] += plan.poolAdd[color];
+    settlePool(game.players[userId], plan);
     addLog(game, `${game.players[userId].name} bezahlt ${taxCost} Angriffssteuer.`);
   }
   for (const attacker of attackers) {
