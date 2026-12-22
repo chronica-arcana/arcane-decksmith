@@ -133,7 +133,7 @@ function declareAttackers(game, botId) {
     .map(id => game.cards[id])
     .filter(card => {
       const def = defOf(game, card);
-      return def.types.creature && !card.tapped && !card.faceDown && !hasKeyword(game, card, "defender") && !hasKeyword(game, card, "cant-attack") && !(card.sinceSeq > me.turnStartSeq && !hasKeyword(game, card, "haste"));
+      return def.types.creature && !card.tapped && !card.faceDown && !hasKeyword(game, card, "defender") && !hasKeyword(game, card, "cant-attack") && !((card.counters?.vow ?? 0) > 0 && card.vowTo?.includes(target)) && !(card.sinceSeq > me.turnStartSeq && !hasKeyword(game, card, "haste"));
     });
   const totalPower = ready.reduce((sum, card) => sum + powerOf(game, card), 0);
   const lethal = foes.length === 0 ? totalPower >= game.players[target].life : false;

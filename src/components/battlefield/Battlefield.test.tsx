@@ -41,6 +41,12 @@ const setup = (game: GameView, props: Partial<Parameters<typeof Battlefield>[0]>
 const handArea = () => screen.getByLabelText("Deine Hand");
 
 describe("Spielraum", () => {
+  it("nennt ausgephaste Karten beim jeweiligen Spieler", () => {
+    setup(view({}, {}, { phased: [creature("p1", "Bär", "they")] }));
+    expect(within(screen.getByLabelText("Platz von Gegner")).getByText("Ausgephast: Bär")).toBeTruthy();
+    expect(within(screen.getByLabelText("Platz von Ich")).queryByText(/Ausgephast/)).toBeNull();
+  });
+
   it("ist ein Vollbild-Raum mit Knopf zum Verlassen, Chat und Verlauf nur auf Wunsch in der Seitenleiste", () => {
     const onSend = vi.fn();
     const { onLeave } = setup(view(), { chat: { lines: [{ id: 1, text: "Ana: hi" }], onSend, connected: true } });

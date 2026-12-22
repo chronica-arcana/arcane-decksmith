@@ -60,6 +60,7 @@ Startpunkt der autonomen Phase (PR #69): Star Trek/FF 278/545 (51,0 %), alle Dec
 | 41 | Fokus-Paket H: „… instead (if)“-Ersetzungen des vorigen Satzes (Threshold, Scute Swarm), Fähigkeitswort vor beliebigem Satz, „Return that card …“, „put a counter on it“ mit Rückfall aufs Ziel, Stärke = Menge („power and toughness are each equal to …“, auch in Kopien), „up to three land cards from your hand“, Coven als Bedingung für das Spielen von oben, eindeutige Namen, Thirst for Knowledge, Friedhofsziele je Gegner, „mana value X or less … where X is …“, Wirken aus dem Friedhof mit Kosten (und Exil danach), „counters placed this way“ | 425 (78,0 %) | 1064 (53,0 %) |
 | 42 | Fokus-Paket I: Kicker (Spieler-Menü, „if it was kicked“, „create five of those tokens instead“), Fähigkeiten neutralisieren (Disallow, Stifle-artig), „chooses up to two creatures … sacrifices the rest“ (Archfiend of Depravity), Legions to Ashes (gleichnamige Spielsteine), Anger (Wirkung aus dem Friedhof), Alhammarret's Archive (doppeltes Ziehen), Yuna's Decision („creature card and/or a land card“) | 435 (79,8 %) | 1076 (53,6 %) |
 | 43 | Fokus-Paket J: Multikicker und Squad (Anzahl wählbar), Mana gewählter Farbe je Marker/angegriffenem Gegner (Astral Cornucopia, Beacon of Kahless), „Other artifacts you control have ward {2}“, „discard a card or pay 3 life“ (Bitter Triumph, eigener Menüpunkt), Fractured Identity, „you may pay N life. If you do, …“, „Whenever a creature blocks ~“, Schlüsselwort und verliehene Fähigkeit in einem Satz (Extraction Integrant, Hive Mind Coprocessor) | 444 (81,5 %) | 1086 (54,1 %) |
+| 44 | Fokus-Paket K: Assimilieren (Borg-Artefaktkreatur, vom Schlachtfeld, aus Bibliothek, Friedhof oder Exil), zusätzliche Kampf- und Hauptphasen (Phasenplan je Zug), Rebound, Exert (als Angriffsauslöser), Ausphasen samt Anhängen (Hinweis am Spieltisch; „any number of target“ bis zehn Ziele), Marker beim Verlassen übertragen (Yuna, Resourceful Defense, Zack Fair, Sin), Forgotten Ancient, Together Forever, Promise of Loyalty (Schwurmarken), Yunas Grand Summon | 463 (85,0 %) | 1109 (55,3 %) |
 
 ## Implementierte Bausteine (Auswahl)
 
@@ -84,4 +85,4 @@ Siehe Abschnitt unten, wird pro Analysezyklus aktualisiert.
 
 ## Wiederaufnahme
 
-Branch `claude/affectionate-hamilton-wshhv7` (PR #69 und #70 gemergt). Letzter getesteter Commit: siehe `git log -1`.
+Branch `claude/affectionate-hamilton-wshhv7` (PR #69, #70 und #71 gemergt). Letzter getesteter Commit: siehe `git log -1`.

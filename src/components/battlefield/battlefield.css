@@ -115,6 +115,7 @@
 .hand-empty { align-self: center; }
 
 /* Ablagen */
+.phased-note { margin: 0; padding: 2px 8px; align-self: center; justify-self: center; border: 1px dashed #c9a24b55; border-radius: 8px; font-size: 0.7rem; color: var(--ink-dim); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pile { display: grid; gap: 2px; justify-items: center; padding: 3px; border-radius: 10px; border: 1px dashed #c9a24b55; background: #0a0d1055; color: inherit; }
 .pile.clickable { cursor: pointer; }
 .pile .gc { margin: 0; }

@@ -133,6 +133,8 @@ export type GamePlayer = {
   graveyard: GameCard[];
   exile: GameCard[];
   command: GameCard[];
+  /** Ausgephaste Permanents: existieren bis zum nächsten Zug ihres Kontrolleurs nicht (fehlt bei älterem Spielserver). */
+  phased?: GameCard[];
   /** Nur für den Besitzer: gerade angesehene Bibliothekskarten (oberste zuerst). */
   looking: GameCard[] | null;
   /** Oberste Bibliothekskarte, wenn sie sichtbar ist (offen gespielt oder eigene Erlaubnis „from the top of your library“). */

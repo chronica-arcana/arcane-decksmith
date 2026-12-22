@@ -337,6 +337,7 @@ function parseSentence(raw, specs) {
       specs.length = mark;
     }
   }
+  if ((m = s.match(/^(.*?)\bany number of target (.+)$/i)) && /\bphase out$/i.test(s)) return parseSentence(`${m[1]}up to ten target ${m[2]}`, specs);
   if ((m = s.match(/^(.*?)\bup to (two|three|four|five|six|seven|eight|nine|ten|x) (other )?target (.+)$/i)) && !/\bup to (?:two|three|four|five|six|seven|eight|nine|ten|x) /i.test(m[1])) {
     const variable = /^x$/i.test(m[2]);
     const count = variable ? (variableTargets > 0 ? MAX_X_TARGETS : 0) : COUNT_WORDS[m[2].toLowerCase()];
@@ -664,6 +665,66 @@ function parseSentence(raw, specs) {
     const n = num(m[1]);
     return n === null || n === "X" ? null : [{ type: "counters", n, kind: m[2], self: true }];
   }
+  // Assimilieren: aus dem Exil/der Bibliothek, dem Friedhof oder vom Schlachtfeld (Kontrollwechsel)
+  if ((m = lower.match(/^(target opponent|each opponent|that player) (exiles|reveals) cards from the top of their library until they (?:exile|reveal) an? (creature|artifact|land|nonland|instant or sorcery) card$/))) {
+    const who = parseWho(m[1], specs);
+    return who ? [{ type: "digEach", who, what: m[3], exile: m[2] === "exiles" }] : null;
+  }
+  if (/^(?:they put the rest|each opponent puts the other cards they revealed this way) on the bottom(?: of their library)? in a random order$/.test(lower)) return [{ type: "digEachRest" }];
+  if (/^assimilate (?:that card|one of the creature cards revealed this way)$/.test(lower)) return [{ type: "assimilate" }];
+  if (/^assimilate a creature card exiled with (?:~|it)$/.test(lower)) return [{ type: "assimilate", from: "exiledWith" }];
+  if (/^exile the borg assimilated with ~, then return it to the battlefield under its owner's control$/.test(lower)) return [{ type: "returnAssimilated" }];
+  if ((m = lower.match(/^assimilate (target .+)$/))) {
+    const t = addTarget(specs, m[1]);
+    if (t !== null) return [{ type: "assimilate", t }];
+  }
+  if ((m = lower.match(/^for each opponent, assimilate up to one target (.+?) card from that player's graveyard( that was put there from the battlefield this turn)?$/))) {
+    const filter = parseCardFilter(m[1]);
+    if (filter) {
+      const mark = specs.length;
+      const effects = [];
+      for (let i = 0; i < MAX_OPPONENT_TARGETS; i += 1) {
+        specs.push({ kind: "gyFilter", zone: "opp", filter, optional: true, limitGroup: mark, oppIndex: i, ...(m[2] ? { diedThisTurn: true } : {}) });
+        effects.push({ type: "assimilate", t: specs.length - 1 });
+      }
+      return effects;
+    }
+  }
+  // Ausphasen
+  if (/^(?:~|it) phases out$/.test(lower)) return [{ type: "phaseOut", self: true }];
+  if ((m = lower.match(/^all (permanents|creatures|artifacts|nonland permanents) you control phase out$/))) return [{ type: "phaseOut", all: { permanents: "permanent", creatures: "creature", artifacts: "artifact", "nonland permanents": "nonland" }[m[1]] }];
+  if ((m = lower.match(/^(~ and |it and )?((?:up to one (?:other )?)?target .+?) phases? out$/))) {
+    const t = addTarget(specs, m[2]);
+    if (t !== null) return [{ type: "phaseOut", t, ...(m[1] ? { self: true } : {}) }];
+  }
+  // Zusätzliche Kampf- und Hauptphasen
+  if ((m = lower.match(/^(?:after this (?:main |combat )?phase, there is|there is) an additional combat phase( followed by an additional main phase)?(?: after this (?:phase|one))?( followed by an additional main phase)?$/))) return [{ type: "extraPhase", after: "phase", steps: m[1] || m[2] ? ["combat", "main2"] : ["combat"] }];
+  if (/^after the second main phase this turn, there(?:'s| is) an additional combat phase followed by an additional main phase$/.test(lower)) return [{ type: "extraPhase", after: "secondMain", steps: ["combat", "main2"] }];
+  if (/^at the beginning of that combat, untap all creatures that attacked this turn$/.test(lower)) return [{ type: "extraCombatUntap" }];
+  if (/^untap all creatures that attacked this turn$/.test(lower)) return [{ type: "untapAttackers" }];
+  if (lower === "untap all other creatures you control") return [{ type: "untapAllMine", what: "creature", other: true }];
+  // Marker eines Permanents, das das Schlachtfeld verlassen hat
+  if ((m = lower.match(/^put (those counters|its counters|~'s counters) on (target .+|that creature)$/))) {
+    const t = m[2] === "that creature" ? (specs.length > 0 ? specs.length - 1 : null) : addTarget(specs, m[2]);
+    if (t !== null) return [{ type: "giveCounters", from: m[1] === "those counters" ? "subject" : "self", t }];
+  }
+  if ((m = lower.match(/^(you may )?put that number of \+1\/\+1 counters on (target .+)$/))) {
+    const t = addTarget(specs, m[2]);
+    if (t !== null) {
+      if (m[1]) specs[t] = { ...specs[t], optional: true };
+      return [{ type: "counters", n: "X", xRef: { kind: "subjectCounters" }, kind: "+1/+1", t }];
+    }
+  }
+  if (/^attach an equipment that was attached to ~ to that creature$/.test(lower) && specs.length > 0) return [{ type: "giveEquipment", t: specs.length - 1 }];
+  if (/^shuffle (?:~|this card|it) into its owner's library$/.test(lower)) return [{ type: "shuffleSelf" }];
+  if ((m = lower.match(/^(?:you may )?move any number of (\+1\/\+1|[a-z]+) counters from ~ onto other creatures$/))) return [{ type: "spreadCounters", kind: m[1] }];
+  // „When that creature dies this turn, return that card to its owner's hand“: Auslöser bis zum Zugende
+  if ((m = s.match(/^when that creature dies this turn, (.+)$/i)) && specs.length > 0) {
+    const inner = parseEffectText(m[1].replace(/\bthat card\b/gi, "~"));
+    if (inner.unparsed.length === 0 && inner.specs.length === 0) return [{ type: "grantTriggersLast", t: specs.length - 1, triggers: [{ event: "dies", text: s, ...inner }] }];
+  }
+  if (/^each player puts a vow counter on a creature they control and sacrifices the rest$/.test(lower)) return [{ type: "keepN", who: { k: "each" }, n: 1, what: "creature", vow: true }];
+  if (/^each of those creatures can't attack you or planeswalkers you control for as long as it has a vow counter on it$/.test(lower)) return [{ type: "noop" }]; // wirkt über die Schwurmarke
   // „for each opponent, you may put up to one target creature card from that player's graveyard onto the battlefield under your control“
   if ((m = lower.match(/^for each opponent, (?:you may )?(?:put|return) up to one target (.+?) cards? from that player's graveyard (?:onto|to) the battlefield under your control$/))) {
     const filter = parseCardFilter(m[1]);
@@ -1768,7 +1829,20 @@ function describeBase(effect) {
     case "chosenAct": return effect.act === "bounce" ? "Die gewählten Karten kehren auf die Hand zurück." : "Die gewählten Permanents werden zerstört.";
     case "attachToSelf": return "Hängt die Ausrüstung an diese Kreatur.";
     case "discardAny": return "Wirf beliebig viele Karten ab.";
-    case "keepN": return `Der Spieler behält bis zu ${effect.n} und opfert den Rest.`;
+    case "digEach": return `${who} ${effect.exile ? "schickt" : "deckt"} Karten von oben ${effect.exile ? "ins Exil" : "auf"}, bis eine passende dabei ist.`;
+    case "digEachRest": return "Der Rest kommt in zufälliger Reihenfolge unter die Bibliothek.";
+    case "assimilate": return "Assimilieren: kommt mit einem +1/+1-Marker als Borg-Artefaktkreatur unter deine Kontrolle.";
+    case "returnAssimilated": return "Der assimilierte Borg geht ins Exil und kehrt zu seinem Besitzer zurück.";
+    case "phaseOut": return effect.all ? "Deine Permanents phasen aus." : effect.self && effect.t === undefined ? "Phast aus." : "Das Ziel phast aus (bis zum nächsten Zug seines Kontrolleurs).";
+    case "extraPhase": return `Zusätzliche Kampfphase${effect.steps.length > 1 ? " und Hauptphase" : ""}.`;
+    case "extraCombatUntap": return "Zu Beginn dieses Kampfes: alle Angreifer dieses Zuges enttappen.";
+    case "untapAttackers": return "Alle Kreaturen enttappen, die in diesem Zug angegriffen haben.";
+    case "exert": return "Verausgaben (enttappt im nächsten Enttappsegment nicht).";
+    case "giveCounters": return "Das Ziel erhält die Marker.";
+    case "giveEquipment": return "Eine Ausrüstung wird umgehängt.";
+    case "shuffleSelf": return "Wird in die Bibliothek gemischt.";
+    case "spreadCounters": return `Beliebig viele ${effect.kind}-Marker auf andere Kreaturen verschieben.`;
+    case "keepN": return effect.vow ? "Jeder Spieler behält eine Kreatur (mit Schwurmarke) und opfert den Rest." : `Der Spieler behält bis zu ${effect.n} und opfert den Rest.`;
     case "exileSameNameTokens": return "Auch alle Spielsteine gleichen Namens werden exiliert.";
     case "copyForOthers": return "Jeder andere Spieler erhält eine Spielstein-Kopie davon.";
     case "becomeCopy": return `Wird ${effect.until === "eot" ? "bis zum Zugende " : ""}zur Kopie${effect.mods?.keepName ? " (Name bleibt)" : ""}.`;
@@ -2302,6 +2376,12 @@ export function parseCardText({ name, typeLine, oracleText }) {
   }
   const result = { spell: null, triggers: [], activated: [], notes: [], statics: [], flashback: null, cycling: null, entersTapped: false, entersTappedUnless: null, shock: null, reveal: null };
 
+  // „{T}: Add … When you next cast a creature spell this turn, that creature enters with two additional +1/+1 counters on it.“
+  for (const line of rawLines) {
+    const rider = line.match(/\{T\}: Add .+\. When you next cast a creature spell this turn, that creature enters with (an|two|three) additional \+1\/\+1 counters? on it\.?$/i);
+    if (rider) result.manaRider = { creatureCounters: COUNT_WORD[rider[1].toLowerCase()] ?? 1 };
+  }
+
   // Cycling (Abwerfen aus der Hand gegen Mana: eine Karte ziehen oder nach Land suchen)
   for (const line of rawLines) {
     const cycling = line.match(/^(basic land|land|plains|island|swamp|mountain|forest)?cycling (\{[^}]+\}(?:\{[^}]+\})*)$/i);
@@ -2365,6 +2445,16 @@ export function parseCardText({ name, typeLine, oracleText }) {
           result.condCost = { amount: Number(condCostSpell[1]), cond };
           continue;
         }
+      }
+      if (/^rebound$/i.test(line)) {
+        result.rebound = true;
+        continue;
+      }
+      const reduceForEach = line.match(/^(?:[A-Z][A-Za-z' ]{2,30} — )?~ costs \{(\d+)\} less to cast for each (.+?)\.?$/);
+      const reduceForEachQ = reduceForEach && !/^(creature|land|artifact) on the battlefield$/i.test(reduceForEach[2]) ? parseForEach(reduceForEach[2], phrase => parseTargetSpec(phrase)) : null;
+      if (reduceForEachQ) {
+        result.costReductionQ = { amount: Number(reduceForEach[1]), q: reduceForEachQ };
+        continue;
       }
       const reduce = line.match(/^~ costs \{(\d+)\} less to cast for each (creature|land|artifact) on the battlefield\.?$/i);
       if (reduce) {
@@ -3276,6 +3366,30 @@ export function parseCardText({ name, typeLine, oracleText }) {
     }
     if (oppAnthem) {
       result.statics.push({ scope: "opp", p: Number(oppAnthem[1]), th: Number(oppAnthem[2]), grants: [] });
+      continue;
+    }
+
+    // „As ~ enters, remove all counters from any number of artifacts, creatures, and enchantments. ~ enters with X +1/+1 counters …“
+    if (/^as ~ enters, remove all counters from any number of artifacts, creatures, and enchantments\. ~ enters with x \+1\/\+1 counters on it, where x is twice the number of counters removed this way\.?$/i.test(line)) {
+      result.absorbCounters = { types: ["artifact", "creature", "enchantment"], mult: 2 };
+      continue;
+    }
+    // Exert: „If ~ hasn't been exerted this turn, you may exert it as it attacks. When you do, …“ / „You may exert ~ as it attacks. When you do, …“
+    const exert = line.match(/^(if ~ hasn't been exerted this turn, )?you may exert (?:it|~) as it attacks\. when you do, (.+)$/i);
+    if (exert) {
+      const parsed = parseEffectText(exert[2]);
+      if (parsed.specs.length === 0) {
+        const may = { type: "may", effects: [{ type: "exert" }, ...parsed.effects] };
+        result.triggers.push({ event: "attacks", text: line, ...parsed, effects: exert[1] ? [{ type: "ifCond", cond: { kind: "notExerted" }, effects: [may] }] : [may] });
+        continue;
+      }
+    }
+    // „Whenever (another) permanent you control is put into a graveyard/leaves the battlefield, if it had counters on it, …“
+    const counterLeave = line.match(/^whenever (a|another) (.+?) you control (is put into a graveyard from the battlefield|dies|leaves the battlefield), if it had (?:one or more )?counters on it, (.+)$/i);
+    const counterSpec = counterLeave ? parseTargetSpec(`target ${counterLeave[2].toLowerCase()}`) : null;
+    if (counterSpec) {
+      const parsed = parseEffectText(counterLeave[4]);
+      result.triggers.push({ event: /^leaves/i.test(counterLeave[3]) ? "permanentLeaves" : "permanentDies", scope: { owner: "you", another: /another/i.test(counterLeave[1]), counter: "any", spec: counterSpec }, text: line, ...parsed });
       continue;
     }
 
