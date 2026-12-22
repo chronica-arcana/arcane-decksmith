@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SynergyEdge, SynergyGraph, SynergyNode } from "./types";
-import { computeDisplay, INITIAL_VIEW, keyCardIds } from "./view";
+import { activeFilters, computeDisplay, FILTERS, INITIAL_VIEW, keyCardIds, selectFilter, type ViewState } from "./view";
 
 const node = (id: string, extra: Partial<SynergyNode> = {}): SynergyNode => ({
   id, name: id, count: 1, typeLine: "Creature", oracleText: "", manaCost: "", cmc: 1, colorIdentity: [],
@@ -45,5 +45,26 @@ describe("Ansicht der Beziehungswolke", () => {
   });
   it("bestimmt Schlüsselkarten nach Verbindungsstärke", () => {
     expect([...keyCardIds(graph, 1)]).toEqual(["b"]);
+  });
+  it("„Alle“ hebt Filter, Fokus, Auswahl und Starthand vollständig auf", () => {
+    const full = show({ showBasics: true });
+    for (const [filter] of FILTERS) {
+      const restricted: ViewState = { showBasics: true, colorByRole: true, filter, focusId: "a", highlightId: "b", hand: ["c"] };
+      const reset = selectFilter(restricted, "all");
+      expect(computeDisplay(graph, reset, new Map(connectivity))).toEqual(full);
+      expect(reset).toMatchObject({ showBasics: true, colorByRole: true });
+    }
+  });
+  it("ein neuer Filter löst die Starthand ab, die ihn sonst überdecken würde", () => {
+    const next = selectFilter({ ...INITIAL_VIEW, hand: ["a", "b"], focusId: "c" }, "loops");
+    expect(next).toMatchObject({ filter: "loops", hand: null, focusId: "c" });
+    expect(show(next).edges.get("b~c")).toBe("highlighted");
+  });
+  it("benennt aktive Einschränkungen", () => {
+    const names = (view: Partial<ViewState>) => activeFilters({ ...INITIAL_VIEW, ...view }, id => (id === "weg" ? undefined : id.toUpperCase()));
+    expect(names({})).toEqual([]);
+    expect(names({ showBasics: true, colorByRole: true, focusId: "weg" })).toEqual([]);
+    expect(names({ filter: "loops", focusId: "a" })).toEqual(["Nur Loops", "Verbindungen von A"]);
+    expect(names({ filter: "loops", hand: ["a"] })).toEqual(["Starthand"]);
   });
 });

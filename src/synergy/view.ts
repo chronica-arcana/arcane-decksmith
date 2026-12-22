@@ -16,6 +16,33 @@ export interface ViewState {
 
 export const INITIAL_VIEW: ViewState = { showBasics: false, filter: "all", colorByRole: false, focusId: null, highlightId: null, hand: null };
 
+export const FILTERS: Array<[GraphFilter, string]> = [
+  ["all", "Alle"],
+  ["synergies", "Nur Synergien"],
+  ["loops", "Nur Loops"],
+  ["conflicts", "Nur Konflikte"],
+  ["isolated", "Nur isolierte Karten"]
+];
+
+/** Hebt alles auf, was Karten ausblendet oder abdunkelt; Basisländer und Rollenfarben bleiben, wie sie sind. */
+export function clearFilters(view: ViewState): ViewState {
+  return { ...view, filter: "all", focusId: null, highlightId: null, hand: null };
+}
+
+/** „Alle“ zeigt wirklich alles. Jeder andere Filter löst die Starthand ab, die ihn sonst überdecken würde. */
+export function selectFilter(view: ViewState, filter: GraphFilter): ViewState {
+  return filter === "all" ? clearFilters(view) : { ...view, filter, highlightId: null, hand: null };
+}
+
+/** Beschriftung der aktiven Einschränkungen; leer, wenn die ganze Wolke zu sehen ist. */
+export function activeFilters(view: ViewState, nameOf: (id: string) => string | undefined): string[] {
+  const focus = view.focusId ? nameOf(view.focusId) : undefined;
+  return [
+    ...(view.hand ? ["Starthand"] : view.filter === "all" ? [] : [FILTERS.find(([filter]) => filter === view.filter)![1]]),
+    ...(focus ? [`Verbindungen von ${focus}`] : [])
+  ];
+}
+
 export const ROLE_COLORS: Record<SynergyRole, string> = {
   fuel: "#f59e0b", outlet: "#ef4444", payoff: "#22c55e", recursion: "#a855f7", control: "#3b82f6", mana: "#eab98a", other: "#94a3b8"
 };

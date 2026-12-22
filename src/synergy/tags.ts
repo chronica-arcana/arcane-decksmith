@@ -24,7 +24,7 @@ const SELF_GRAVEYARD_HATE =
 export const TAG_RULES: Array<[tag: string, test: TagTest]> = [
   // Opfern und Sterben
   ["sac_outlet", /sacrifice (?:a|an|another|one or more|any number of|two|three|x) (?:other |nontoken |untapped )*(?:creatures?|permanents?|artifact or creature|creature or \w+)[^.:]*:|additional cost to cast ~, sacrifice (?:a|an|one or more|any number of|two|x) (?:creatures?|artifact or creature|permanents?)|you may sacrifice (?:a|another|one or more|any number of) (?:other )?creatures?/],
-  ["death_payoff", /whenever (?:~ or )?(?:another|a|one or more) (?:other )?(?:nontoken |nonland )?(?:creatures?|permanents?)[^,.]*(?:dies?|put into (?:a|your) graveyard from the battlefield)|whenever ~ or another [^,.]*dies|whenever you sacrifice/],
+  ["death_payoff", /whenever (?:~ or )?(?:another|a|one or more) (?:other )?(?:nontoken |nonland )?(?:creatures?|permanents?)[^,.]*(?:dies?|put into (?:a|your) graveyard from the battlefield)|whenever ~ or another [^,.]*dies|whenever (?:you|a player) sacrifices?|whenever (?:equipped|enchanted) creature dies/],
   ["death_drain", c => /whenever [^.]*(?:dies|sacrifice)[^.]*(?:loses? \d+ life|loses? x life|deals? \d+ damage)/.test(c.text)],
   ["dies_value", c => isCreature(c) && /when(?:ever)? ~ (?:enters or )?dies|\b(?:persist|undying|afterlife)\b/.test(c.text)],
   ["recurring", /return ~ from your graveyard to (?:the battlefield|your hand)|cast ~ from your graveyard|\b(?:persist|undying|escape|unearth|embalm|eternalize|encore)\b/],
@@ -51,6 +51,9 @@ export const TAG_RULES: Array<[tag: string, test: TagTest]> = [
   ["discard_payoff", /whenever you discard|whenever (?:a player|an opponent) discards|\bmadness\b|if you discarded/],
   ["opp_discard", /(?:each|target) (?:opponent|player) discards/],
 
+  ["cycling", /\b\w*cycling (?:\{|—)/],
+  ["cycling_payoff", /whenever (?:you|a player) cycles?|cycling (?:abilities|costs?)|has cycling/],
+
   // Betreten und Verlassen
   ["etb_value", c => !isLand(c) && !isSpell(c) && /when(?:ever)? ~ enters/.test(c.text)],
   ["blink", /exile (?:up to \w+ )?(?:another )?(?:target|any number of)[^.]*(?:you control|permanent|creature)[^.]*(?:, then|\. )[^.]*return (?:it|them|that card|those cards|the exiled card)[^.]*to the battlefield|return (?:a|another|target|another target|up to \w+) (?:other )?(?:target )?(?:nonland )?(?:creatures?|(?:nonland )?permanents?) you control to (?:its|their) owner's hand/],
@@ -58,9 +61,33 @@ export const TAG_RULES: Array<[tag: string, test: TagTest]> = [
   ["etb_stop", /creatures entering (?:the battlefield )?don't cause abilities to trigger/],
   ["copier", /cop(?:y|ies) of (?:target|another|any|a) [^.]*creature|enter as a copy of/],
 
+  // Wirkt auf das ganze Team oder auf beliebige eigene Kreaturen: Jede Kreatur im Deck profitiert davon
+  ["team_boost", new RegExp([
+    // Farb- oder typgebundene Boni („White creatures …“, „Other Merfolk creatures …“) gelten nicht für jede Kreatur
+    /(?:^|[\n.,:;"•—]\s*|\b(?:and|then|other|each|all|attacking|nontoken) )creatures? you control(?: of the chosen color)? (?:gets? \+|have|has|gains?|enters? with|deal damage equal|can attack|can't be blocked|assigns? combat damage)/,
+    /counters? on each (?:other |attacking |nontoken )*creature you control/,
+    /untap (?:all|each) (?:other )?(?:creatures?|permanents) you control/,
+    /double the (?:power|number of \+1\/\+1 counters)[^.]*each (?:other )?creature you control/,
+    /damage that would be dealt to (?:attacking )?creatures you control/,
+    /(?:^|\n|\. )creature spells you (?:control|cast) (?:cost|have|can't be countered)/
+  ].map(part => part.source).join("|"))],
+  ["creature_care", c => !isSpell(c) && /\b(?:target|another target|up to \w+ target|a|another|each|one or more) (?:other |attacking |nontoken )*creatures? you control\b(?! with (?!power|base power|toughness))(?![^.]*:)|tap an untapped creature you control|put [^.]*\+1\/\+1 counters? on (?:each of )?(?:another |up to \w+ (?:other )?)?target creatures?|whenever you cast (?:a|another|your first) creature spell|creatures you control (?:attack|deal combat damage)|number of (?:other )?creatures you control|for each (?:other )?creature you control/.test(c.text)],
+  ["power_payoff", /you control [^.]*greatest (?:power|toughness)|(?:greatest|total|highest) (?:power|toughness) (?:among |of )?(?:other )?creatures you control|creatures? you control with power (?:\d+|x) or greater|you control (?:a|another|two or more) creatures? with power|creature with power (?:\d+|x) or greater (?:you control|enters)|\b(?:ferocious|formidable)\b|creature you control deals (?:x )?damage equal to its power|(?:draw cards|life|tokens?) equal to (?:that creature's|the sacrificed creature's|the greatest) power|x is (?:that creature's|the sacrificed creature's) power/],
+  ["power_boost", /(?:creature|creatures|~)[^.]*gets? \+(?:[1-9x]\d*)\/|put [^.]*\+1\/\+1 counters? on|\bdouble [^.]*power/],
+  ["big_body", c => isCreature(c) && c.card.cmc >= 5],
+  ["defender", c => isCreature(c) && /\bdefender\b/.test(c.text)],
+  ["defender_payoff", /creatures? (?:you control )?with defender(?: you control| can attack|:)|creatures? you control with defender|sacrifice a creature with defender/],
+  ["untap_team", /untap (?:all|each) (?:other )?(?:creatures|permanents|nonland permanents|artifacts)[^.]*you control/],
+  ["activated_creature", c => isCreature(c) && /(?:^|\n)[^"\n]*(?:\{[^}]+\}|sacrifice|discard|pay)[^"\n.]*:/.test(c.text)],
+  ["activated_payoff", /(?:activated abilities|activate abilities) of (?:other )?creatures you control|abilities you activate of creatures/],
+  ["tap_ability", c => !isLand(c) && /\{t\}[^.:\n]*:/.test(c.text)],
+
   // Marker
   ["counters_source", /put [^.]*\+1\/\+1 counters? on|enters with [^.]*\+1\/\+1 counter|\b(?:mentor|evolve|outlast|riot|training|bolster|backup|fabricate|renown|adapt|support)\b/],
   ["counters_payoff", /with (?:a|one or more) \+1\/\+1 counters? on|\bproliferate\b|(?:one or more|twice that many|that many plus one)[^.]*counters|whenever (?:one or more|a) (?:\+1\/\+1 )?counters?|for each (?:\+1\/\+1 )?counter|remove (?:a|any number of|x) \+1\/\+1 counters?/],
+  ["any_counter_payoff", /if you put (?:a|one or more) counters?|if it had (?:one or more )?counters|with (?:a counter|counters|one or more counters) on (?:it|them)|move (?:a|any number of|one or more) counters?|remove any number of counters|number of counters|whenever (?:you put )?one or more counters/],
+  ["minus_source", /put [^.]*-1\/-1 counters? on|\b(?:wither|infect|blight)\b|enters with [^.]*-1\/-1 counter/],
+  ["minus_payoff", /remove [^.]*-1\/-1 counters?|creatures? (?:you control |an opponent controls |your opponents control |you don't control )?with (?:a|one or more) -1\/-1 counters? on|whenever [^.]*-1\/-1 counters?[^.]*(?:is|are) put|whenever you put [^.]*-1\/-1 counters?|for each -1\/-1 counter/],
   ["poison", /\b(?:toxic|infect|poisonous)\b|poison counter/],
   ["proliferate", /\bproliferate\b/],
   ["energy_source", /you get (?:\{e\}|an amount of \{e\}|x \{e\})/],
@@ -70,6 +97,11 @@ export const TAG_RULES: Array<[tag: string, test: TagTest]> = [
   ["spell", isSpell],
   ["spell_payoff", /whenever you cast (?:or copy )?(?:an?|your \w+) (?:instant|sorcery|noncreature|spell)|\b(?:magecraft|prowess|storm)\b|instant (?:and|or) sorcery (?:spells?|cards?)/],
   ["cast_payoff", /whenever you cast (?:a|your (?:first|second|third)) spell/],
+
+  ["creature_spell_payoff", /whenever you cast (?:a|another|your first) (?:\w+ )?creature spell|creature spells? you (?:control|cast)/],
+  ["historic", c => /\b(?:legendary|artifact|saga)\b/.test(c.type)],
+  ["historic_payoff", /\bhistoric\b/],
+  ["mutate", /\bmutates?\b/],
 
   // Artefakte, Verzauberungen, Ausrüstung
   ["artifact", c => /\bartifact\b/.test(c.type)],

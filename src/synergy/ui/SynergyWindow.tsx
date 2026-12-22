@@ -11,7 +11,7 @@ import { scoreGraph } from "../score";
 import { applyChanges, diffChanges, hasChanges, INITIAL_SIM, simReducer } from "../simulation";
 import type { SynergyCard } from "../types";
 import { useCompletePool, useGameChangers } from "../useDeckBracket";
-import { computeDisplay, INITIAL_VIEW, keyCardIds, ROLE_COLORS, ROLE_LABELS, type GraphFilter, type ViewState } from "../view";
+import { activeFilters, computeDisplay, FILTERS, INITIAL_VIEW, keyCardIds, ROLE_COLORS, ROLE_LABELS, selectFilter, type GraphFilter, type ViewState } from "../view";
 import { CardDetails, CardTooltip } from "./CardInfo";
 import CardPicker from "./CardPicker";
 import ContextMenu, { type MenuItem } from "./ContextMenu";
@@ -19,14 +19,6 @@ import ExportDialog from "./ExportDialog";
 import GraphCanvas, { type GraphCanvasHandle } from "./GraphCanvas";
 import { BracketBadge, ScoreDisplay } from "./Hud";
 import "./synergy.css";
-
-const FILTERS: Array<[GraphFilter, string]> = [
-  ["all", "Alle"],
-  ["synergies", "Nur Synergien"],
-  ["loops", "Nur Loops"],
-  ["conflicts", "Nur Konflikte"],
-  ["isolated", "Nur isolierte Karten"]
-];
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -109,6 +101,9 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
   }, [graph, view, highlightId, connectivity, keyCards, known, nodesById]);
 
   const patch = (next: Partial<ViewState>) => setView(currentView => ({ ...currentView, ...next }));
+  const showFilter = (filter: GraphFilter) => { setSelected(null); setView(currentView => selectFilter(currentView, filter)); };
+  const restrictions = activeFilters(view, id => nodesById.get(id)?.name);
+  const resetFilters: MenuItem = { type: "action", label: "Filter zurücksetzen", disabled: restrictions.length === 0 && !selected, run: () => showFilter("all") };
 
   // Strg+Z / Strg+Y in der Simulation, Escape hebt Auswahl und Fokus auf
   const dialogOpen = Boolean(picker || exporting || details || menu);
@@ -152,11 +147,12 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
         ] satisfies MenuItem[])
       : []),
     { type: "heading", label: "Ansicht" },
-    { type: "action", label: "Ansicht zurücksetzen", run: () => { patch({ focusId: null }); setSelected(null); canvas.current?.resetCamera(); } },
+    { type: "action", label: "Ansicht zurücksetzen", run: () => { setView(INITIAL_VIEW); setSelected(null); canvas.current?.resetCamera(); } },
     { type: "action", label: "Basis-Länder einblenden", checked: view.showBasics, run: () => patch({ showBasics: !view.showBasics }) },
     { type: "action", label: "Nach Rolle einfärben", checked: view.colorByRole, run: () => patch({ colorByRole: !view.colorByRole }) },
     { type: "heading", label: "Filter" },
-    ...FILTERS.map(([filter, label]): MenuItem => ({ type: "action", label, checked: view.filter === filter, run: () => patch({ filter }) })),
+    ...FILTERS.map(([filter, label]): MenuItem => ({ type: "action", label, checked: view.filter === filter, run: () => showFilter(filter) })),
+    resetFilters,
     { type: "heading", label: "Hand-Simulation" },
     { type: "action", label: "7 Karten ziehen (Starthand)", disabled: cards.length === 0, run: () => { setSelected(null); patch({ hand: drawHand(cards), focusId: null }); } },
     { type: "action", label: "Hand zurücksetzen", disabled: !view.hand, run: () => patch({ hand: null }) }
@@ -165,6 +161,7 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
   const nodeItems = (id: string): MenuItem[] => [
     { type: "action", label: "Verbindungen isolieren", checked: view.focusId === id, run: () => patch({ focusId: view.focusId === id ? null : id, hand: null }) },
     { type: "action", label: "Details & Begründungen", run: () => setDetails(id) },
+    resetFilters,
     ...(sim.active
       ? ([
           { type: "heading", label: "Simulation" },
@@ -208,6 +205,13 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
       <button type="button" className="synergy-sim-button" aria-pressed={sim.active} onClick={() => (sim.active ? leaveSimulation() : dispatch({ type: "start" }))}>
         {sim.active ? "Simulation beenden" : "Simulationsmodus"}
       </button>
+
+      {restrictions.length > 0 && (
+        <div className="synergy-filter" role="status">
+          <span>{restrictions.join(" · ")}</span>
+          <button type="button" onClick={() => showFilter("all")}>Filter zurücksetzen</button>
+        </div>
+      )}
 
       {view.colorByRole && (
         <ul className="synergy-legend" aria-label="Farben der Rollen">
