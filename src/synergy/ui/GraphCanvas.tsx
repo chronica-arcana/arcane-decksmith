@@ -3,6 +3,8 @@ import { GraphScene, type SceneCallbacks, type SceneInput } from "./graphScene";
 
 export interface GraphCanvasHandle {
   resetCamera: () => void;
+  /** Drehen und Zoomen beziehen sich ab jetzt auf diese Karte. */
+  focusCard: (id: string, zoomIn?: boolean) => void;
 }
 
 /** Dünne React-Hülle um die imperative 3D-Szene. */
@@ -42,7 +44,10 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, { input: SceneInput } & SceneC
     scene.current?.update(input);
   }, [input]);
 
-  useImperativeHandle(ref, () => ({ resetCamera: () => scene.current?.resetCamera() }), []);
+  useImperativeHandle(ref, () => ({
+    resetCamera: () => scene.current?.resetCamera(),
+    focusCard: (id, zoomIn) => scene.current?.focusCard(id, zoomIn)
+  }), []);
 
   return (
     <>

@@ -33,6 +33,27 @@ interface Tween {
   duration: number;
 }
 
+/** Dreh- und Zoompunkt an einer Karte; `last` fehlt, bis die Fahrt beginnt. */
+interface Pivot {
+  id: string;
+  last?: Vector3;
+  /** Noch zurückzulegender Weg des Drehpunkts. */
+  remaining: Vector3;
+  /** Gewünschter Abstand der Kamera, falls herangezoomt werden soll. */
+  distance: number | null;
+}
+
+interface OrbitLike {
+  target: Vector3;
+  minDistance: number;
+  enableDamping: boolean;
+  dampingFactor: number;
+  addEventListener: (type: "start", listener: () => void) => void;
+}
+
+const RESET_MS = 900;
+/** Abstand, bei dem eine Karte gut lesbar im Bild steht. */
+const CARD_DISTANCE = 55;
 const BASIC_LAND_RADIUS = 230;
 const HAND_RADIUS_X = 50;
 const HAND_RADIUS_Y = 30;
@@ -55,6 +76,10 @@ export class GraphScene {
   private frame = 0;
   private hovered: string | null = null;
   private userMoved = false;
+  private pivot: Pivot | null = null;
+  /** Bis dahin fährt die Bibliothek die Kamera selbst. */
+  private cameraBusyUntil = 0;
+  private lastTick = 0;
   private fitTimer = 0;
   private readonly reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
   private readonly resizeObserver: ResizeObserver;
@@ -105,7 +130,10 @@ export class GraphScene {
         this.hovered = node?.id ?? null;
         this.callbacks.onHover(this.hovered);
       })
-      .onNodeClick(node => this.callbacks.onSelect(node.id))
+      .onNodeClick(node => {
+        this.focusCard(node.id);
+        this.callbacks.onSelect(node.id);
+      })
       .onBackgroundClick(() => this.callbacks.onSelect(null))
       .onNodeRightClick((node, event) => this.callbacks.onMenu(node.id, event.clientX, event.clientY))
       .onBackgroundRightClick(event => this.callbacks.onMenu(null, event.clientX, event.clientY))
@@ -137,10 +165,14 @@ export class GraphScene {
       }
     });
 
-    const controls = this.graph.controls() as { enableDamping?: boolean; dampingFactor?: number; addEventListener: (type: "start", listener: () => void) => void };
+    const controls = this.controls();
+    controls.minDistance = 20;
     controls.enableDamping = true;
     controls.dampingFactor = 0.12;
-    controls.addEventListener("start", () => { this.userMoved = true; });
+    controls.addEventListener("start", () => {
+      this.userMoved = true;
+      if (this.pivot) this.pivot.distance = null; // eigenes Drehen oder Zoomen hat Vorrang
+    });
     this.graph.scene().add(this.trails.points);
     this.graph.renderer().setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
 
@@ -176,6 +208,51 @@ export class GraphScene {
     this.syncHand(input.view.hand);
   }
 
+  private controls(): OrbitLike {
+    return this.graph.controls() as unknown as OrbitLike;
+  }
+
+  /** Macht eine Karte zum Mittelpunkt von Drehen und Zoomen, bis die Ansicht zurückgesetzt wird. */
+  focusCard(id: string, zoomIn = false) {
+    const node = this.nodes.get(id);
+    if (!node) return;
+    this.userMoved = true; // automatisches Einpassen würde wieder zur Mitte springen
+    const scale = node.data.isCommander ? 1.8 : 1;
+    this.pivot = { id, remaining: new Vector3(), distance: zoomIn ? CARD_DISTANCE * scale : null };
+  }
+
+  /** Fährt den Drehpunkt samt Kamera zur Karte und folgt ihr, solange die Wolke sich noch bewegt. */
+  private followPivot(now: number, elapsed: number) {
+    const pivot = this.pivot;
+    if (!pivot || now < this.cameraBusyUntil) return;
+    const node = this.nodes.get(pivot.id);
+    if (!node) {
+      this.pivot = null;
+      return;
+    }
+    const { target } = this.controls();
+    const camera = this.graph.camera();
+    const position = new Vector3(node.x ?? 0, node.y ?? 0, node.z ?? 0);
+    if (!pivot.last) {
+      pivot.last = position.clone();
+      pivot.remaining.copy(position).sub(target);
+    }
+    const share = this.reducedMotion ? 1 : 1 - Math.exp(-elapsed / 160);
+    const step = pivot.remaining.clone().multiplyScalar(share);
+    pivot.remaining.sub(step);
+    step.add(position).sub(pivot.last);
+    pivot.last.copy(position);
+    target.add(step);
+    camera.position.add(step);
+    if (pivot.distance !== null) {
+      const offset = camera.position.clone().sub(target);
+      const length = offset.length();
+      const next = length + (pivot.distance - length) * share;
+      camera.position.copy(target).add(offset.setLength(next));
+      if (Math.abs(next - pivot.distance) < 0.5) pivot.distance = null;
+    }
+  }
+
   /** Rückt die Wolke formatfüllend ins Bild; einzelne Ausreißer dürfen am Rand liegen. */
   resetCamera() {
     const radii = [...this.nodes.values()]
@@ -186,8 +263,10 @@ export class GraphScene {
     const camera = this.graph.camera() as PerspectiveCamera;
     const aspect = this.container.clientWidth / Math.max(1, this.container.clientHeight);
     const distance = radius / Math.tan((camera.fov * Math.PI) / 360) / Math.min(1, aspect);
-    const eye = camera.position.clone().setLength(distance);
-    this.graph.cameraPosition({ x: eye.x, y: eye.y, z: eye.z }, { x: 0, y: 0, z: 0 }, this.reducedMotion ? 0 : 900);
+    const eye = camera.position.clone().sub(this.controls().target).setLength(distance);
+    this.pivot = null;
+    this.cameraBusyUntil = performance.now() + RESET_MS;
+    this.graph.cameraPosition({ x: eye.x, y: eye.y, z: eye.z }, { x: 0, y: 0, z: 0 }, this.reducedMotion ? 0 : RESET_MS);
   }
 
   private reheat() {
@@ -310,6 +389,7 @@ export class GraphScene {
     const hadHand = this.handKey !== "";
     this.handKey = key;
     this.tweens = [];
+    this.pivot = null;
     this.pinCommanders();
     this.pinBasicLands();
     if (ids.length === 0) {
@@ -318,6 +398,7 @@ export class GraphScene {
       return;
     }
 
+    this.cameraBusyUntil = performance.now() + 1500;
     const camera = this.graph.camera();
     const right = new Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
     const up = new Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
@@ -368,6 +449,8 @@ export class GraphScene {
       Object.assign(node, { fx: point.x, fy: point.y, fz: point.z, x: point.x, y: point.y, z: point.z });
       return progress < 1;
     });
+    this.followPivot(now, Math.min(100, now - this.lastTick));
+    this.lastTick = now;
     if (this.reducedMotion) return;
     const visible = [...this.nodes.values()].filter(node => {
       const display = this.input?.display.nodes.get(node.id);

@@ -131,6 +131,12 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
     return () => window.removeEventListener("beforeunload", warn);
   }, [changed]);
 
+  const resetView = () => {
+    setView(INITIAL_VIEW);
+    setSelected(null);
+    canvas.current?.resetCamera();
+  };
+
   const leaveSimulation = () => {
     if (changed) setExporting(true);
     else dispatch({ type: "stop" });
@@ -147,7 +153,7 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
         ] satisfies MenuItem[])
       : []),
     { type: "heading", label: "Ansicht" },
-    { type: "action", label: "Ansicht zurücksetzen", run: () => { setView(INITIAL_VIEW); setSelected(null); canvas.current?.resetCamera(); } },
+    { type: "action", label: "Ansicht zurücksetzen", run: () => resetView() },
     { type: "action", label: "Basis-Länder einblenden", checked: view.showBasics, run: () => patch({ showBasics: !view.showBasics }) },
     { type: "action", label: "Nach Rolle einfärben", checked: view.colorByRole, run: () => patch({ colorByRole: !view.colorByRole }) },
     { type: "heading", label: "Filter" },
@@ -158,15 +164,18 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
     { type: "action", label: "Hand zurücksetzen", disabled: !view.hand, run: () => patch({ hand: null }) }
   ];
 
-  const nodeItems = (id: string): MenuItem[] => [
-    { type: "action", label: "Verbindungen isolieren", checked: view.focusId === id, run: () => patch({ focusId: view.focusId === id ? null : id, hand: null }) },
-    { type: "action", label: "Details & Begründungen", run: () => setDetails(id) },
+  const menuNode = known(menu?.id);
+  const nodeItems: MenuItem[] = !menuNode ? [] : [
+    { type: "action", label: "Heranzoomen", run: () => { setSelected(menuNode); canvas.current?.focusCard(menuNode, true); } },
+    { type: "action", label: "Verbindungen isolieren", checked: view.focusId === menuNode, run: () => patch({ focusId: view.focusId === menuNode ? null : menuNode, hand: null }) },
+    { type: "action", label: "Details & Begründungen", run: () => setDetails(menuNode) },
     resetFilters,
+    { type: "action", label: "Ansicht zurücksetzen", run: () => resetView() },
     ...(sim.active
       ? ([
           { type: "heading", label: "Simulation" },
-          { type: "action", label: "Karte ersetzen …", run: () => setPicker({ replace: id }) },
-          { type: "action", label: "Karte entfernen", danger: true, run: () => dispatch({ type: "remove", id }) }
+          { type: "action", label: "Karte ersetzen …", run: () => setPicker({ replace: menuNode }) },
+          { type: "action", label: "Karte entfernen", danger: true, run: () => dispatch({ type: "remove", id: menuNode }) }
         ] satisfies MenuItem[])
       : [])
   ];
@@ -177,7 +186,6 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
     setPicker(null);
   };
 
-  const menuNode = known(menu?.id);
   const tooltipNode = hovered && !menu && !details && !picker && !exporting ? nodesById.get(hovered.id) : undefined;
   const detailNode = details ? nodesById.get(details) : undefined;
   const commanderColors = deck.format === "commander" ? [...new Set(cards.filter(card => card.isCommander).flatMap(card => card.colorIdentity))] : null;
@@ -230,8 +238,8 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
       {incomplete && <p className="synergy-incomplete" role="status">Zu einigen Karten fehlt der Regeltext; ihre Verbindungen sind unvollständig.</p>}
 
       {tooltipNode && <CardTooltip graph={graph} node={tooltipNode} connectivity={connectivity.get(tooltipNode.id)!} x={hovered!.x} y={hovered!.y} />}
-      {detailNode && <CardDetails key={detailNode.id} graph={graph} node={detailNode} connectivity={connectivity.get(detailNode.id)!} onSelect={id => { setDetails(id); setSelected(id); }} onClose={() => setDetails(null)} />}
-      {menu && <ContextMenu x={menu.x} y={menu.y} title={menuNode ? nodesById.get(menuNode)!.name : deck.name} items={menuNode ? nodeItems(menuNode) : canvasItems} onClose={() => setMenu(null)} />}
+      {detailNode && <CardDetails key={detailNode.id} graph={graph} node={detailNode} connectivity={connectivity.get(detailNode.id)!} onSelect={id => { setDetails(id); setSelected(id); canvas.current?.focusCard(id); }} onClose={() => setDetails(null)} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} title={menuNode ? nodesById.get(menuNode)!.name : deck.name} items={menuNode ? nodeItems : canvasItems} onClose={() => setMenu(null)} />}
       {picker && (
         <CardPicker
           title={picker.replace ? `„${nodesById.get(picker.replace)?.name ?? ""}“ ersetzen` : "Karte hinzufügen"}
