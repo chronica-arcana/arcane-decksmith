@@ -6,6 +6,8 @@
  * Unbekannte Formulierungen ergeben `null` – dann bleibt der Satz unverstanden (kein stilles Raten).
  */
 
+import { broadCondition } from "./conditions.js";
+
 /** Plural → Singular für einfache Nomen („Vampires“ → „vampire“, „artifact creatures“ → „artifact creature“). */
 export function singular(phrase) {
   return phrase
@@ -168,6 +170,10 @@ const countOf = word => (/^\d+$/.test(word) ? Number(word) : COUNT[word] ?? null
  * Rückgabe: Beschreibung für `evalCondition` in gameLogic.js oder `null` (unbekannt → Satz bleibt unverstanden).
  */
 export function parseCondition(text, parseSpec) {
+  return knownCondition(text, parseSpec) ?? broadCondition(String(text ?? ""), { parseCondition, parseQuantity, parseSpec, singular });
+}
+
+function knownCondition(text, parseSpec) {
   const t = String(text ?? "").toLowerCase().trim();
   let m;
   // „you control an Island or a Swamp“, „an opponent controls a Forest and you control a Plains“

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { gapsOf } from "./automationGaps.js";
+import { _internals } from "./gameLogic.js";
 import { newGame } from "./testkit.js";
 
 const BEAR = { name: "Bär", type: "Creature — Bear", cost: "{1}{G}", power: 2, toughness: 2 };
@@ -69,5 +70,72 @@ describe("Neue Ereignisse", () => {
   it("neue Auslöser gelten als vollständig automatisiert", () => {
     const card = oracleText => ({ name: "Zeta", typeLine: "Creature — Elf", oracleText });
     for (const text of ["Whenever this creature becomes tapped, draw a card.", "Whenever this creature attacks and isn't blocked, draw a card.", "Whenever you commit a crime, draw a card."]) expect(gapsOf(card(text))).toEqual([]);
+  });
+});
+
+describe("Bedingungen", () => {
+  it("„if a creature died this turn“ (Morbid): erst nach einem Todesfall", () => {
+    const kit = newGame([spell("If a creature died this turn, draw two cards."), BEAR, BOLT]);
+    const [early, late] = [kit.put("u0", "Zauber", "hand"), kit.put("u0", "Zauber", "hand")];
+    kit.cast(early);
+    expect(kit.me.hand).toEqual([late]);
+    const [bear, bolt] = [kit.put("u1", "Bär"), kit.put("u0", "Blitz", "hand")];
+    kit.cast(bolt, { targets: [bear] });
+    kit.cast(late);
+    expect(kit.me.hand).toHaveLength(2);
+  });
+
+  it("„died under your control“ zählt nur die eigenen Kreaturen", () => {
+    const kit = newGame([spell("If a creature died under your control this turn, draw two cards."), BEAR, BOLT]);
+    const [late, foe, bolt] = [kit.put("u0", "Zauber", "hand"), kit.put("u1", "Bär"), kit.put("u0", "Blitz", "hand")];
+    kit.cast(bolt, { targets: [foe] });
+    kit.cast(late);
+    expect(kit.me.hand).toHaveLength(0);
+  });
+
+  it("Ascend: ab zehn bleibenden Karten gibt es den Segen, und er bleibt", () => {
+    const kit = newGame([creature("Ascend\n~ gets +3/+3 as long as you have the city's blessing."), BOLT]);
+    const [zeta, bolt] = [kit.put("u0", "Zeta"), kit.put("u0", "Blitz", "hand")];
+    expect(kit.power(zeta)).toBe(2);
+    kit.lands("u0", 9);
+    kit.cast(bolt, { targets: ["u1"] });
+    expect(kit.power(zeta)).toBe(5);
+    kit.me.battlefield.splice(1, 5);
+    expect(kit.power(zeta)).toBe(5);
+  });
+
+  it("„as long as ~ is equipped“, „an opponent has more life than you“ und Friedhofszähler", () => {
+    const kit = newGame([creature("~ gets +2/+0 as long as an opponent has more life than you."), { ...creature("~ has flying as long as there are three or more creature cards in your graveyard."), name: "Eta" }, BEAR]);
+    const [zeta, eta] = [kit.put("u0", "Zeta"), kit.put("u0", "Eta")];
+    expect(kit.power(zeta)).toBe(2);
+    kit.me.life = 5;
+    expect(kit.power(zeta)).toBe(4);
+    const flies = () => _internals.hasKeyword(kit.game, kit.card(eta), "flying");
+    kit.put("u0", "Bär", "graveyard");
+    kit.put("u0", "Bär", "graveyard");
+    expect(flies()).toBe(false);
+    kit.put("u0", "Bär", "graveyard");
+    expect(flies()).toBe(true);
+  });
+
+  it("„the third time this ability has resolved this turn“ zählt je Zug", () => {
+    const kit = newGame([creature("{0}: You gain 1 life. If this is the third time this ability has resolved this turn, draw a card.")]);
+    const zeta = kit.put("u0", "Zeta");
+    for (const expected of [0, 0, 1, 1]) {
+      expect(kit.act("u0", { type: "activate", id: zeta, index: 0, targets: [] }).ok).toBe(true);
+      kit.settle();
+      expect(kit.me.hand).toHaveLength(expected);
+    }
+  });
+
+  it("Celebration und „descended“", () => {
+    const kit = newGame([spell("If two or more nonland permanents entered the battlefield under your control this turn, draw a card."), spell("If you descended this turn, draw a card.", { name: "Tiefe" }), { name: "Kram", type: "Artifact", cost: "", mv: 0 }]);
+    const cards = Array.from({ length: 2 }, () => kit.put("u0", "Kram", "hand"));
+    const [party, deep] = [kit.put("u0", "Zauber", "hand"), kit.put("u0", "Tiefe", "hand")];
+    kit.cast(deep); // noch nichts gefallen
+    expect(kit.me.hand).toHaveLength(3);
+    for (const id of cards) kit.cast(id);
+    kit.cast(party);
+    expect(kit.me.hand).toHaveLength(1);
   });
 });

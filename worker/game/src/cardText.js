@@ -3197,6 +3197,10 @@ export function parseCardText({ name, typeLine, oracleText }) {
       result.entersWithCounters = { n: /^\d+$/.test(chargeEnters[1]) ? Number(chargeEnters[1]) : COUNT_WORD[chargeEnters[1].toLowerCase()], kind: "charge" };
       continue;
     }
+    if (/^ascend\.?$/i.test(line)) {
+      result.ascend = true;
+      continue;
+    }
     // Reine Deckbau-Hinweise ohne Spielwirkung
     if (/^(partner|you may look at the top card of your library any time|partner\s*[—-]\s*.+|partner with .+|doctor's companion|friends forever|choose a background|~ can be your commander|ascend|companion .+)\.?$/i.test(line)) {
       result.inert = [...(result.inert ?? []), line];
