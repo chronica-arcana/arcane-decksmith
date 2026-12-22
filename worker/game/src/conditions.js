@@ -48,6 +48,15 @@ export function broadCondition(text, { parseCondition, parseQuantity, parseSpec,
   if (/^you haven't cast a spell from your hand this turn$/.test(t)) return null;
   if ((m = t.match(/^this is the (first|second|third|fourth) time this ability has resolved this turn$/))) return fact("resolved", { n: { first: 1, second: 2, third: 3, fourth: 4 }[m[1]] });
 
+  // Ausgegebenes Mana und X
+  if ((m = t.match(/^((?:\{[wubrgc]\})+) (?:was|were) spent to cast (~|it|that spell)$/))) return fact("spent", { of: m[2] === "that spell" ? "subject" : "self", colors: m[1].toUpperCase().match(/[WUBRGC]/g) });
+  if ((m = t.match(/^(?:at least )?(\w+)( or more)? (?:(white|blue|black|red|green|colorless) )?mana (?:was|were) spent to cast (~|it|that spell)$/)) && (m[1] === "no" || (countOf(m[1]) && (m[2] || /^at least/.test(t))))) {
+    const n = m[1] === "no" ? 0 : countOf(m[1]);
+    const color = { white: "W", blue: "U", black: "B", red: "R", green: "G", colorless: "C" }[m[3]];
+    return fact("spent", { of: m[4] === "that spell" ? "subject" : m[4] === "it" ? "subjectOrSelf" : "self", ...(color ? { colors: Array(n).fill(color) } : { n }) });
+  }
+  if ((m = t.match(/^x is (\w+) or (more|less|greater)$/)) && countOf(m[1])) return fact("x", { n: countOf(m[1]), less: m[2] === "less" });
+  if (/^~ attacks the most life$/.test(t)) return fact("attacksMostLife");
   // Eigene Zonen
   if ((m = t.match(new RegExp(`^you have ${HOW_MANY} cards in (?:your )?hand$`)))) return compare({ kind: "zone", zone: "hand" }, m[1], m[2]);
   if ((m = t.match(/^there (?:are|is) (\w+) or more (.+?) cards in your graveyard$/)) || (m = t.match(/^there's (an?) (.+?) card in your graveyard$/)) || (m = t.match(/^there is (an?) (.+?) card in your graveyard$/))) {
@@ -73,7 +82,7 @@ export function broadCondition(text, { parseCondition, parseQuantity, parseSpec,
 
   // Die Karte selbst
   if (/^you control ~$/.test(t) || /^~ is on the battlefield$/.test(t) || /^~ remains on the battlefield$/.test(t)) return fact("selfHere", { mine: /you control/.test(t) });
-  if ((m = t.match(/^~ is (equipped|enchanted|monstrous|renowned|your commander|blocked|blocking|an enchantment|a creature|an artifact)$/))) return fact("selfIs", { what: m[1].replace(/^an? /, "") });
+  if ((m = t.match(/^~ is (equipped|enchanted|monstrous|renowned|your commander|blocked|blocking|tapped|untapped|an enchantment|a creature|an artifact)$/))) return m[1] === "untapped" ? fact("selfIs", { what: "tapped", not: true }) : fact("selfIs", { what: m[1].replace(/^an? /, "") });
   if ((m = t.match(/^~ isn't (an enchantment|a creature|an artifact)$/))) return fact("selfIs", { what: m[1].replace(/^an? /, ""), not: true });
   if (/^~ entered(?: the battlefield)? this turn$/.test(t)) return fact("selfEntered");
   if (/^~ (?:didn't enter|came under your control before)(?: the battlefield)? this turn$/.test(t)) return fact("selfEntered", { not: true });
@@ -155,6 +164,17 @@ export function factHolds(game, ctx, cond, k) {
     case "selfHere": return here && (!cond.mine || source.owner === ctx.controller);
     case "selfEntered": return here && k.enteredThisTurn(game, source) !== Boolean(cond.not);
     case "castFromGy": return source?.castZone === "graveyard" || Boolean(ctx.flashback);
+    case "x": return cond.less ? (ctx.x ?? 0) <= cond.n : (ctx.x ?? source?.enterX ?? 0) >= cond.n;
+    case "spent": {
+      const spell = ctx.subjectCard ? game.stack.find(item => item.cardId === ctx.subjectCard && !item.copy) : null;
+      const other = cond.of === "subject" || (cond.of === "subjectOrSelf" && ctx.subjectCard);
+      const spent = other ? spell?.spentMana ?? game.cards[ctx.subjectCard]?.spentMana ?? [] : ctx.castInfo?.spentMana ?? source?.spentMana ?? [];
+      return cond.colors ? k.couldSpend(spent, cond.colors) : cond.n === 0 ? spent.length === 0 : spent.length >= cond.n;
+    }
+    case "attacksMostLife": {
+      const entry = game.combat?.attackers.find(attacker => attacker.id === ctx.source);
+      return Boolean(entry && game.players[entry.target]) && k.alive(game).every(id => game.players[id].life <= game.players[entry.target].life);
+    }
     case "selfIs": {
       if (!here) return false;
       const def = k.defOf(game, source);
@@ -164,6 +184,7 @@ export function factHolds(game, ctx, cond, k) {
         : cond.what === "your commander" ? Boolean(source.cmd)
         : cond.what === "blocked" ? Boolean(game.combat?.blocks?.some(block => block.attacker === source.id))
         : cond.what === "blocking" ? Boolean(game.combat?.blocks?.some(block => block.blocker === source.id))
+        : cond.what === "tapped" ? Boolean(source.tapped)
         : ["monstrous", "renowned"].includes(cond.what) ? Boolean(source[cond.what])
         : Boolean(def.types[cond.what]);
       return value !== Boolean(cond.not);

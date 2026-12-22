@@ -3,6 +3,7 @@
  * Sätze über Gruppen und verzauberte Kreaturen sowie einfache Dauereffekte.
  * Die Funktionen ergänzen cardText.js und bekommen dessen Parser als `h` (helpers); sie liefern `null`/`false`, wenn sie etwas nicht verstehen.
  */
+import { REWRITES } from "./laterText.js";
 import { KEYWORDS } from "./cardFacts.js";
 import { parseCondition } from "./quantity.js";
 
@@ -22,6 +23,7 @@ const trigger = (event, text, effects, summary, extra = {}) => ({ event, text, e
 
 /** Schlüsselwort-Zeilen → Regeln. Jeder Eintrag: [Muster, (Treffer, Ergebnis, Hilfen) → true/false]. */
 const KEYWORD_RULES = [
+  ...REWRITES,
   [/^exalted$/i, (m, result) => result.triggers.push(trigger("attacksAlone", "Exalted", [{ type: "pumpLast", p: 1, th: 1 }], "Exalted: Die allein angreifende Kreatur erhält +1/+1 bis zum Zugende.", { scope: YOU }))],
   [/^bushido (\d+)$/i, (m, result) => {
     for (const event of ["blocks", "becomesBlocked"]) result.triggers.push(trigger(event, `Bushido ${m[1]}`, [{ type: "pump", self: true, p: Number(m[1]), th: Number(m[1]) }], `Bushido: +${m[1]}/+${m[1]} bis zum Zugende.`));
@@ -81,6 +83,7 @@ export function expandKeywords(lines, result) {
       }
       const text = rule[1](part.match(rule[0]), result);
       if (typeof text === "string") out.push(text);
+      else if (Array.isArray(text)) out.push(...text);
     }
   }
   // „create two … creature tokens. They have "Sacrifice this token: Add {C}."“ → Fähigkeit gehört zum Spielstein

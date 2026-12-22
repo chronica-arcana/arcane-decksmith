@@ -1,3 +1,5 @@
+import { laterCost, laterLine, laterSentence } from "./laterText.js";
+import { searchSentence } from "./searchText.js";
 import { costLine, emblemSentence } from "./costText.js";
 /**
  * Kartentext → Spielregeln. Liest den englischen Oracle-Text einer Karte und übersetzt die häufigen Effekte in
@@ -609,14 +611,32 @@ function parseSentence(raw, specs) {
   specs.length = mark;
   const emblem = emblemSentence(raw, { parseCard: parseCardText });
   if (emblem) return emblem;
+  const search = searchSentence(raw, COMMON_HELPERS);
+  if (search) return search;
   const damage = damageSentence(raw, specs, { ...COMMON_HELPERS, singularTargets });
   if (damage) return damage;
+  specs.length = mark;
+  specs.length = mark;
+  const later = laterSentence(raw, specs, COMMON_HELPERS);
+  if (later) return later;
   specs.length = mark;
   const broad = broadSentence(raw, specs, { ...COMMON_HELPERS, quotesOwnName });
   if (!broad) specs.length = mark;
   return broad;
 }
-export const COMMON_HELPERS = { triggerEvent, lendOf, attachQuantity, parseQuantity, parseEffectText: text => parseEffectText(text), singular, parseSentence, addTarget, parseTargetSpec, groupSpec, isSubtype: word => SUBTYPES.has(word), castFilter: words => MANA_HELPERS.castFilter(words) };
+/** Worauf „it“/„that creature“ in einem Auslöser zeigt: { that, it } mit "self" (die Karte), "subject" (die auslösende Karte) oder `null`. */
+let pronoun = null;
+const WITH_SUBJECT = new Set(["creatureEnters", "permanentEnters", "creatureAttacks", "blockedBy", "w:attacks", "w:enters", "w:blockPair", "w:blocked", "w:blockedBy", "w:blocks", "w:blocksWhat", "w:damage", "w:tapped"]);
+function pronounOf(events, selfEvent, text) {
+  const at = text.search(/\b(?:that (?:creature|permanent|artifact|land)|it)\b/i);
+  const before = text.slice(0, Math.max(0, at)).replace(/[^.]*$/, "");
+  if (at === -1 || /\b(?:create|search|reveal|look|exile|return|mill|put|target|choose|cast)/i.test(before)) return null;
+  const that = events.every(event => WITH_SUBJECT.has(event.event) && !event.batch && !(event.sub?.self && !event.toSub && !["w:blockPair", "w:blocksWhat", "w:blockedBy"].includes(event.event)));
+  const own = selfEvent && events.every(event => !["dies", "leaves", "selfCast"].includes(event.event));
+  return { that: that ? "subject" : null, it: own ? "self" : that && !selfEvent ? "subject" : null };
+}
+
+export const COMMON_HELPERS = { pronoun: () => pronoun, triggerEvent, lendOf, attachQuantity, parseQuantity, parseEffectText: text => parseEffectText(text), singular, parseSentence, addTarget, parseTargetSpec, groupSpec, isSubtype: word => SUBTYPES.has(word), castFilter: words => MANA_HELPERS.castFilter(words) };
 
 function parseKnownSentence(raw, specs) {
   // Fähigkeitswort vor einer Bedingung („Metalcraft — If you control …“, „Threshold — …“) trägt keine Regel
@@ -1195,7 +1215,7 @@ function parseKnownSentence(raw, specs) {
   if (lower === "destroy all nonland permanents your opponents control") return [{ type: "destroyAll", what: "permanent", nonTypes: ["land"], mode: "destroy", oppOnly: true }];
   if ((m = lower.match(/^double the number of each kind of counter on (target artifact or creature you control|target creature you control|target artifact you control)$/))) {
     const t = addTarget(specs, m[1]);
-    return t === null ? null : [{ type: "doubleCounters", t }];
+    return t === null ? null : [{ type: "doubleKinds", t }];
   }
   if (lower === "that player draws an additional card") return [{ type: "draw", who: { k: "subject" }, n: 1 }];
   if (lower === "draw a card for each creature you control with a +1/+1 counter on it") return [{ type: "draw", who: { k: "you" }, n: 1, per: "creature you control with a +1/+1 counter" }];
@@ -1617,7 +1637,7 @@ function parseKnownSentence(raw, specs) {
   }
   if ((m = lower.match(/^double the number of each kind of counter on (target (?:permanent|creature|artifact|planeswalker))$/))) {
     const t = addTarget(specs, m[1]);
-    return t === null ? null : [{ type: "doubleCounters", t }];
+    return t === null ? null : [{ type: "doubleKinds", t }];
   }
   if ((m = lower.match(/^(target creature you control) explores$/))) {
     const t = addTarget(specs, m[1]);
@@ -2021,6 +2041,7 @@ function parseAbilityCost(text) {
     else if (/^(\{[^}]+\})+$/.test(part)) cost.mana += part;
     else if (part === "Sacrifice ~") cost.sacrifice = true;
     else if (part === "Exile ~") cost.exileSelf = true;
+    else if (part === "Exile ~ from your graveyard") Object.assign(cost, { exileSelf: true, fromGraveyard: true });
     else if ((m = part.match(/^Mill (a|one|two|three) cards?$/i))) cost.mill = COUNT_WORD[m[1].toLowerCase()] ?? 1;
     else if (part === "Discard ~") cost.discardSelf = true;
     else if ((m = part.match(/^Remove a counter from an? (nonland )?permanent you control$/i))) cost.extra = [...(cost.extra ?? []), { kind: "removeAnyCounter", n: 1, nonland: Boolean(m[1]) }];
@@ -2047,7 +2068,8 @@ function parseAbilityCost(text) {
       if (staple.extra) cost.extra = [...(cost.extra ?? []), staple.extra];
       if (staple.discardHand) cost.discardHand = true;
       if (staple.exileFromHand) Object.assign(cost, { exileSelf: true, fromHand: true });
-    } else return null;
+    } else if (laterCost(part, COMMON_HELPERS)) cost.extra = [...(cost.extra ?? []), ...laterCost(part, COMMON_HELPERS)];
+    else return null;
   }
   return cost;
 }
@@ -2137,6 +2159,15 @@ function describeBase(effect) {
     case "bounceOwnLand": return "Du legst ein eigenes Land zurück auf die Hand.";
     case "tap": return "Tappt das Ziel.";
     case "counterSpell": return "Neutralisiert den Zielzauber.";
+    case "doubleKinds": return "Verdoppelt alle Marker auf dem Ziel.";
+    case "later": return `${{ end: "Zu Beginn des nächsten Endsegments", upkeep: "Zu Beginn der nächsten Versorgung", main: "Zu Beginn deiner nächsten Hauptphase", combatEnd: "Am Ende des Kampfes", cast: "Wenn du in diesem Zug den nächsten passenden Zauber wirkst" }[effect.at]}: ${effect.effects.map(describeEffect).filter(Boolean).join(" ")}`;
+    case "resume": return effect.effects.map(describeEffect).filter(Boolean).join(" ");
+    case "spellPlus": return `Die Kreatur kommt mit ${effect.n} zusätzlichen +1/+1-Marker${effect.n === 1 ? "" : "n"} ins Spiel.`;
+    case "toll": return `${effect.effects.map(describeEffect).filter(Boolean).join(" ")} Es sei denn, der Betroffene zahlt dafür.`;
+    case "exileTops": return `Schickt ${effect.n === 1 ? "die oberste Karte" : `die obersten ${effect.n} Karten`} der Bibliothek ins Exil.`;
+    case "giveCounter": return "Verschiebt einen +1/+1-Marker auf die andere Kreatur.";
+    case "myriad": return "Erzeugt für jeden anderen Gegner eine angreifende Kopie.";
+    case "exileLast": return "Schickt die Spielsteine ins Exil.";
     case "copySpell": return effect.n > 1 ? "Kopiert den Zauber zweimal (Ziele bleiben gleich)." : "Kopiert den Zauber (Ziele bleiben gleich).";
     case "control": return `Übernimmt die Kontrolle über das Ziel${effect.untilEot ? " bis zum Zugende" : ""}.`;
     case "untapLast": return "Enttappt diese Kreatur.";
@@ -2553,6 +2584,8 @@ const flatEvents = events => events.flatMap(event => event?.multi ?? [event]);
 function knownEvent(word, condition) {
   let m;
   if (/^~ enters( the battlefield)?$/.test(condition)) return { event: "etb" };
+  if (condition === "~ exploits a creature") return { event: "exploits" };
+  if (condition === "~ attacks the player with the most life or tied for most life") return { event: "attacks", needs: { kind: "fact", fact: "attacksMostLife" } };
   if (/^(equipped|enchanted) creature attacks$/.test(condition)) return { event: "attachedAttacks" };
   if ((m = condition.match(/^(you|a player|an opponent) casts? (?:your|their) (first|second|third) (noncreature )?spell each turn$/)) && !(m[1] === "you" && m[2] === "second" && !m[3])) {
     return { event: "castNth", castNth: { first: 1, second: 2, third: 3 }[m[2]], ...(m[3] ? { noncreature: true } : {}), scope: { owner: m[1] === "you" ? "you" : m[1] === "a player" ? "any" : "opp", another: false } };
@@ -2984,11 +3017,34 @@ export function parseCardText({ name, typeLine, oracleText }) {
         return checkOverload(result);
       }
     }
-    const header = rawLines.find(line => /^choose (one|two|three|one or more|any number)(?: at random)?(?:\s*[—-]|\.)/i.test(line));
-    if (header && modeLines.length >= 2) {
-      const modes = modeLines.map(text => ({ label: text, ...parseEffectText(text) }));
-      const word = header.toLowerCase().match(/^choose (one or more|any number|one|two|three)/)[1];
-      const count = { one: [1, 1], two: [2, 2], three: [3, 3], "one or more": [1, modes.length], "any number": [0, modes.length] }[word];
+    const header = rawLines.find(line => /^(?:choose (one|two|three|one or more|one or both|any number)(?: at random)?(?:\s*[—-]|\.)|spree$)/i.test(line));
+    // Spree: „+ {2} — Effekt“, jeder gewählte Modus kostet extra
+    const spree = /^spree$/i.test(header ?? "") ? rawLines.map(line => line.match(/^\+ ((?:\{[^}]+\})+) — (.+)$/)).filter(Boolean) : null;
+    if (header && (spree ?? modeLines).length >= 2) {
+      const modes = spree ? spree.map(([, cost, text]) => ({ label: `${cost} — ${text}`, extraCost: cost, ...parseEffectText(text) })) : modeLines.map(text => ({ label: text, ...parseEffectText(text) }));
+      const word = spree ? "one or more" : header.toLowerCase().match(/^choose (one or more|one or both|any number|one|two|three)/)[1];
+      // Alle übrigen Zeilen (Zusatzkosten, Convoke, Flashback, Entwine …) gelten für den ganzen Zauber
+      const others = rawLines.filter(line => line !== header && !/^[•*+]\s*/.test(line));
+      const around = {};
+      for (const line of others) {
+        const extra = line.match(/^(escalate|entwine) ((?:\{[^}]+\})+)$/i);
+        if (extra) {
+          around[extra[1].toLowerCase()] = extra[2];
+          continue;
+        }
+        const sub = parseCardText({ name: "~", typeLine, oracleText: line });
+        const { spell, triggers, activated, notes, statics, ...rest } = sub;
+        const lost = [...notes, ...triggers.map(item => item.text), ...activated.map(item => item.text), ...statics.map(() => line), ...(spell?.unparsed ?? [])];
+        if (lost.length === 0 && spell?.effects?.length) for (const mode of modes) mode.effects.push(...(spell.specs.length === 0 ? spell.effects : lost.push(line) && []));
+        for (const ability of activated.filter(item => item.zone && item.unparsed.length === 0)) {
+          result.activated.push({ ...ability, index: result.activated.length });
+          lost.splice(lost.indexOf(ability.text), 1);
+        }
+        if (lost.length > 0) (around.open ??= []).push(...new Set(lost));
+        for (const [key, value] of Object.entries(rest)) if (value !== null && value !== undefined && value !== false && !(Array.isArray(value) && value.length === 0)) result[key] = Array.isArray(value) && Array.isArray(result[key]) ? [...result[key], ...value] : value;
+      }
+      const count = { one: [1, 1], two: [2, 2], three: [3, 3], "one or more": [1, modes.length], "one or both": [1, 2], "any number": [0, modes.length] }[word];
+      if (around.entwine) count[1] = modes.length;
       const commanderBoth = /if you control a commander[^.]*, you may choose both instead/i.test(header);
       if (/^choose one at random/i.test(header)) {
         // Zufallsmodus: nur ohne Ziele automatisiert (Ziele würden erst nach dem Zufall gewählt)
@@ -2996,7 +3052,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
         else result.spell = { effects: [], specs: [], unparsed: [], modes, randomMode: true };
         return checkOverload(result);
       }
-      result.spell = { effects: [], specs: [], unparsed: [], modes, ...(count[1] > 1 || commanderBoth ? { modeCount: { min: count[0], max: count[1], ...(commanderBoth ? { commanderMax: 2 } : {}) } } : {}) };
+      result.spell = { effects: [], specs: [], unparsed: around.open ?? [], modes, ...(around.escalate ? { escalate: around.escalate } : {}), ...(around.entwine ? { entwine: around.entwine } : {}), ...(count[1] > 1 || commanderBoth ? { modeCount: { min: count[0], max: count[1], ...(commanderBoth ? { commanderMax: 2 } : {}) } } : {}) };
       return checkOverload(result);
     }
     const body = [];
@@ -3014,6 +3070,14 @@ export function parseCardText({ name, typeLine, oracleText }) {
         continue;
       }
       if (isKeywordLine(line)) continue;
+      // Fähigkeiten aus Hand oder Friedhof (Reinforce, Transmute, „{2}, Exile ~ from your graveyard: …“)
+      if (/^[^".]*\b(?:Discard ~|Exile ~ from your graveyard|Exile ~ from your hand): /i.test(line)) {
+        const away = parseCardText({ name: "~", typeLine: "Artifact", oracleText: line });
+        if (away.activated.length === 1 && away.notes.length === 0) {
+          result.activated.push({ ...away.activated[0], index: result.activated.length });
+          continue;
+        }
+      }
       const condCostSpell = line.match(/^~ costs \{(\d+)\} less to cast if (.+?)\.?$/i);
       if (condCostSpell) {
         const cond = parseCondition(condCostSpell[2], phrase => parseTargetSpec(phrase));
@@ -3084,6 +3148,10 @@ export function parseCardText({ name, typeLine, oracleText }) {
       const overload = line.match(/^overload (\{[^}]+\}(?:\{[^}]+\})*)$/i);
       if (overload) {
         result.overload = overload[1];
+        continue;
+      }
+      if (/^devoid$/i.test(line)) {
+        result.devoid = true;
         continue;
       }
       const foretell = line.match(/^foretell (\{[^}]+\}(?:\{[^}]+\})*)$/i);
@@ -3917,7 +3985,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
         const onlyIf = effectText.match(/^(.*?)\s*activate only if (.+?)\.?$/i);
         const activateIf = onlyIf ? parseCondition(onlyIf[2], phrase => parseTargetSpec(phrase)) : null;
         const parsed = parseEffectText(activateIf ? onlyIf[1] : effectText);
-        result.activated.push({ index: result.activated.length, text: line, cost, sorcery: /activate (this ability )?only as a sorcery/i.test(line), ...(powerUps.has(line.slice(0, colon)) ? { powerUp: true } : {}), ...(cost.discardSelf || cost.fromHand ? { zone: "hand" } : {}), ...(activateIf ? { activateIf } : {}), ...(discount ? { costLess: discount.costLess } : {}), ...parsed, ...limits });
+        result.activated.push({ index: result.activated.length, text: line, cost, sorcery: /activate (this ability )?only as a sorcery/i.test(line), ...(powerUps.has(line.slice(0, colon)) ? { powerUp: true } : {}), ...(cost.discardSelf || cost.fromHand ? { zone: "hand" } : cost.fromGraveyard ? { zone: "graveyard" } : {}), ...(activateIf ? { activateIf } : {}), ...(discount ? { costLess: discount.costLess } : {}), ...parsed, ...limits });
         continue;
       }
       if (/^(\{|sacrifice|discard|pay|exile|remove|tap|untap|return)/i.test(line)) {
@@ -3933,7 +4001,8 @@ export function parseCardText({ name, typeLine, oracleText }) {
     }
     const unless = line.match(/^~ enters( the battlefield)? tapped unless (.+?)\.?$/i);
     if (unless) {
-      const condition = parseEntryCondition(unless[2]);
+      const more = parseEntryCondition(unless[2]) ? null : parseCondition(unless[2].toLowerCase(), phrase => parseTargetSpec(phrase));
+      const condition = parseEntryCondition(unless[2]) ?? (more ? { kind: "cond", cond: more } : null);
       if (condition) {
         result.entersTappedUnless = condition;
         continue;
@@ -4100,14 +4169,20 @@ export function parseCardText({ name, typeLine, oracleText }) {
         if (events.some(event => event.multi)) events.splice(0, events.length, ...events.flatMap(event => event.multi ?? [event]));
         const selfEvent = events.every(event => (event.sub?.self && !event.sub.spec && !event.sub.host) || event.event === "selfCast" || ["etb", "attacks", "blocks", "dealsCombatDamage", "dies", "leaves", "dealtDamage", "selfCounter", "becomesBlocked", "becomesTarget", "dealsDamage"].includes(event.event));
         const effectText = selfEvent ? trigger[3].replace(/\b(on|it deals|returns?|gets?) (?:it|her|him)\b/g, match => match.replace(/\b(?:it|her|him)$/, "~")).replace(/^(you may )?sacrifice it\.?$/i, "$1sacrifice ~") : trigger[3];
-        const parsed = governAll(effectText, parseEffectText(selfEvent ? ownStats(effectText) : effectText));
+        pronoun = pronounOf(events, selfEvent, effectText);
+        let parsed;
+        try {
+          parsed = governAll(effectText, parseEffectText(selfEvent ? ownStats(effectText) : effectText));
+        } finally {
+          pronoun = null;
+        }
         if (parsed.specs.filter(spec => spec.limitGroup === undefined).length <= 3) {
           for (const event of events) result.triggers.push({ ...event, text: line, ...parsed });
           continue;
         }
       }
     }
-    if (commonLine(line, result, COMMON_HELPERS)) continue;
+    if (commonLine(line, result, COMMON_HELPERS) || laterLine(line, result, COMMON_HELPERS)) continue;
     const generic = genericStatic(line);
     if (!generic && costLine(line, result, COMMON_HELPERS)) continue;
     if (!generic && damageLine(line, result, COMMON_HELPERS)) continue;

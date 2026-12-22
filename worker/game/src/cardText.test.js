@@ -38,7 +38,7 @@ describe("cardText: Zauber", () => {
 
   it("alles Unverstandene bleibt unausgeführt und wird gemeldet", () => {
     expect(spell("Doom Blade", "Instant", "Destroy target creature that lost its hat this turn.")).toMatchObject({ effects: [], unparsed: ["Destroy target creature that lost its hat this turn"] });
-    expect(spell("Wahl", "Instant", "Choose one or both —\n• Counter target spell.\n• Draw a card.").unparsed).toHaveLength(1);
+    expect(spell("Wahl", "Instant", "Choose one or both —\n• Counter target spell.\n• Draw a card.")).toMatchObject({ unparsed: [], modeCount: { min: 1, max: 2 } });
     const mixed = spell("Mix", "Sorcery", "Draw a card. Exile all cards from each graveyard.");
     expect(mixed.effects).toHaveLength(1);
     expect(mixed.unparsed).toEqual(["Exile all cards from each graveyard"]);
@@ -219,7 +219,7 @@ describe("cardText: neue Mechaniken (Station, Encore, allgemeine Auslöser)", ()
   it("Erkunden, Einfrieren, Marker verdoppeln, Gratis-Zauber, Partner", () => {
     const parsed = parse("Creature — X", "Whenever a creature you control enters, it explores.\nWhenever ~ attacks, double the number of each kind of counter on target creature.");
     expect(parsed.triggers[0].effects).toEqual([{ type: "explore", who: "subject" }]);
-    expect(parsed.triggers[1].effects).toEqual([{ type: "doubleCounters", t: 0 }]);
+    expect(parsed.triggers[1].effects).toEqual([{ type: "doubleKinds", t: 0 }]);
     expect(parse("Sorcery", "If you control a commander, you may cast ~ without paying its mana cost.\nDraw a card.").freeWithCommander).toBe(true);
     expect(parse("Legendary Creature — X", "Partner—Character select").notes).toEqual([]);
   });

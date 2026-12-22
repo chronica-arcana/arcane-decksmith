@@ -63,6 +63,23 @@ function solve(reqs, generic, units) {
  * @param {{ manaCost: string, x?: number, extraGeneric?: number, pool: object, sources: Array<{id: string, units: string[][]}> }} input
  * @returns {{ ok: true, tap: string[], poolUsed: object, poolAdd: object, lifeLoss: number } | { ok: false, missing: string }}
  */
+/** Kann das bezahlte Mana diese Farben enthalten („if {W}{W} was spent to cast it“)? Jede Einheit zählt einmal. */
+export function couldSpend(spent, wanted) {
+  const owner = new Map();
+  const place = (index, seen) => {
+    for (let unit = 0; unit < spent.length; unit += 1) {
+      if (seen.has(unit) || !spent[unit].includes(wanted[index])) continue;
+      seen.add(unit);
+      if (!owner.has(unit) || place(owner.get(unit), seen)) {
+        owner.set(unit, index);
+        return true;
+      }
+    }
+    return false;
+  };
+  return wanted.every((_, index) => place(index, new Set()));
+}
+
 /** Wie viele verschiedene Farben lassen sich mit dem bezahlten Mana höchstens ausgeben (Converge)? */
 export function colorsSpent(spent) {
   const byColor = {};

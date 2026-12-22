@@ -70,7 +70,7 @@ export function broadLine(line, result, h) {
     if (word === "during") {
       if (!["your turn", "turns other than yours"].includes(condText)) continue;
       cond = { kind: condText === "your turn" ? "yourTurn" : "notYourTurn" };
-    } else if (condText) cond = parseCondition(condText, phrase => h.parseTargetSpec(phrase));
+    } else if (condText) cond = parseCondition(/^~ /.test(body) ? condText.replace(/^it's /, "~ is ").replace(/^it has /, "~ has ") : condText, phrase => h.parseTargetSpec(phrase));
     if (condText && !cond) continue;
     const it = condText && (/^~ /.test(condText) ? { scope: "self" } : /^(?:enchanted|equipped) /.test(condText) ? { scope: "host" } : /^it's |^you/.test(condText) ? { scope: "self" } : null);
     const found = splitSubject(body, h, phrase => (phrase === "it" ? it : subjectOf(phrase, h)));
