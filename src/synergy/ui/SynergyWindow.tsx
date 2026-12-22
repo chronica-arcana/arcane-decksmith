@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import ToastHost from "../../components/ToastHost";
 import { loadCollection, loadDeck } from "../../db";
-import { getCards, searchCards } from "../../scryfall";
 import type { CardRecord, DeckRecord } from "../../types";
-import { BUNDLED_GAME_CHANGERS, evaluateBracket, gameChangerKey, type GameChangerList } from "../bracket";
+import { evaluateBracket } from "../bracket";
 import { subscribeDeck } from "../channel";
-import { canAddCopy, missingCardIds, ownedNames, synergyCardsFromDeck } from "../deckInput";
+import { canAddCopy, ownedNames, synergyCardsFromDeck } from "../deckInput";
 import { buildSynergyGraph, connectivityOf } from "../graph";
 import { drawHand } from "../hand";
 import { scoreGraph } from "../score";
 import { applyChanges, diffChanges, hasChanges, INITIAL_SIM, simReducer } from "../simulation";
 import type { SynergyCard } from "../types";
+import { useCompletePool, useGameChangers } from "../useDeckBracket";
 import { computeDisplay, INITIAL_VIEW, keyCardIds, ROLE_COLORS, ROLE_LABELS, type GraphFilter, type ViewState } from "../view";
 import { CardDetails, CardTooltip } from "./CardInfo";
 import CardPicker from "./CardPicker";
@@ -69,9 +69,6 @@ export default function SynergyWindow({ uid, deckId }: { uid: string; deckId: st
 }
 
 export function SynergyView({ deck, collection }: { deck: DeckRecord; collection: CardRecord[] }) {
-  const [fetched, setFetched] = useState<CardRecord[]>([]);
-  const [incomplete, setIncomplete] = useState(false);
-  const [gameChangers, setGameChangers] = useState<GameChangerList>(BUNDLED_GAME_CHANGERS);
   const [sim, dispatch] = useReducer(simReducer, INITIAL_SIM);
   const [view, setView] = useState<ViewState>(INITIAL_VIEW);
   const [selected, setSelected] = useState<string | null>(null);
@@ -83,32 +80,8 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
   const canvas = useRef<GraphCanvasHandle>(null);
   const pointer = useRef({ x: 0, y: 0 });
 
-  // Regeltexte, die weder Deck noch Sammlung enthalten, einmalig von Scryfall holen
-  const pool = useMemo(() => [...fetched, ...collection], [fetched, collection]);
-  const missing = missingCardIds(deck, pool).sort().join(",");
-  useEffect(() => {
-    if (!missing) return;
-    let cancelled = false;
-    getCards(missing.split(","))
-      .then(cards => {
-        if (cancelled) return;
-        if (cards.length > 0) setFetched(current => [...current, ...cards]);
-        if (cards.length < missing.split(",").length) setIncomplete(true);
-      })
-      .catch(() => { if (!cancelled) setIncomplete(true); });
-    return () => { cancelled = true; };
-  }, [missing]);
-
-  // Aktuelle Game-Changer-Liste; ohne Netz gilt die mitgelieferte
-  useEffect(() => {
-    let cancelled = false;
-    searchCards("is:gamechanger")
-      .then(cards => {
-        if (!cancelled && cards.length > 20) setGameChangers(new Map(cards.map(card => [gameChangerKey(card.name), card.game_changer_category ?? BUNDLED_GAME_CHANGERS.get(gameChangerKey(card.name)) ?? ""])));
-      })
-      .catch(() => undefined);
-    return () => { cancelled = true; };
-  }, []);
+  const { pool, incomplete } = useCompletePool(deck, collection);
+  const gameChangers = useGameChangers();
 
   const owned = useMemo(() => ownedNames(collection), [collection]);
   const base = useMemo(() => synergyCardsFromDeck(deck, pool, owned), [deck, pool, owned]);
@@ -250,7 +223,7 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
       )}
 
       {cards.length === 0 && <div className="synergy-message"><p>Dieses Deck enthält noch keine Karten.</p></div>}
-      {missing && incomplete && <p className="synergy-incomplete" role="status">Zu einigen Karten fehlt der Regeltext; ihre Verbindungen sind unvollständig.</p>}
+      {incomplete && <p className="synergy-incomplete" role="status">Zu einigen Karten fehlt der Regeltext; ihre Verbindungen sind unvollständig.</p>}
 
       {tooltipNode && <CardTooltip graph={graph} node={tooltipNode} connectivity={connectivity.get(tooltipNode.id)!} x={hovered!.x} y={hovered!.y} />}
       {detailNode && <CardDetails key={detailNode.id} graph={graph} node={detailNode} connectivity={connectivity.get(detailNode.id)!} onSelect={id => { setDetails(id); setSelected(id); }} onClose={() => setDetails(null)} />}

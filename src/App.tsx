@@ -108,6 +108,8 @@ const Markdown = lazy(() => import("./components/Markdown"));
 const GamePage = lazy(() => import("./pages/GamePage"));
 const SynergyWindow = lazy(() => import("./synergy/ui/SynergyWindow"));
 import { openSynergyWindow, synergyDeckIdFromHash, useAppNavigation } from "./navigation";
+import { BRACKET_LABELS } from "./synergy/bracket";
+import { useDeckBracket } from "./synergy/useDeckBracket";
 import { answerDeckRequests, publishDeck } from "./synergy/channel";
 
 function showSynergies(deckId: string) {
@@ -251,209 +253,6 @@ function collectionValueForCard(
   return {
     value,
     unpricedCopies
-  };
-}
-
-
-type CommanderBracketEstimate = {
-  bracket: 2 | 3 | 4 | 5;
-  label: string;
-  gameChangers: number;
-  extraTurnCards: number;
-  massLandDenialCards: number;
-  tutorCards: number;
-  reasons: string[];
-};
-
-function looksLikeExtraTurnCard(
-  card: CardRecord
-): boolean {
-  return /take an extra turn/i.test(
-    card.oracleText ?? ""
-  );
-}
-
-function looksLikeMassLandDenial(
-  card: CardRecord
-): boolean {
-  const text =
-    card.oracleText ?? "";
-
-  return (
-    /destroy all lands/i.test(text) ||
-    /destroy all nonbasic lands/i.test(text) ||
-    /return all lands to their owners'? hands/i.test(text) ||
-    /lands don'?t untap/i.test(text) ||
-    /nonbasic lands are mountains/i.test(text) ||
-    /each player sacrifices .*lands?/i.test(text)
-  );
-}
-
-function looksLikeTutor(
-  card: CardRecord
-): boolean {
-  const text =
-    card.oracleText ?? "";
-
-  return (
-    /search your library for (?:a|an) (?!basic land|land)/i.test(text) ||
-    /search your library for up to (?:one|two|three|four|\d+) (?!basic land|land)/i.test(text)
-  );
-}
-
-function commanderBracketEstimate(
-  deck: DeckRecord,
-  pool: CardRecord[]
-): CommanderBracketEstimate | null {
-  if (deck.format !== "commander") {
-    return null;
-  }
-
-  const entries: Array<{
-    card: CardRecord;
-    count: number;
-  }> = [];
-
-  for (const deckCard of deck.cards) {
-    const source = pool.find(
-      card => card.id === deckCard.id
-    );
-
-    if (source) {
-      entries.push({
-        card: source,
-        count: deckCard.count
-      });
-    }
-  }
-
-  for (const commanderId of deck.commanderIds) {
-    const commander = pool.find(
-      card => card.id === commanderId
-    );
-
-    if (commander) {
-      entries.push({
-        card: commander,
-        count: 1
-      });
-    }
-  }
-
-  const countMatching = (
-    predicate: (card: CardRecord) => boolean
-  ) =>
-    entries.reduce(
-      (sum, entry) =>
-        sum +
-        (predicate(entry.card)
-          ? entry.count
-          : 0),
-      0
-    );
-
-  const gameChangers =
-    countMatching(
-      card => card.gameChanger === true
-    );
-
-  const extraTurnCards =
-    countMatching(
-      looksLikeExtraTurnCard
-    );
-
-  const massLandDenialCards =
-    countMatching(
-      looksLikeMassLandDenial
-    );
-
-  const tutorCards =
-    countMatching(
-      looksLikeTutor
-    );
-
-  if (deck.cedh) {
-    return {
-      bracket: 5,
-      label: "Bracket 5 – cEDH",
-      gameChangers,
-      extraTurnCards,
-      massLandDenialCards,
-      tutorCards,
-      reasons: [
-        "Im Deck-Editor ausdrücklich als cEDH-Deck markiert."
-      ]
-    };
-  }
-
-  const reasons: string[] = [];
-
-  let bracket: 2 | 3 | 4 = 2;
-
-  if (
-    gameChangers > 3 ||
-    massLandDenialCards > 0 ||
-    extraTurnCards >= 3 ||
-    tutorCards >= 6
-  ) {
-    bracket = 4;
-  } else if (
-    gameChangers > 0 ||
-    extraTurnCards > 0 ||
-    tutorCards >= 3
-  ) {
-    bracket = 3;
-  }
-
-  if (gameChangers > 0) {
-    reasons.push(
-      `${gameChangers} Game Changer${gameChangers === 1 ? "" : "s"} erkannt.`
-    );
-  } else {
-    reasons.push(
-      "Keine Game Changer in den geladenen Scryfall-Daten erkannt."
-    );
-  }
-
-  if (extraTurnCards > 0) {
-    reasons.push(
-      `${extraTurnCards} Extra-Turn-Karte${extraTurnCards === 1 ? "" : "n"} erkannt.`
-    );
-  }
-
-  if (massLandDenialCards > 0) {
-    reasons.push(
-      `${massLandDenialCards} Karte${massLandDenialCards === 1 ? "" : "n"} mit möglicher massenhafter Landverwehrung erkannt.`
-    );
-  }
-
-  if (tutorCards >= 3) {
-    reasons.push(
-      `${tutorCards} Nichtland-Tutoren erkannt.`
-    );
-  }
-
-  if (bracket === 2) {
-    reasons.push(
-      "Keine automatisch erkannten Merkmale erzwingen Bracket 3 oder 4."
-    );
-  }
-
-  const label =
-    bracket === 4
-      ? "Bracket 4 – Optimized"
-      : bracket === 3
-        ? "Bracket 3 – Upgraded"
-        : "Bracket 2 – Core";
-
-  return {
-    bracket,
-    label,
-    gameChangers,
-    extraTurnCards,
-    massLandDenialCards,
-    tutorCards,
-    reasons
   };
 }
 
@@ -3767,6 +3566,7 @@ function Decks({
   const selectedDeck = selectedDeckId
     ? decks.find(deck => deck.id === selectedDeckId) ?? null
     : null;
+  const bracketEstimate = useDeckBracket(selectedDeck, pool);
 
   const analyzeSavedDeck = async (deck: DeckRecord) => {
     if (deck.cards.length === 0 || aiBusyDeckId) {
@@ -3871,7 +3671,6 @@ function Decks({
   const commanders = selectedDeck.commanderIds
     .map(id => selectedDeckPool.find(card => card.id === id))
     .filter((card): card is CardRecord => Boolean(card));
-  const bracketEstimate = commanderBracketEstimate(selectedDeck, selectedDeckPool);
   const analysis = analysisByDeckId[selectedDeck.id];
   const colorCombinationName = officialColorCombinationName(selectedDeck.colors);
 
@@ -3978,9 +3777,9 @@ function Decks({
             </div>
           )}
           {bracketEstimate && (
-            <div>
+            <div title={[...bracketEstimate.reasons.map(reason => reason.text), bracketEstimate.note].join("\n")}>
               <strong>{bracketEstimate.bracket}</strong>
-              <span>Commander-Bracket</span>
+              <span>Commander-Bracket · {BRACKET_LABELS[bracketEstimate.bracket]}</span>
             </div>
           )}
           <div className="budget-stat">
@@ -4205,11 +4004,7 @@ function DeckEditor({
     mainDeckCount +
     commanderCount;
 
-  const bracketEstimate =
-    commanderBracketEstimate(
-      d,
-      pool
-    );
+  const bracketEstimate = useDeckBracket(d, pool);
 
   const commanderMainTarget =
     100 -
@@ -5057,20 +4852,29 @@ function DeckEditor({
                     </p>
 
                     <div className="commander-check-metrics">
-                      <span><strong>{bracketEstimate.gameChangers}</strong> Game Changer</span>
-                      <span><strong>{bracketEstimate.tutorCards}</strong> Tutoren</span>
-                      <span><strong>{bracketEstimate.extraTurnCards}</strong> Extra Turns</span>
-                      <span><strong>{bracketEstimate.massLandDenialCards}</strong> Landverwehrung</span>
+                      {bracketEstimate.facts.map(fact => (
+                        <span key={fact.label}><strong>{fact.value}</strong> {fact.label}</span>
+                      ))}
                     </div>
 
                     {bracketEstimate.reasons.length > 0 && (
                       <div className="deck-list">
                         {bracketEstimate.reasons.map(reason => (
-                          <div key={reason}>
-                            <span>{reason}</span>
+                          <div key={reason.text}>
+                            <span>
+                              Bracket {reason.bracket}: {reason.text}
+                              {reason.cards.length > 0 && ` (${reason.cards.join(", ")})`}
+                            </span>
                           </div>
                         ))}
                       </div>
+                    )}
+
+                    {bracketEstimate.next.length > 0 && (
+                      <>
+                        <p><strong>Für das nächsthöhere Bracket {bracketEstimate.next.length > 1 ? "genügt eines davon" : "nötig"}:</strong></p>
+                        <ul>{bracketEstimate.next.map(item => <li key={item}>{item}</li>)}</ul>
+                      </>
                     )}
                   </div>
                 </details>
