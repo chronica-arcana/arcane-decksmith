@@ -6,6 +6,7 @@
  * Unbekannte Formulierungen ergeben `null` – dann bleibt der Satz unverstanden (kein stilles Raten).
  */
 
+import { broadQuantity } from "./amounts.js";
 import { broadCondition } from "./conditions.js";
 
 /** Plural → Singular für einfache Nomen („Vampires“ → „vampire“, „artifact creatures“ → „artifact creature“). */
@@ -102,7 +103,7 @@ export function parseQuantity(text, parseSpec) {
     if (!spec) return null;
     return done({ kind: "count", spec, who: { "you control": "you", "your opponents control": "opp", "on the battlefield": "all", "that player controls": "subject", "target player controls": "subject" }[m[2]] });
   }
-  return null;
+  return done(broadQuantity(t, { parseQuantity, parseSpec, singular }));
 }
 
 /** „… for each <Filter>“: Menge, mit der die Zahl der Effekte multipliziert wird. */
@@ -155,7 +156,8 @@ export function rewriteEqualTo(sentence) {
   ];
   for (const [re, build] of rules) {
     if ((m = s.match(re))) {
-      const [text, quantity] = build(m);
+      const [text, own] = build(m);
+      const quantity = /^~ deals/i.test(s) ? own.replace(/^its /i, "~'s ") : own; // „~ deals damage equal to its power to target …“
       return { text, quantity };
     }
   }

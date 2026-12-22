@@ -21,7 +21,7 @@ describe("quantity: Mengenangaben", () => {
   });
 
   it("formt „equal to“ in die X-Form um und hängt die Menge an X-Effekte", () => {
-    expect(rewriteEqualTo("~ deals damage equal to its power to any target")).toEqual({ text: "~ deals X damage to any target", quantity: "its power" });
+    expect(rewriteEqualTo("~ deals damage equal to its power to any target")).toEqual({ text: "~ deals X damage to any target", quantity: "~'s power" });
     expect(rewriteEqualTo("You gain life equal to the number of creatures you control")).toEqual({ text: "You gain X life", quantity: "the number of creatures you control" });
     expect(attachQuantity([{ type: "draw", n: "X" }, { type: "draw", n: 1 }], { kind: "opponents" })).toEqual([{ type: "draw", n: "X", xRef: { kind: "opponents" } }, { type: "draw", n: 1 }]);
     expect(singular("artifact creatures")).toBe("artifact creature");

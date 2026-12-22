@@ -257,6 +257,7 @@ export function commonLine(line, result, h) {
   // „~ gets +3/+3 [and has trample] as long as …“ / „As long as …, ~ gets … / creatures you control get …“
   const tail = lower.match(/^(~|.+? you control) (gets? .+?|(?:has|have) .+?) as long as (.+)$/) ?? (m = lower.match(/^as long as (.+?), (~|it|.+? you control) (gets? .+|(?:has|have) .+)$/));
   if (tail) {
+    if (tail === m && m[2] === "it" && !/^~|^you\b|^it's /.test(m[1])) return false; // „As long as enchanted creature is red, it gets …“ (siehe broadText.js)
     const [subject, body, condText] = tail === m ? [m[2] === "it" ? "~" : m[2], m[3], m[1]] : [tail[1], tail[2], tail[3]];
     const cond = parseCondition(condText, phrase => h.parseTargetSpec(phrase));
     const bonus = body.match(/^(?:gets? ([+-]\d+)\/([+-]\d+))?(?:(?: and )?(?:has|have) ([a-z ,]+))?$/);

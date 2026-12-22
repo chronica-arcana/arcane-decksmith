@@ -24,6 +24,7 @@ export function broadCondition(text, { parseCondition, parseQuantity, parseSpec,
   let m;
   const spec = phrase => parseSpec(`target ${singular(phrase)}`);
 
+  if (/^(?:~'s|this spell's|its) additional cost was paid$/.test(t) || /^an? [a-z]+ was beheld$/.test(t)) return { kind: "kicked" };
   // Zugprotokoll
   if (/^a creature died this turn$/.test(t)) return atLeast({ kind: "diedThisTurn" }, 1);
   if ((m = t.match(/^(\w+) or more creatures died this turn$/))) return compare({ kind: "diedThisTurn" }, m[1], "more");

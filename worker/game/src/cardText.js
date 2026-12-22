@@ -1,3 +1,4 @@
+import { costLine, emblemSentence } from "./costText.js";
 /**
  * Kartentext → Spielregeln. Liest den englischen Oracle-Text einer Karte und übersetzt die häufigen Effekte in
  * ausführbare Bausteine (Karten ziehen, Schaden, Leben, Zerstören, Exil, Zurück auf die Hand, Marker, Spielsteine,
@@ -7,6 +8,7 @@
  * Alles, was nicht eindeutig verstanden wird (Bedingungen, „für jedes“, X, Modi, Dauereffekte …), landet in `unparsed`
  * bzw. `notes`. Der Spielkern öffnet dafür ein manuelles Fenster, statt etwas Falsches zu automatisieren.
  */
+import { damageLine, damageSentence, describeDamage } from "./damageText.js";
 import { broadLine, broadSentence, describeAlter } from "./broadText.js";
 import { parseManaLine } from "./manaText.js";
 import { SUBTYPES } from "./subtypes.js";
@@ -584,9 +586,13 @@ function parseRevealSentence(s, lower, specs) {
 
 /** Ein einzelner Satz (ohne Schlusspunkt, kleingeschrieben außer Symbolen). Gibt Effekte zurück oder `null`. */
 /** Satz lesen: erst die kartennahen Regeln, dann die häufigen Formulierungen aus commonText.js. */
+/** „target creatures and/or planeswalkers your opponents control“ → Angabe für ein einzelnes Ziel */
+const singularTargets = phrase => phrase.replace(/\b(creatures|planeswalkers|players|opponents|permanents|artifacts|battles|lands|enchantments|elves|[a-z]+s)\b(?! control)/g, word => (["opponents"].includes(word) && / control/.test(phrase) ? word : singular(word))).replace(/ and\/or | or /g, " or ");
+
 /** Denselben Effekt auf ein anderes Ziel richten, auch innerhalb verschachtelter Effekte. */
 function retarget(effect, from, to) {
-  const next = effect.t === from ? { ...effect, t: to } : effect;
+  const move = value => (Array.isArray(value) ? value.map(move) : value && typeof value === "object" ? { ...Object.fromEntries(Object.entries(value).map(([key, part]) => [key, key === "to" || key === "by" ? move(part) : part])), ...(value.t === from ? { t: to } : {}) } : value);
+  const next = { ...effect, ...(effect.t === from ? { t: to } : {}), ...(effect.rules ? { rules: move(effect.rules) } : {}), ...(effect.type === "damageTo" || effect.type?.startsWith("shield") ? { to: move(effect.to) } : {}), ...(effect.powerOf === from ? { powerOf: to } : {}) };
   return Array.isArray(next.effects) ? { ...next, effects: next.effects.map(item => retarget(item, from, to)) } : next;
 }
 
@@ -600,6 +606,11 @@ function parseSentence(raw, specs) {
   specs.length = mark;
   const staple = stapleSentence(raw, specs, COMMON_HELPERS);
   if (staple) return staple;
+  specs.length = mark;
+  const emblem = emblemSentence(raw, { parseCard: parseCardText });
+  if (emblem) return emblem;
+  const damage = damageSentence(raw, specs, { ...COMMON_HELPERS, singularTargets });
+  if (damage) return damage;
   specs.length = mark;
   const broad = broadSentence(raw, specs, { ...COMMON_HELPERS, quotesOwnName });
   if (!broad) specs.length = mark;
@@ -2296,6 +2307,8 @@ function describeBase(effect) {
       return `${effect.n}× ${effect.kind}-Marker ${effect.self ? "auf diese Karte" : "auf das Ziel"}.`;
     case "pump": return `${effect.self ? "Diese Kreatur" : "Das Ziel"} erhält ${signed(effect.p)}/${signed(effect.th)} bis zum Zugende.`;
     case "alter": return describeAlter(effect);
+    case "emblem": return `Du bekommst ein Emblem: „${effect.oracleText.replace(/~/g, "Dieses Emblem").replace(/\n/g, " ")}“`;
+    case "damageTo": case "share": case "shield": case "shieldNext": case "shieldSource": return describeDamage(effect);
     case "pumpAll": return `${effect.spec ? "Passende " : ""}${{ you: effect.spec ? "eigene Kreaturen" : "Deine Kreaturen", opp: "Kreaturen deiner Gegner", all: "Alle Kreaturen" }[effect.scope ?? "you"]} erhalten ${effect.p || effect.th || !effect.kws?.length ? `${signed(effect.p)}/${signed(effect.th)}` : ""}${effect.kws?.length ? `${effect.p || effect.th ? " und " : ""}${effect.kws.join(", ")}` : ""} bis zum Zugende.`;
     case "token": return `Erzeugt ${effect.n}× ${effect.name} ${effect.p}/${effect.th}.`;
     case "search": return `Durchsucht die Bibliothek nach ${effect.what === "card" ? "einer Karte" : `einer Karte (${effect.what})`} und legt sie ${effect.to === "hand" ? "auf die Hand" : `aufs Schlachtfeld${effect.tapped ? " (getappt)" : ""}`}.`;
@@ -2820,6 +2833,13 @@ function lendOf(text) {
   return out.kws.length + out.triggers.length + out.activated.length > 0 || out.manaAbilities || out.ward || out.wardLife || out.toxic ? out : null;
 }
 
+/** „When ~ dies, it deals damage equal to its power to target creature“: „its“ vor jedem Ziel meint die Karte selbst. */
+function ownStats(text) {
+  const at = text.search(/\b(?:target|that (?:creature|card|permanent|spell|player)|sacrifice an?|create|exile|reveal|card|another|each)\b/i);
+  const head = at === -1 ? text : text.slice(0, at);
+  return head.replace(/\bits (power|toughness|mana value)\b/g, "~'s $1") + (at === -1 ? "" : text.slice(at));
+}
+
 /** Alle Ereignisse (auch in verliehenen oder verschachtelten Fähigkeiten), auf die diese Karte achtet: Die Engine meldet nur Benötigtes. */
 function watchesOf(value, found = new Set()) {
   if (Array.isArray(value)) for (const item of value) watchesOf(item, found);
@@ -3003,6 +3023,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
         }
       }
       if (stapleCost(line, result, COMMON_HELPERS)) continue;
+      if (costLine(line, result, COMMON_HELPERS, { spell: true })) continue;
       if (/^rebound$/i.test(line)) {
         result.rebound = true;
         continue;
@@ -4079,7 +4100,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
         if (events.some(event => event.multi)) events.splice(0, events.length, ...events.flatMap(event => event.multi ?? [event]));
         const selfEvent = events.every(event => (event.sub?.self && !event.sub.spec && !event.sub.host) || event.event === "selfCast" || ["etb", "attacks", "blocks", "dealsCombatDamage", "dies", "leaves", "dealtDamage", "selfCounter", "becomesBlocked", "becomesTarget", "dealsDamage"].includes(event.event));
         const effectText = selfEvent ? trigger[3].replace(/\b(on|it deals|returns?|gets?) (?:it|her|him)\b/g, match => match.replace(/\b(?:it|her|him)$/, "~")).replace(/^(you may )?sacrifice it\.?$/i, "$1sacrifice ~") : trigger[3];
-        const parsed = governAll(effectText, parseEffectText(effectText));
+        const parsed = governAll(effectText, parseEffectText(selfEvent ? ownStats(effectText) : effectText));
         if (parsed.specs.filter(spec => spec.limitGroup === undefined).length <= 3) {
           for (const event of events) result.triggers.push({ ...event, text: line, ...parsed });
           continue;
@@ -4088,6 +4109,8 @@ export function parseCardText({ name, typeLine, oracleText }) {
     }
     if (commonLine(line, result, COMMON_HELPERS)) continue;
     const generic = genericStatic(line);
+    if (!generic && costLine(line, result, COMMON_HELPERS)) continue;
+    if (!generic && damageLine(line, result, COMMON_HELPERS)) continue;
     if (!generic && broadLine(line, result, { ...COMMON_HELPERS, quotesOwnName })) continue;
     if (generic) {
       result.statics.push(generic);

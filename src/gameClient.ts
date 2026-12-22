@@ -54,7 +54,7 @@ export type PlayerCounterKind = "poison" | "energy" | "experience";
 /** Ziel einer Fähigkeit; `optional` („up to …“) darf übersprungen werden, `group`/`max` begrenzen „up to X target …“. */
 export type TargetOption = { kind: string; options: string[]; optional?: boolean; group?: number; max?: number };
 
-export type PayRequirement = { kind: "sacrifice" | "discard" | "life" | "tap" | "removeCounter" | "energy" | "removeAnyCounter" | "exileHand" | "exileGrave" | "return"; what?: string; n: number | "X"; options: string[]; orLife?: number };
+export type PayRequirement = { kind: "sacrifice" | "discard" | "life" | "tap" | "removeCounter" | "energy" | "removeAnyCounter" | "exileHand" | "exileGrave" | "return" | "reveal" | "behold" | "blight" | "exileOwn"; what?: string; n: number | "X"; options: string[]; orLife?: number };
 export type CardAbility = { index: number; text: string; costLabel?: string; ok: boolean; pays?: PayRequirement[]; targets: TargetOption[]; manual: boolean };
 
 export type GameCard = {

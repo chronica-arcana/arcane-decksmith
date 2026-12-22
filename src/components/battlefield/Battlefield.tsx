@@ -32,7 +32,7 @@ const ZONE_LABELS: Record<GameZone, string> = {
 const MANA_NAMES: Record<string, string> = { W: "Weiß", U: "Blau", B: "Schwarz", R: "Rot", G: "Grün", C: "Farblos" };
 
 /** Zusätzliche Kosten → Beschriftung der Auswahl (siehe TARGET_LABELS in ActionBar). */
-const PAY_KINDS: Record<string, string> = { discard: "payDiscard", tap: "payTap", removeAnyCounter: "payCounter", exileHand: "payExileHand", exileGrave: "payExileGrave", return: "payReturn" };
+const PAY_KINDS: Record<string, string> = { discard: "payDiscard", tap: "payTap", removeAnyCounter: "payCounter", exileHand: "payExileHand", exileGrave: "payExileGrave", return: "payReturn", reveal: "payReveal", behold: "payReveal", blight: "payBlight", exileOwn: "payExileOwn" };
 
 type Menu = { x: number; y: number; items: MenuItem[] } | null;
 type Targeting = { name: string; specs: TargetOption[]; picked: string[]; run: (targets: string[]) => GameAction };

@@ -150,6 +150,7 @@ function declareAttackers(game, botId) {
   // mindestens einen Verteidiger daheim lassen, wenn der Gegner Kreaturen hat und wir wenig Leben haben
   const foePower = game.players[target].battlefield.reduce((sum, id) => sum + (defOf(game, game.cards[id]).types.creature ? powerOf(game, game.cards[id]) : 0), 0);
   const attackers = me.life <= foePower && chosen.length === ready.length && chosen.length > 1 ? chosen.slice(1) : chosen;
+  if (attackers.length === 1 && hasKeyword(game, attackers[0], "no-attack-alone")) return { type: "pass" };
   return { type: "declareAttackers", attackers: attackers.map(card => ({ id: card.id, target })) };
 }
 
@@ -180,6 +181,7 @@ function declareBlockers(game, botId) {
       incoming -= aPower;
     }
   }
+  if (blocks.length === 1 && hasKeyword(game, game.cards[blocks[0].blocker], "no-block-alone")) blocks.pop();
   for (let must = missingBlock(game, botId, blocks); must; must = missingBlock(game, botId, blocks)) for (const blocker of must.blockers) blocks.push({ blocker, attacker: must.attacker });
   return { type: "declareBlockers", blocks };
 }
