@@ -26,7 +26,7 @@ export default function CommanderZone({ player }: { player: GamePlayer }) {
             card={card}
             size="sm"
             marked={markOf(card)}
-            glow={own && Boolean(card.play?.ok)}
+            glow={own && Boolean(card.play?.ok || card.faces?.some(face => face.play?.ok))}
             onSelect={clickCard}
             onHover={setHover}
             onMenu={cardMenu}

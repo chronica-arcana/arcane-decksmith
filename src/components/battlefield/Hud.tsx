@@ -21,6 +21,7 @@ export default function Hud({ player, own }: { player: GamePlayer; own: boolean 
   if (player.energy > 0) chips.push(`Energie ${player.energy}`);
   if (player.experience > 0) chips.push(`Erfahrung ${player.experience}`);
   if (game.initiative === player.userId) chips.push("Initiative");
+  if (game.dayNight && own) chips.push(game.dayNight === "day" ? "☀ Tag" : "🌙 Nacht");
   if (player.dungeon) chips.push(`${player.dungeon.name}: ${player.dungeon.room}`);
   if (player.speed) chips.push(`Tempo ${player.speed}/4`);
   if (player.ring) chips.push(`Ring Stufe ${player.ring.level}`);

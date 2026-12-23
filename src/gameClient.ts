@@ -82,6 +82,12 @@ export type GameCard = {
   kicker?: { ok: boolean; cost: string; multi?: boolean } | null;
   mutate?: { ok: boolean; cost: string; targets: { id: string; name: string }[] } | null;
   mutated?: number;
+  /** Weitere spielbare Seiten einer mehrseitigen Karte (nur für den Besitzer); ihre `id` nennt die Seite. */
+  faces?: GameCard[];
+  /** Die gerade verdeckte Seite einer Doppelkarte, für die Vorschau. */
+  otherSide?: { name: string; typeLine?: string; imageUri?: string | null };
+  /** Schlacht: der Spieler, der sie beschützt. */
+  protector?: string | null;
   attachedTo?: string | null;
   attachedName?: string | null;
   attachments?: string[];
@@ -197,6 +203,8 @@ export type GameView = {
   manual: { userId: string; text: string; source: string; hints?: { label: string; action?: GameAction; repeat?: number }[]; cardId?: string | null; imageUri?: string | null } | null;
   monarch?: string | null;
   initiative?: string | null;
+  /** Tag oder Nacht, sobald eine Karte danach fragt. */
+  dayNight?: "day" | "night" | null;
   winner: string | null;
   startedAt: number;
   endedAt: number | null;

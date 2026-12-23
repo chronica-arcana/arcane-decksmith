@@ -4,6 +4,8 @@
  * gameLogic.js ruft `runMechanic` für unbekannte Effekte, `mechanicStep` für Antworten auf deren Auswahlen sowie
  * `mechHolds`/`mechAmount` für Bedingungen und Mengen. Die Werkzeuge der Engine kommen als `k`, damit es keinen Ringbezug gibt.
  */
+import { extraHolds, runExtra } from "./extraEffects.js";
+import { faceHolds, runFace } from "./faces.js";
 import { DUNGEONS } from "./dungeons.js";
 import { parseCardText } from "./cardText.js";
 import { keywordsOf, manaSourceOf } from "./cardFacts.js";
@@ -448,7 +450,7 @@ export function runMechanic(game, effect, ctx, rest, k) {
       k.runEffects(game, [{ type: "discover", n: upTo(effect, game, ctx, k) }, ...rest], { ...ctx, ...(effect.who ? { controller: k.playersOf(game, effect.who, ctx)[0] ?? ctx.controller } : {}) });
       return true;
     default:
-      return undefined;
+      return runFace(game, effect, ctx, rest, k) ?? runExtra(game, effect, ctx, rest, k);
   }
 }
 
@@ -472,6 +474,13 @@ export function mechanicStep(game, step, ids, userId, ctx, k) {
   const [id] = ids;
   const picked = game.cards[id];
   switch (step.what) {
+    case "untapPick":
+      for (const other of ids) game.cards[other].tapped = false;
+      if (ids.length > 0) k.addLog(game, `${player.name} enttappt: ${ids.map(other => k.nameOf(game, other)).join(", ")}.`);
+      return undefined;
+    case "protector":
+      if (source) source.protector = id;
+      return undefined;
     case "room": return goTo(game, userId, step.choices[Number(id)].key, step.choices[Number(id)].room, k);
     case "vote":
       step.ctx.votes[id] = (step.ctx.votes[id] ?? 0) + 1;
@@ -583,7 +592,7 @@ export function mechHolds(game, ctx, cond, k) {
       return Boolean(def && !item.spliced?.some(entry => entry.source === ctx.source) && (cond.onto === "arcane" ? k.hasSubtype(def, "arcane") : def.types.instant || def.types.sorcery));
     }
     case "impending": return Boolean(source?.impending && source.counters.time > 0);
-    default: return undefined;
+    default: return faceHolds(game, ctx, cond) ?? extraHolds(game, ctx, cond);
   }
 }
 

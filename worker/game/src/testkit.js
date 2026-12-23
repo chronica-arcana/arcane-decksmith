@@ -3,7 +3,7 @@ import { applyAction, createGame, _internals } from "./gameLogic.js";
 
 const FOREST = { name: "Forest", type: "Basic Land — Forest", count: 30 };
 
-/** Karte: { name, type, cost, text, power, toughness, keywords, count, mv } */
+/** Karte: { name, type, cost, text, power, toughness, keywords, count, mv } oder mehrseitig { layout, faces: [Seite, Seite] } */
 export function newGame(cards, { players = 2, format = "standard" } = {}) {
   const facts = new Map();
   const deckFor = prefix => ({
@@ -11,9 +11,9 @@ export function newGame(cards, { players = 2, format = "standard" } = {}) {
     name: prefix,
     commanders: [],
     sideboard: [],
-    main: [FOREST, ...cards].map((card, index) => {
+    main: [FOREST, ...cards.map(card => (card.faces ? { ...card, name: card.faces.map(face => face.name).join(" // "), type: card.faces.map(face => face.type).join(" // "), cost: card.faces.map(face => face.cost ?? "").join(" // "), text: card.faces.map(face => face.text ?? "").join("\n//\n") } : card))].map((card, index) => {
       const id = `${prefix}-${index}`;
-      facts.set(id, card.power !== undefined ? { power: String(card.power), toughness: String(card.toughness), keywords: card.keywords ?? [] } : { keywords: card.keywords ?? [] });
+      facts.set(id, card.faces ? { layout: card.layout, keywords: card.keywords ?? [], faces: card.faces.map(face => ({ name: face.name, typeLine: face.type, manaCost: face.cost ?? "", oracleText: face.text ?? "", power: face.power?.toString(), toughness: face.toughness?.toString(), loyalty: face.loyalty, defense: face.defense, colors: face.colors, imageUri: `https://cards.scryfall.io/${face.name}.jpg` })) } : card.power !== undefined ? { power: String(card.power), toughness: String(card.toughness), keywords: card.keywords ?? [] } : { keywords: card.keywords ?? [] });
       return { id, name: card.name, count: card.count ?? 4, typeLine: card.type, manaCost: card.cost ?? "", manaValue: card.mv ?? (/\bLand\b/.test(card.type) ? 0 : 2), imageUri: null, oracleText: card.text ?? "" };
     })
   });
