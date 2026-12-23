@@ -277,6 +277,11 @@ export function sweepFaces(game, k) {
   for (const userId of game.seats) {
     for (const id of [...game.players[userId].battlefield]) {
       const card = game.cards[id];
+      for (const cond of card ? k.defOf(game, card).rules?.turnsWhen ?? [] : []) {
+        if (!k.holds(game, { controller: userId, source: id, targets: [] }, cond)) continue;
+        transformCard(game, card, k);
+        break;
+      }
       if (card?.protector && game.players[card.protector].eliminated) card.protector = k.opponents(game, userId)[0];
       if (!card || !k.defOf(game, card).types.battle || (card.counters.defense ?? 0) > 0 || card.fallen) continue;
       card.fallen = true;

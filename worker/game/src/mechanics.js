@@ -592,7 +592,7 @@ export function mechHolds(game, ctx, cond, k) {
       return Boolean(def && !item.spliced?.some(entry => entry.source === ctx.source) && (cond.onto === "arcane" ? k.hasSubtype(def, "arcane") : def.types.instant || def.types.sorcery));
     }
     case "impending": return Boolean(source?.impending && source.counters.time > 0);
-    default: return faceHolds(game, ctx, cond) ?? extraHolds(game, ctx, cond);
+    default: return faceHolds(game, ctx, cond) ?? extraHolds(game, ctx, cond, k);
   }
 }
 

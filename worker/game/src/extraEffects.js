@@ -70,7 +70,9 @@ export function runExtra(game, effect, ctx, rest, k) {
   }
 }
 
-export function extraHolds(game, ctx, cond) {
+export function extraHolds(game, ctx, cond, k) {
+  if (cond.kind === "selfKeyword") return Boolean(game.cards[ctx.source] && k.hasKeyword(game, game.cards[ctx.source], cond.word));
+  if (cond.kind === "allLifeAtMost") return game.seats.every(id => game.players[id].eliminated || game.players[id].life <= cond.n);
   if (cond.kind !== "handAtMost") return undefined;
   return game.seats.some(id => !game.players[id].eliminated && !(cond.who === "opp" && id === ctx.controller) && game.players[id].hand.length <= cond.n);
 }

@@ -1,7 +1,8 @@
 /** Kartenpaket 6: Verwandeln, Tag und Nacht, Disturb, Craft, Schlachten, Prepare, Flip und die neuen Satzformen. */
 import { describe, expect, it } from "vitest";
 import { gameView } from "./gameLogic.js";
-import { gapsOfFaces } from "./faces.js";
+import { buildDef } from "./cardFacts.js";
+import { buildFaces, gapsOfFaces } from "./faces.js";
 import { newGame } from "./testkit.js";
 
 const BEAR = { name: "Bear", type: "Creature — Bear", cost: "{G}", power: 2, toughness: 2 };
@@ -190,6 +191,29 @@ describe("Prepare und Flip", () => {
   });
 });
 
+describe("Zustandsauslöser und Craft mit mehreren Karten", () => {
+  it("„When you have 30 or more life, flip ~“", () => {
+    const kit = newGame([two("flip", { name: "Fox", type: "Legendary Creature — Fox", cost: "{G}", power: 2, toughness: 2, text: "When you have 30 or more life, flip Fox." }, { name: "Fox Essence", type: "Legendary Enchantment", text: "Creatures you control get +1/+1." }), BEAR]);
+    const [id, bear] = [kit.put("u0", "Fox"), kit.put("u0", "Bear")];
+    kit.act("u0", { type: "pass" });
+    expect(kit.def(id).name).toBe("Fox");
+    kit.me.life = 31;
+    kit.act(kit.game.priority, { type: "pass" });
+    expect(kit.def(id).name).toBe("Fox Essence");
+    expect(kit.power(bear)).toBe(3);
+  });
+  it("„Craft with two creatures“ verlangt zwei", () => {
+    const kit = newGame([two("transform", { name: "Visage", type: "Artifact", cost: "{G}", text: "Craft with two creatures {G}" }, { name: "Dread", type: "Artifact Creature — Skeleton", power: 4, toughness: 4 }), BEAR]);
+    kit.lands("u0", 1);
+    const id = kit.put("u0", "Visage");
+    const [a, b] = [kit.put("u0", "Bear", "graveyard"), kit.put("u0", "Bear")];
+    expect(kit.act("u0", { type: "activate", id, index: 0, pay: [a] }).ok).toBe(false);
+    activate(kit, id, "Craft", { pay: [a, b] });
+    expect(kit.def(id).name).toBe("Dread");
+    expect(kit.me.exile).toEqual(expect.arrayContaining([a, b]));
+  });
+});
+
 describe("Satzformen", () => {
   const spell = (text, more = []) => {
     const kit = newGame([{ name: "Deed", type: "Sorcery", cost: "{G}", text }, BEAR, ...more]);
@@ -252,5 +276,22 @@ describe("ehrliche Zählung", () => {
     expect(gapsOfFaces([front, { name: "B", type: "Instant", text: "Draw a card.", manaCost: "{G}" }], "modal_dfc")).toEqual([]);
     expect(gapsOfFaces([front, { name: "B", type: "Instant", text: "Do something entirely unknown.", manaCost: "{G}" }], "modal_dfc")).toHaveLength(1);
     expect(gapsOfFaces([front, front], "meld")).not.toEqual([]);
+  });
+});
+
+describe("Seiten aus dem Deck-Schnappschuss (ohne Kartendaten von Scryfall)", () => {
+  const record = (name, typeLine, manaCost, oracleText) => ({ id: "x", name, typeLine, manaCost, oracleText, manaValue: 1, imageUri: "front.jpg" });
+  it("erkennt die Seitenart an Typzeilen und Text", () => {
+    const layoutOf = card => buildFaces(card, undefined, buildDef)?.layout;
+    expect(layoutOf(record("A // B", "Creature — Giant // Instant — Adventure", "{G} // {R}", "Trample\n//\nDraw a card."))).toBe("adventure");
+    expect(layoutOf(record("A // B", "Instant // Land", "{G}", "Draw a card.\n//\n{T}: Add {G}."))).toBe("modal_dfc");
+    expect(layoutOf(record("A // B", "Instant // Sorcery", "{G} // {R}", "Draw a card.\n//\nAftermath (Cast this spell only from your graveyard.)\nDraw a card."))).toBe("aftermath");
+    expect(layoutOf(record("A // B", "Creature — Human // Creature — Werewolf", "{G}", "Daybound\n//\nNightbound"))).toBe("transform");
+    expect(layoutOf(record("Fire", "Instant", "{R}", "Draw a card."))).toBeUndefined();
+  });
+  it("trennt Texte, Kosten und Farben beider Seiten", () => {
+    const def = buildFaces(record("Hot // Cold", "Instant // Instant", "{R} // {1}{U}", "You gain 1 life.\n//\nDraw a card."), undefined, buildDef);
+    expect(def).toMatchObject({ name: "Hot // Cold", manaValue: 3, paint: ["R", "U"], half: { name: "Hot", manaValue: 1 }, back: { name: "Cold", manaCost: "{1}{U}", manaValue: 2 } });
+    expect(def.back.rules.spell.effects[0].type).toBe("draw");
   });
 });

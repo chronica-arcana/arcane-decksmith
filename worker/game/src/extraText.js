@@ -138,6 +138,10 @@ export function extraCondition(t, parseQuantity) {
     const conds = [m[1], m[2]].filter(Boolean).map(type => ({ kind: "milledType", type }));
     return conds.length === 1 ? conds[0] : { kind: "anyOf", conds };
   }
+  if ((m = t.match(/^you have (\d+) or more life$/))) return least(parseQuantity("your life total"), Number(m[1]));
+  if ((m = t.match(new RegExp(`^~ has ${N} or fewer ([a-z]+) counters on (?:it|him|her|~)$`)))) return { kind: "not", cond: { kind: "selfCounters", counter: m[2], n: num(m[1]) + 1 } };
+  if ((m = t.match(/^~ has (flying|first strike|trample|vigilance|haste|lifelink|deathtouch)$/))) return { kind: "selfKeyword", word: m[1] };
+  if ((m = t.match(/^each player has (\d+) or less life$/))) return { kind: "allLifeAtMost", n: Number(m[1]) };
   if ((m = t.match(new RegExp(`^(a player|an opponent) has ${N} or fewer cards in hand$`)))) return { kind: "handAtMost", who: m[1] === "a player" ? "any" : "opp", n: num(m[2]) };
   return null;
 }

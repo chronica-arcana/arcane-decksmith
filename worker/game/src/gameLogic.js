@@ -4634,6 +4634,7 @@ const FACT_TOOLS = {
 };
 /** Werkzeuge für mechanics.js. */
 const MECH = {
+  hasKeyword: (...args) => hasKeyword(...args), holds: (...args) => evalCondition(...args),
   castFilterOk: (def, filter) => castFilterOk(def, filter), hasSubtype, turnFaceUp: (...args) => turnFaceUp(...args), applyPay: (...args) => applyPay(...args), shuffle,
   addLog, tick, newId, nameOf, defOf, powerOf, toughnessOf, isSick, onBattlefield: (game, id) => onBattlefield(game, id), leaveTo, tapCard, putCounters: (...args) => putCounters(...args), createToken,
   openChoice, runEffects, emit, fireTriggers, evalQuantity, playersOf, refreshShapes, queueCopies: (...args) => queueCopies(...args),

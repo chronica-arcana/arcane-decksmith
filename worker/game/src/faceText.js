@@ -1,5 +1,6 @@
 /** Sätze rund um mehrseitige Karten: Verwandeln, Tag und Nacht, Prepare, Räume, Craft. */
-const NUMBERS = { a: 1, an: 1, one: 1, two: 2, three: 3 };
+import { parseCondition } from "./quantity.js";
+const NUMBERS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 };
 
 export function faceSentence(lower, specs, h) {
   let m;
@@ -10,7 +11,7 @@ export function faceSentence(lower, specs, h) {
     const probe = h.parseSentence(`Tap ${m[1]}`, specs);
     return probe?.length === 1 && probe[0].type === "tap" ? [{ type: "transform", t: probe[0].t }] : null;
   }
-  if ((m = lower.match(/^(exile (?:~|it), then )?return (?:~|it|her|him|them) to the battlefield (tapped and )?transformed( under (?:your|(?:its|his|her|their) owner's) control)?(?: attached to (target .+))?(?: with (an?|two|three) ([a-z]+|\+1\/\+1) counters? on (?:it|him|her|them))?$/))) {
+  if ((m = lower.match(/^(exile (?:~|it), then )?return (?:~|it|her|him|them) to the battlefield (tapped and )?(?:transformed|converted|flipped)( under (?:your|(?:its|his|her|their) owner's) control)?(?: attached to (target .+))?(?: with (an?|two|three) ([a-z]+|\+1\/\+1) counters? on (?:it|him|her|them|~))?$/))) {
     const effect = { type: "returnTransformed", ...(m[1] ? { exile: true } : {}), ...(m[2] ? { tapped: true } : {}), ...(/your/.test(m[3] ?? "") ? {} : { owner: true }), ...(m[5] ? { counter: { kind: m[6], n: NUMBERS[m[5]] } } : {}) };
     if (m[4]) {
       const t = h.addTarget(specs, m[4]);
@@ -43,6 +44,27 @@ export function faceLine(line, result, h) {
   }
   if (/^If ~ would be put into a graveyard from anywhere, exile it instead$/i.test(s)) {
     result.exileInstead = true;
+    return true;
+  }
+  // „As ~ transforms into ~, …“ gilt beim Umdrehen; hier als Auslöser
+  if ((m = s.match(/^(?:[A-Z][A-Za-z' ]+ — )?As ~ transforms into ~, (.+)$/))) {
+    const parsed = h.parseEffectText(m[1]);
+    if (parsed.unparsed.length > 0) return false;
+    result.triggers.push({ event: "becameFace", text: s, ...parsed });
+    return true;
+  }
+  // Zustandsauslöser: „When you have 30 or more life, flip ~“
+  if ((m = s.match(/^When (.+), (?:transform|flip) (?:~|it|him|her)$/)) && !/\b(?:enters|dies|attacks|leaves|casts?)\b/.test(m[1])) {
+    const cond = parseCondition(m[1], phrase => h.parseTargetSpec(phrase));
+    if (!cond) return false;
+    (result.turnsWhen ??= []).push(cond);
+    return true;
+  }
+  if ((m = s.match(/^Craft with (two|three|four|five|six) (artifact|creature|land|enchantment)s ((?:\{[^}]+\})+)$/))) {
+    result.activated.push({
+      index: result.activated.length, text: s, sorcery: true, specs: [], unparsed: [], cost: { mana: m[3], tap: false, sacrifice: false, extra: [{ kind: "craft", n: NUMBERS[m[1]], what: m[2] }] },
+      effects: [{ type: "returnTransformed", exile: true, owner: true }], summary: `Craft: mit ${NUMBERS[m[1]]} Karten ins Exil, kommt verwandelt zurück.`
+    });
     return true;
   }
   if ((m = s.match(/^Craft with (an? )?(artifact|creature|land|enchantment|[A-Z][a-z]+) ((?:\{[^}]+\})+)$/))) {
