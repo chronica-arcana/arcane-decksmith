@@ -270,6 +270,10 @@
 .zone-list { display: flex; flex-wrap: wrap; gap: 8px; }
 .notice { padding: 8px 12px; border-radius: 10px; background: #1e3a2c; border: 1px solid var(--gold-dim); }
 .gc-mana { position: absolute; right: 3px; top: 3px; display: grid; place-items: center; padding: 1px; border-radius: 50%; background: #000a; opacity: 0.9; }
+/* Erzeugbares Mana unter der Titelzeile, damit die Manakosten der Karte sichtbar bleiben */
+.gc-mana { gap: 1px; border-radius: 10px; }
+.gc-mana.below-cost { top: 14%; }
+.gc-mana-any { width: 15px; height: 15px; border-radius: 50%; background: conic-gradient(#f8f3d0 0 20%, #3f9bdc 0 40%, #4a4145 0 60%, #e0553d 0 80%, #35a05c 0); }
 
 /* Bibliothek: Zieh-Schritt */
 .pile.draw-ready { border-color: var(--gold-bright); animation: pulse-gold 1.1s ease-in-out infinite; }
