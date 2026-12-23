@@ -7,7 +7,9 @@
 import { KEYWORDS } from "./cardFacts.js";
 import { addAlt } from "./keywordText.js";
 import { stapleAbilityCost } from "./stapleText.js";
-import { parseCondition } from "./quantity.js";
+import { extraCondition, extraLine, extraSentence } from "./extraText.js";
+import { faceCondition, faceEvent, faceLine, faceSentence } from "./faceText.js";
+import { parseCondition, parseQuantity } from "./quantity.js";
 import { watchSubject } from "./watchEvents.js";
 
 const NUMBERS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
@@ -27,6 +29,8 @@ export function mechSentence(raw, specs, h) {
   const s = raw.trim().replace(/\.$/, "");
   let lower = s.toLowerCase();
   let m;
+  const face = faceSentence(lower, specs, h) ?? extraSentence(lower, s, specs, h);
+  if (face) return face;
 
   // Würfeltabelle (siehe foldTables)
   if ((m = s.match(/^(?:you )?roll (?:a|(\w+)) d(\d+)(?: and (add|subtract) (.+?))?(?: ⟦(.+)⟧)?$/i)) && (!m[1] || /^a$/i.test(m[1]))) {
@@ -210,6 +214,7 @@ export const unfoldTables = text => text.replace(/⟦(.+?)⟧/g, (_, code) => `(
 export function mechLine(line, result, h) {
   const s = line.trim().replace(/\.$/, "");
   let m;
+  if (faceLine(line, result, h) || extraLine(line, result, h)) return true;
   // „As ~ is turned face up, put five +1/+1 counters on it“: ohne Stapel, direkt beim Aufdecken
   if ((m = s.match(/^(?:Mega)?Morph—(?:Reveal an? (.+) card in your hand|(Return .+ to their owner's hand|Sacrifice .+))$/i))) {
     const colors = { white: "W", blue: "U", black: "B", red: "R", green: "G" };
@@ -343,6 +348,8 @@ export function mechRewrite(line) {
 /** Auslösebedingung → Ereignis oder `null`. */
 export function mechEvent(condition, h) {
   let m;
+  const face = faceEvent(condition);
+  if (face) return face;
   if ((m = condition.match(/^(.+?) (?:is|are) turned face up$/))) {
     if (m[1] === "~") return { event: "turnedUp" };
     const sub = watchSubject(m[1], h);
@@ -367,6 +374,8 @@ export function mechEvent(condition, h) {
 export function mechCondition(text) {
   let m;
   const t = text.trim().toLowerCase();
+  const face = faceCondition(t) ?? extraCondition(t, text => parseQuantity(text, () => null));
+  if (face) return face;
   if (t === "the gift was promised") return { kind: "gifted" };
   if (t === "the gift wasn't promised") return { kind: "not", cond: { kind: "gifted" } };
   if (t === "you have max speed") return { kind: "maxSpeed" };

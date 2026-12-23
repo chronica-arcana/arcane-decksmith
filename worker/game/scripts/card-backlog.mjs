@@ -6,13 +6,16 @@
  * Quelle: https://mtgjson.com/api/v5/AtomicCards.json.gz (jede Karte einmal, englischer Regeltext).
  *
  * Gezählt werden Karten, die in Commander, Vintage oder Standard zugelassen sind (ohne Spaß-, Digital- und Ebenen-Karten).
- * „Fertig“ wie in measure-automation.mjs: kein Satz bleibt unverstanden. Mehrseitige Karten gelten immer als offen,
- * weil die Engine bisher nur die Vorderseite spielt.
+ * „Fertig“ wie in measure-automation.mjs: kein Satz bleibt unverstanden. Mehrseitige Karten sind fertig, wenn alle Seiten
+ * verstanden werden und die Engine die Seitenart spielt (Meld und umkehrbare Karten nicht).
  */
 import fs from "node:fs";
 import { gapsOf } from "../src/automationGaps.js";
+import { gapsOfFaces } from "../src/faces.js";
 
 const SINGLE_FACED = new Set(["normal", "saga", "class", "case", "leveler", "mutate", "prototype"]);
+/** Seitenarten, die das Spiel beherrscht (siehe faces.js). */
+const TWO_FACED = new Set(["transform", "flip", "modal_dfc", "adventure", "split", "aftermath", "prepare"]);
 const CHUNK = 100;
 const THEMES = [
   ["Mehrseitige Karten: Verwandlung (Transform, Tag/Nacht)", card => ["transform", "meld", "flip"].includes(card.layout)],
@@ -52,9 +55,10 @@ const cards = [];
 for (const [name, faces] of Object.entries(JSON.parse(fs.readFileSync(args[0], "utf8")).data)) {
   if (!playable(faces[0])) continue;
   if (faces[0].layout === "reversible_card" && new Set(name.split(" // ")).size === 1) continue; // Sonderdruck mit derselben Karte auf beiden Seiten
-  const gaps = faces.flatMap(face => gapsOf({ name: face.faceName ?? face.name, type: face.type, text: face.text, manaCost: face.manaCost }));
   const layout = faces[0].layout;
-  cards.push({ name, layout, rank: faces[0].edhrecRank ?? Infinity, type: faces.map(face => face.type).join(" // "), text: faces.map(face => face.text ?? "").join("\n//\n"), gaps, done: gaps.length === 0 && SINGLE_FACED.has(layout) });
+  const sides = faces.map(face => ({ name: face.faceName ?? face.name, type: face.type, text: face.text ?? "", manaCost: face.manaCost }));
+  const gaps = TWO_FACED.has(layout) && sides.length === 2 ? gapsOfFaces(sides, layout) : sides.flatMap(gapsOf);
+  cards.push({ name, layout, rank: faces[0].edhrecRank ?? Infinity, type: faces.map(face => face.type).join(" // "), text: faces.map(face => face.text ?? "").join("\n//\n"), gaps, done: gaps.length === 0 && (SINGLE_FACED.has(layout) || (TWO_FACED.has(layout) && sides.length === 2)) });
 }
 const open = cards.filter(card => !card.done).sort((a, b) => a.rank - b.rank);
 
@@ -86,7 +90,7 @@ if (md) {
 
 Erzeugt mit \`node worker/game/scripts/card-backlog.mjs <AtomicCards.json> --md KARTEN_PAKETE.md\` – nicht von Hand ändern.
 Quelle: MTGJSON \`AtomicCards\` (jede Karte einmal, englischer Text), nur Karten, die in Commander, Vintage oder Standard vorkommen.
-„Fertig“ heißt: kein Satz des Kartentexts bleibt unverstanden. Mehrseitige Karten zählen als offen, solange die Engine nur die Vorderseite spielt.
+„Fertig“ heißt: kein Satz des Kartentexts bleibt unverstanden. Mehrseitige Karten sind fertig, wenn alle Seiten verstanden werden und das Spiel die Seitenart beherrscht.
 
 | Bereich | Fertig |
 |---|---|

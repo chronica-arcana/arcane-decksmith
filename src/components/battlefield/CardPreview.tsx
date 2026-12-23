@@ -5,6 +5,8 @@ import { imageFor } from "./scryfallAssets";
 export default function CardPreview({ card }: { card: GameCard | null }) {
   if (!card || card.name === undefined) return null;
   const image = imageFor(card.imageUri, "large");
+  const other = card.otherSide;
+  const otherImage = other ? imageFor(other.imageUri, "large") : null;
   return (
     <aside className="card-preview" aria-label="Kartenvorschau">
       {image ? (
@@ -15,6 +17,7 @@ export default function CardPreview({ card }: { card: GameCard | null }) {
           <span>{card.typeLine}</span>
         </div>
       )}
+      {other && (otherImage ? <img className="preview-other" src={otherImage} alt={`Andere Seite: ${other.name}`} /> : <div className="preview-text"><span>Andere Seite: {other.name}</span></div>)}
     </aside>
   );
 }

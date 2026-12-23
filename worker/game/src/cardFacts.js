@@ -151,6 +151,13 @@ export async function fetchScryfallFacts(ids, { fetchImpl = fetch, base = "https
       for (const card of data.data ?? []) {
         const face = card.card_faces?.[0];
         facts.set(card.id, {
+          layout: card.layout,
+          ...(card.card_faces?.length >= 2 && !["art_series", "double_faced_token", "reversible_card"].includes(card.layout) ? {
+            faces: card.card_faces.slice(0, 2).map(side => ({
+              name: side.name, typeLine: side.type_line ?? "", manaCost: side.mana_cost ?? "", oracleText: side.oracle_text ?? "", power: side.power, toughness: side.toughness, loyalty: side.loyalty, defense: side.defense,
+              colors: side.color_indicator ?? side.colors ?? [], imageUri: side.image_uris?.normal ?? null
+            }))
+          } : {}),
           power: card.power ?? face?.power,
           toughness: card.toughness ?? face?.toughness,
           loyalty: card.loyalty ?? face?.loyalty,

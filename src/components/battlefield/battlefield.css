@@ -235,6 +235,10 @@
 .preview-text { display: grid; gap: 4px; padding: 14px; border-radius: 12px; background: #0a0d10f2; border: 1px solid #ffffff33; }
 @media (max-width: 900px) { .card-preview { right: 6px; top: 56px; transform: none; } .card-preview img { height: min(60vh, 78vw); max-width: 56vw; } }
 
+/* Andere Seite einer Doppelkarte: kleiner, links neben der offenen Seite */
+.card-preview:has(.preview-other) { grid-auto-flow: column; align-items: end; gap: 8px; }
+.card-preview img.preview-other { order: -1; height: min(46vh, 34vw); opacity: 0.94; }
+
 /* Seitenleiste links (Chat / Verlauf) */
 .drawer { position: absolute; left: 0; top: 40px; bottom: 0; z-index: 60; width: min(320px, 86vw); display: flex; flex-direction: column; gap: 6px; padding: 8px; background: #070a0df5; border-right: 1px solid var(--gold-dim); }
 .drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }

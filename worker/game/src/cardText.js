@@ -352,7 +352,7 @@ function parseWho(text, specs) {
 // ---------------------------------------------------------------------------
 const TYPE_WORDS = "(creature|land|artifact|enchantment|planeswalker|instant|sorcery|basic land|card)";
 
-/** Sätze rund um „aufgedeckt/exiliert/gemahlt auf diese Weise“ und ähnliche feste Folgen (Paket L). */
+/** Sätze rund um „aufgedeckt/exiliert/gemillt auf diese Weise“ und ähnliche feste Folgen (Paket L). */
 function parseRevealSentence(s, lower, specs) {
   let m;
   const inner = (text, own = specs) => {
@@ -2105,7 +2105,7 @@ function describeBase(effect) {
       const amount = typeof effect.n === "number" ? Math.abs(effect.n) : effect.n;
       return loss ? `${who} ${effect.who?.k === "you" ? "verlierst" : "verliert"} ${amount} Leben.` : `${who} ${effect.who?.k === "you" ? "erhältst" : "erhält"} ${amount} Leben.`;
     }
-    case "mill": return `${who} mahlt ${effect.n} ${plural(effect.n, "Karte", "Karten")}.`;
+    case "mill": return `${who} millt ${effect.n} ${plural(effect.n, "Karte", "Karten")}.`;
     case "discard": return `${who} wirft ${effect.n} ${plural(effect.n, "Karte", "Karten")} ab.`;
     case "scry": return `Wühlen ${effect.n}.`;
     case "surveil": return `Überwachen ${effect.n}.`;
@@ -2135,6 +2135,20 @@ function describeBase(effect) {
     case "manifest": return `${effect.how === "cloak" ? "Verhüllt" : "Manifestiert"} ${effect.n === 1 ? "die oberste Karte" : `die obersten ${effect.n} Karten`} der Bibliothek (verdeckte 2/2-Kreatur${effect.how === "cloak" ? " mit Ward {2}" : ""}).`;
     case "earthbend": return `Erdbändigen ${effect.n}: eigenes Land wird 0/0-Kreatur mit Eile und ${effect.n} +1/+1-Marker(n).`;
     case "combatMana": return `${effect.n} rotes Mana bis zum Ende des Kampfes.`;
+    case "dropCounters": return effect.counter ? `Alle ${effect.counter}-Marker werden entfernt.` : "Alle Marker werden entfernt.";
+    case "times": return `${effect.effects.map(describeEffect).filter(Boolean).join(" ")} (mal Anzahl)`;
+    case "untapPick": return `Enttappt bis zu ${effect.n} deiner ${effect.what === "land" ? "Länder" : "Permanents"}.`;
+    case "gyAll": return "Holt alle passenden Karten aus deinem Friedhof.";
+    case "role": return "Erzeugt eine Rolle an der Kreatur.";
+    case "transform": return effect.t === undefined ? "Verwandelt sich." : "Das Ziel verwandelt sich.";
+    case "returnTransformed": return effect.exile ? "Ins Exil, dann verwandelt zurück ins Spiel." : "Kommt verwandelt zurück ins Spiel.";
+    case "prepare": return "Wird vorbereitet (der Zauber der Karte kann gewirkt werden).";
+    case "unprepare": return "Ist nicht mehr vorbereitet.";
+    case "prepareEach": return "Alle deine Kreaturen werden vorbereitet.";
+    case "dayNight": return effect.to === "day" ? "Es wird Tag." : "Es wird Nacht.";
+    case "unlock": return "Öffnet die Tür.";
+    case "protector": return "Wähle den Beschützer der Schlacht.";
+    case "defeated": return "Ins Exil, dann die Rückseite kostenlos wirken.";
     case "roll": return `Wirf einen W${effect.sides}${effect.plus ? (effect.minus ? " (mit Abzug)" : " (mit Bonus)") : ""}${effect.rows ? `: ${effect.rows.map(row => `${row.min < 0 ? `bis ${row.max}` : row.max > 900 ? `${row.min}+` : row.min === row.max ? row.min : `${row.min}–${row.max}`} → ${row.effects.map(describeEffect).join(" ")}`).join(" | ")}` : "."}`;
     case "venture": return "Betritt den nächsten Raum des Verlieses.";
     case "initiative": return "Du erhältst die Initiative.";

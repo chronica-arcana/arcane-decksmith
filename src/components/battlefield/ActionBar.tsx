@@ -176,10 +176,12 @@ export default function ActionBar(props: ActionBarProps) {
   }
 
   if (props.attackStep && props.iHavePriority) {
+    // Schlachten greift man an, wenn ein Gegner sie beschützt – auch die eigenen
+    const battles = props.game.players.flatMap(player => player.battlefield).filter(card => /Battle/.test(card.typeLine ?? "") && props.livingOpponents.some(player => player.userId === card.protector));
     return (
       <div className="action-bar" role="status">
         <strong>Angriff: Klicke deine Kreaturen an, die angreifen sollen ({props.attackPick.length} gewählt).</strong>
-        {(props.livingOpponents.length > 1 || props.livingOpponents.some(player => player.battlefield.some(card => /Planeswalker/.test(card.typeLine ?? "")))) && (
+        {(props.livingOpponents.length > 1 || battles.length > 0 || props.livingOpponents.some(player => player.battlefield.some(card => /Planeswalker/.test(card.typeLine ?? "")))) && (
           <label>
             Ziel{" "}
             <select value={props.target} onChange={event => props.setAttackTarget(event.target.value)} aria-label="Angriffsziel">
@@ -191,6 +193,7 @@ export default function ActionBar(props: ActionBarProps) {
                     <option key={card.id} value={card.id}>{card.name} ({player.name})</option>
                   ))
               ])}
+              {battles.map(card => <option key={card.id} value={card.id}>{card.name} (Schlacht)</option>)}
             </select>
           </label>
         )}

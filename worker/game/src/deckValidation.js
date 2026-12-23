@@ -41,7 +41,7 @@ function snapshotCard(record, count) {
     typeLine: record.typeLine ?? "",
     manaValue: record.manaValue ?? 0,
     manaCost: String(record.manaCost ?? "").slice(0, 60),
-    oracleText: String(record.oracleText ?? "").slice(0, 700),
+    oracleText: String(record.oracleText ?? "").slice(0, 1800),
     imageUri: imageOf(record)
   };
 }

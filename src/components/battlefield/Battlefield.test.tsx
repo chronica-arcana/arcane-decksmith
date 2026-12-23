@@ -680,5 +680,33 @@ describe("Wartehinweise", () => {
       vi.useRealTimers();
     }
   });
-});
 
+  describe("mehrseitige Karten", () => {
+    const back = (extra: Partial<GameCard> = {}) => card("h1#b", "Study Grove", { kind: "land", typeLine: "Land", play: { kind: "land", ok: true }, ...extra });
+    const openMenu = (name: string) => fireEvent.contextMenu(within(handArea()).getByLabelText(new RegExp(name)));
+
+    it("spielt die Rückseite als Land", () => {
+      const { send } = setup(view({}, { hand: [card("h1", "Quick Study", { play: { kind: "spell", ok: false }, faces: [back()] })] }));
+      openMenu("Quick Study");
+      fireEvent.click(screen.getByText("Als Land spielen: Study Grove"));
+      expect(send).toHaveBeenCalledWith({ type: "playLand", id: "h1#b" });
+    });
+
+    it("wirkt die andere Hälfte mit Ziel", () => {
+      const half = card("h1#b", "Burn", { manaCost: "{R}", play: { kind: "spell", ok: true, targets: [{ kind: "creature", options: ["c1"] }] } });
+      const { send } = setup(view({}, { hand: [card("h1", "Gain // Burn", { play: { kind: "spell", ok: true }, faces: [half] })] }, { battlefield: [creature("c1", "Bär", "they")] }));
+      openMenu("Gain");
+      fireEvent.click(screen.getByText("Wirken: Burn {R}"));
+      fireEvent.click(within(screen.getByLabelText("Platz von Gegner")).getByLabelText(/Bär/));
+      expect(send).toHaveBeenCalledWith({ type: "cast", id: "h1#b", targets: ["c1"] });
+    });
+
+    it("zeigt Tag und Nacht an und bietet Schlachten als Angriffsziel", () => {
+      const battle = card("b1", "Invasion of Oz", { typeLine: "Battle — Siege", protector: "they" });
+      const base = view({ dayNight: "night" }, { battlefield: [battle, creature("c2", "Wolf")] });
+      setup({ ...base, turn: { ...base.turn, phase: "attackers" } });
+      expect(screen.getByText("🌙 Nacht")).toBeTruthy();
+      expect(within(screen.getByLabelText("Angriffsziel")).getByText("Invasion of Oz (Schlacht)")).toBeTruthy();
+    });
+  });
+});

@@ -126,7 +126,10 @@ export default function Battlefield({
     const map = new Map<string, GameCard>();
     for (const player of game.players) {
       for (const list of [player.hand, player.battlefield, player.graveyard, player.exile, player.command, player.looking ?? []]) {
-        for (const card of list) map.set(card.id, card);
+        for (const card of list) {
+          map.set(card.id, card);
+          for (const face of card.faces ?? []) map.set(face.id, face);
+        }
       }
     }
     for (const item of game.stack) if (item.card) map.set(item.card.id, item.card);
@@ -165,7 +168,8 @@ export default function Battlefield({
   const target = attackTarget || livingOpponents[0]?.userId || "";
   const awaitingMe = Boolean(game.combat?.awaiting.includes(game.you));
   const blocks = awaitingMe && blockState.turn === game.turn.number ? blockState.map : {};
-  const attackedMe = game.combat?.attackers.filter(attacker => attacker.target === game.you) ?? [];
+  /** Angriffe auf mich, meine Planeswalker und von mir beschützte Schlachten. */
+  const attackedMe = game.combat?.attackers.filter(attacker => attacker.target === game.you || (allCards.get(attacker.target)?.protector ?? allCards.get(attacker.target)?.owner) === game.you) ?? [];
   const canAttack = me.battlefield.some(card => card.kind === "creature" && !card.tapped && !card.sick && !card.faceDown && !card.keywords?.includes("defender"));
   const attackStep = canAct && isActive && step === "attackers" && game.stack.length === 0 && !game.choice && !game.manual;
   const discarding = game.pendingDiscard?.userId === game.you;
@@ -315,7 +319,8 @@ export default function Battlefield({
   /** Eine Karte auf den Tisch ziehen: Land legen bzw. Zauber wirken (nur, wenn die Regeln es jetzt erlauben). */
   const dropOnTable = (card: GameCard) => {
     const zone = zoneOf(card);
-    if ((zone === "hand" || zone === "command") && card.play?.ok) startCast(card);
+    if ((zone === "hand" || zone === "command") && card.faces?.some(face => face.play?.ok)) cardMenu(card, window.innerWidth / 2, window.innerHeight / 2);
+    else if ((zone === "hand" || zone === "command") && card.play?.ok) startCast(card);
     else if (manualMine && manualAllows.move && zone && zone !== "battlefield") moveCard(card, "battlefield");
   };
 
@@ -340,6 +345,11 @@ export default function Battlefield({
         for (const ability of card.abilities ?? []) {
           items.push({ label: `Fähigkeit: ${ability.text}`, disabled: !ability.ok, onClick: () => startActivate(card, ability) });
         }
+      }
+      for (const face of card.faces ?? []) {
+        const cost = face.play?.kind === "spell" && face.manaCost ? ` ${face.manaCost}` : "";
+        items.push({ label: `${face.play?.kind === "land" ? "Als Land spielen" : "Wirken"}: ${face.name}${cost}`, disabled: !face.play?.ok, onClick: () => startCast(face) });
+        for (const alt of face.altCosts ?? []) items.push({ label: `${face.name}: ${alt.label}`, disabled: !alt.ok, onClick: () => startCast(face, undefined, undefined, alt.index) });
       }
       if (zone === "hand" && card.mutate) {
         for (const target of card.mutate.targets) {
@@ -474,7 +484,7 @@ export default function Battlefield({
     if (manualMine) {
       const manual: MenuItem[] = [];
       if (manualAllows.draw) manual.push({ label: "Karte ziehen", onClick: () => act({ type: "draw" }) });
-      if (manualAllows.mill) manual.push({ label: "Oberste Karte mahlen", onClick: () => act({ type: "mill" }) });
+      if (manualAllows.mill) manual.push({ label: "Oberste Karte millen", onClick: () => act({ type: "mill" }) });
       if (manualAllows.shuffle) manual.push({ label: "Bibliothek mischen", onClick: () => act({ type: "shuffle" }) });
       if (manualAllows.tap) manual.push({ label: "Alles enttappen", onClick: () => act({ type: "untapAll" }) });
       if (manualAllows.token) {
@@ -511,7 +521,7 @@ export default function Battlefield({
       items: [
         ...(manualAllows.look ? [{ label: "Oberste 3 ansehen", onClick: () => look(3) }, { label: "Bibliothek durchsuchen", onClick: () => look("all") }] : []),
         ...(manualAllows.shuffle ? [{ label: "Mischen", onClick: () => act({ type: "shuffle" }) }] : []),
-        ...(manualAllows.mill ? [{ label: "Oberste Karte mahlen", onClick: () => act({ type: "mill" }) }] : [])
+        ...(manualAllows.mill ? [{ label: "Oberste Karte millen", onClick: () => act({ type: "mill" }) }] : [])
       ]
     });
   };
@@ -540,6 +550,10 @@ export default function Battlefield({
     }
     if (discarding && zone === "hand") {
       setDiscardPick(current => (current.includes(card.id) ? current.filter(id => id !== card.id) : [...current, card.id]));
+      return;
+    }
+    if (canAct && !game.choice && !game.manual && !attackStep && !awaitingMe && card.faces?.some(face => face.play?.ok)) {
+      cardMenu(card, event.clientX, event.clientY); // mehrseitig: erst die Seite wählen
       return;
     }
     if (zone === "battlefield") {

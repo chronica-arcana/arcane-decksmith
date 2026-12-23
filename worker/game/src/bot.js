@@ -274,6 +274,9 @@ function mainPhaseAction(game, botId) {
   // 1. Land legen
   const land = me.hand.find(card => card.play?.kind === "land" && card.play.ok);
   if (land) return { type: "playLand", id: land.id };
+  // Rückseite als Land, wenn die Vorderseite gerade zu teuer ist
+  const back = me.hand.find(card => !card.play?.ok && card.faces?.some(face => face.play?.kind === "land" && face.play.ok));
+  if (back) return { type: "playLand", id: back.faces.find(face => face.play?.kind === "land").id };
 
   // 2. Zauber: teuerste bezahlbare zuerst
   const castable = [...me.hand, ...me.command]

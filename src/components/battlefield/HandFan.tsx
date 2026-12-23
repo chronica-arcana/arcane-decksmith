@@ -30,7 +30,7 @@ export function HandFan({ player }: { player: GamePlayer }) {
             <CardView
               card={card}
               size="md"
-              glow={Boolean(card.play?.ok) && canAct && !discarding}
+              glow={Boolean(card.play?.ok || card.faces?.some(face => face.play?.ok)) && canAct && !discarding}
               marked={markOf(card)}
               onSelect={clickCard}
               onHover={setHover}
