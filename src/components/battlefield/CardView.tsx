@@ -6,6 +6,7 @@ import cardBack90 from "../../assets/game/cardback-90.webp";
 import cardBack120 from "../../assets/game/cardback-120.webp";
 import cardBack180 from "../../assets/game/cardback-180.webp";
 import cardBack240 from "../../assets/game/cardback-240.webp";
+import { MANA_COLOR_NAMES } from "./manaColors";
 import { ManaSymbol } from "./ManaSymbol";
 import { imageFor } from "./scryfallAssets";
 import { tokenImage } from "./tokenImage";
@@ -135,8 +136,10 @@ export default function CardView({
         </span>
       )}
       {card.mana && !card.tapped && !card.sick && (card.manaColors?.length ?? 0) > 0 && (
-        <span className="gc-mana" title="Anklicken für Mana">
-          <ManaSymbol symbol={`{${card.manaColors![0]}}`} size={15} />
+        <span className={`gc-mana${card.manaCost ? " below-cost" : ""}`} title={`Anklicken für Mana: ${card.manaColors!.map(color => MANA_COLOR_NAMES[color] ?? color).join(", ")}`}>
+          {["W", "U", "B", "R", "G"].every(color => card.manaColors!.includes(color))
+            ? <span className="gc-mana-any" role="img" aria-label="Mana beliebiger Farbe" />
+            : card.manaColors!.map(color => <ManaSymbol key={color} symbol={`{${color}}`} size={15} />)}
         </span>
       )}
       {card.token && <span className="gc-badge token">Token</span>}

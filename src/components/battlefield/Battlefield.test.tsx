@@ -709,4 +709,16 @@ describe("Wartehinweise", () => {
       expect(within(screen.getByLabelText("Angriffsziel")).getByText("Invasion of Oz (Schlacht)")).toBeTruthy();
     });
   });
+
+  it("zeigt bei Manaquellen alle erzeugbaren Farben und lässt die Kosten frei", () => {
+    setup(view({}, { battlefield: [
+      creature("c1", "Birds of Paradise", "me", { manaCost: "{G}", mana: true, manaColors: ["W", "U", "B", "R", "G"] }),
+      card("l1", "Doppelland", { kind: "land", mana: true, manaColors: ["R", "G"] })
+    ] }));
+    const badge = (id: string) => document.querySelector(`[data-card="${id}"] .gc-mana`)!;
+    expect(within(badge("c1") as HTMLElement).getByLabelText("Mana beliebiger Farbe")).toBeTruthy();
+    expect(badge("c1").classList.contains("below-cost")).toBe(true);
+    expect(badge("l1").children).toHaveLength(2);
+    expect(badge("l1").classList.contains("below-cost")).toBe(false);
+  });
 });
