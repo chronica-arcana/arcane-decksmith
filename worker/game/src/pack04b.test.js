@@ -76,7 +76,7 @@ describe("Modale Zauber", () => {
     kit.lands("u0", 1);
     kit.cast(id, { modes: [0, 1] });
     expect([kit.me.life, kit.me.hand.length]).toEqual([23, 1]);
-    expect(gapsOf({ name: "Zauber", type: "Sorcery", text: "Teamwork 4\nChoose one —\n• You gain 3 life.\n• Draw a card." })).toEqual(["Teamwork 4"]);
+    expect(gapsOf({ name: "Zauber", type: "Sorcery", text: "Zorbing 4\nChoose one —\n• You gain 3 life.\n• Draw a card." })).toEqual(["Zorbing 4"]);
   });
 });
 

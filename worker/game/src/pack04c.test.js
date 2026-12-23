@@ -74,11 +74,11 @@ describe("Aktivierungsgrenzen", () => {
 });
 
 describe("Verzaubern, Starthand, doppelte Auslöser, Klone", () => {
-  it("„Enchant nonblack creature“ und „creature or Vehicle“ sind verstanden, „Enchant player“ nicht", () => {
+  it("„Enchant nonblack creature“ und „creature or Vehicle“ sind verstanden, „Enchant opponent“ mit unbekannter Zeile nicht", () => {
     for (const what of ["nonblack creature", "creature or Vehicle", "artifact or creature", "land you control", "planeswalker"]) {
       expect(open({ name: "Aura", type: "Enchantment — Aura", text: `Enchant ${what}` }), what).toEqual([]);
     }
-    expect(open({ name: "Aura", type: "Enchantment — Aura", text: "Enchant player" })).not.toEqual([]);
+    expect(open({ name: "Aura", type: "Enchantment — Aura", text: "Enchant opponent\nEnchanted opponent zorbles." })).not.toEqual([]);
   });
 
   it("eine angreifende Kreatur löst mit dem Verdoppler zweimal aus", () => {

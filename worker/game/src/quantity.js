@@ -8,6 +8,7 @@
 
 import { broadQuantity } from "./amounts.js";
 import { broadCondition } from "./conditions.js";
+import { mechCondition, mechQuantity } from "./mechText.js";
 
 /** Plural → Singular für einfache Nomen („Vampires“ → „vampire“, „artifact creatures“ → „artifact creature“). */
 export function singular(phrase) {
@@ -103,7 +104,7 @@ export function parseQuantity(text, parseSpec) {
     if (!spec) return null;
     return done({ kind: "count", spec, who: { "you control": "you", "your opponents control": "opp", "on the battlefield": "all", "that player controls": "subject", "target player controls": "subject" }[m[2]] });
   }
-  return done(broadQuantity(t, { parseQuantity, parseSpec, singular }));
+  return done(mechQuantity(t) ?? broadQuantity(t, { parseQuantity, parseSpec, singular }));
 }
 
 /** „… for each <Filter>“: Menge, mit der die Zahl der Effekte multipliziert wird. */
@@ -149,7 +150,7 @@ export function rewriteEqualTo(sentence) {
     [/^(you|target player|each opponent|each player|that player) (gains?|loses?) life equal to (.+)$/i, mm => [`${mm[1]} ${mm[2]} X life`, mm[3]]],
     [/^(you |target player |that player )?draws? cards equal to (.+)$/i, mm => [`${mm[1] ?? ""}draw X cards`, mm[2]]],
     [/^(you |target player |that player |each opponent )?mills? cards equal to (.+)$/i, mm => [`${mm[1] ?? ""}mill X cards`, mm[2]]],
-    [/^create a number of (.+?) equal to (.+)$/i, mm => [`create X ${mm[1]}`, mm[2]]],
+    [/^(?:you )?create a number of (.+?) equal to (.+)$/i, mm => [`create X ${mm[1]}`, mm[2]]],
     [/^put a number of (.+?) counters on (.+?) equal to (.+)$/i, mm => [`put X ${mm[1]} counters on ${mm[2]}`, mm[3]]],
     [/^put a number of (.+?) counters equal to (.+?) on (.+)$/i, mm => [`put X ${mm[1]} counters on ${mm[3]}`, mm[2]]],
     [/^(.+?) gets? \+x\/\+0 until end of turn, where x is (.+)$/i, mm => [`${mm[1]} gets +X/+0 until end of turn`, mm[2]]]
@@ -172,7 +173,7 @@ const countOf = word => (/^\d+$/.test(word) ? Number(word) : COUNT[word] ?? null
  * Rückgabe: Beschreibung für `evalCondition` in gameLogic.js oder `null` (unbekannt → Satz bleibt unverstanden).
  */
 export function parseCondition(text, parseSpec) {
-  return knownCondition(text, parseSpec) ?? broadCondition(String(text ?? ""), { parseCondition, parseQuantity, parseSpec, singular });
+  return knownCondition(text, parseSpec) ?? mechCondition(String(text ?? "")) ?? broadCondition(String(text ?? ""), { parseCondition, parseQuantity, parseSpec, singular });
 }
 
 function knownCondition(text, parseSpec) {

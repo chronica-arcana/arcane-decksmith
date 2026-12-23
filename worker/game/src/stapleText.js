@@ -4,6 +4,7 @@
  * Alle Funktionen liefern `null`/`false`, wenn sie etwas nicht vollständig verstehen: Dann bleibt die Stelle als offen markiert.
  */
 import { KEYWORDS } from "./cardFacts.js";
+import { addAlt as pushAlt } from "./keywordText.js";
 import { attachQuantity, parseCondition, parseForEach, parseQuantity, unboundX } from "./quantity.js";
 
 const NUMBERS = { a: 1, an: 1, another: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, thirteen: 13 };
@@ -50,7 +51,7 @@ function parsePayment(text, h) {
 }
 
 const addAlt = (result, alt) => {
-  result.altCosts = [...(result.altCosts ?? []), alt];
+  pushAlt(result, alt);
   return true;
 };
 

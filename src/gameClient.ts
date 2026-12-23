@@ -78,7 +78,7 @@ export type GameCard = {
   overload?: { ok: boolean; cost: string } | null;
   altLife?: { ok: boolean; life: number } | null;
   /** Alternative Kosten aus der Hand (Force of Will, Evoke mit Karte, Dash …). */
-  altCosts?: { index: number; label: string; cost: string; ok: boolean; pays: PayRequirement[] }[];
+  altCosts?: { index: number; label: string; cost: string; ok: boolean; pays: PayRequirement[]; targets?: TargetOption[] }[];
   kicker?: { ok: boolean; cost: string; multi?: boolean } | null;
   mutate?: { ok: boolean; cost: string; targets: { id: string; name: string }[] } | null;
   mutated?: number;
@@ -119,6 +119,12 @@ export type GamePlayer = {
   poison: number;
   energy: number;
   experience: number;
+  /** Aktuelles Verlies und Raum. */
+  dungeon?: { name: string; room: string };
+  /** Tempo („Start your engines!“), höchstens 4. */
+  speed?: number;
+  /** Der Ring: Stufe und Ringträger. */
+  ring?: { level: number; bearer: string | null };
   eliminated: string | null;
   mulligans: number;
   kept: boolean;
@@ -190,6 +196,7 @@ export type GameView = {
   /** Ein Kartentext, den das Spiel nicht umsetzen kann: Nur dieser Spieler darf jetzt von Hand eingreifen. */
   manual: { userId: string; text: string; source: string; hints?: { label: string; action?: GameAction; repeat?: number }[]; cardId?: string | null; imageUri?: string | null } | null;
   monarch?: string | null;
+  initiative?: string | null;
   winner: string | null;
   startedAt: number;
   endedAt: number | null;

@@ -194,9 +194,9 @@ export function damageSentence(sentence, specs, h) {
     [text, xRef] = [m[1], q];
   }
   // Frei aufgeteilt: je Schadenspunkt ein Ziel; dasselbe Ziel darf mehrere Punkte bekommen
-  if ((m = text.match(/^(?:~|it) deals (\d+) damage divided as you choose among (any number of|one or two|one, two, or three|up to (?:two|three|four|five|six|seven|eight|nine|ten)) (target .+|targets)$/)) || (m = text.match(/^distribute (\w+) \+1\/\+1 counters among (any number of|one or two|one, two, or three|up to (?:two|three|four|five|six|seven|eight|nine|ten)) (target .+)$/))) {
+  if ((m = text.match(/^(?:~|it) deals (\d+) damage divided as you choose among (any number of|one or two|one, two, or three|up to (?:two|three|four|five|six|seven|eight|nine|ten)) (target .+|targets)$/)) || (m = text.replace(/^you may (?=distribute)/, "").match(/^distribute (\w+) (?:\+1\/\+1|-1\/-1) counters among (any number of|one or two|one, two, or three|up to (?:two|three|four|five|six|seven|eight|nine|ten)) ((?:other )?target .+)$/))) {
     const n = numberOf(m[1]);
-    const damage = !text.startsWith("distribute");
+    const damage = !/^(?:you may )?distribute/.test(text);
     const most = m[2] === "any number of" ? Infinity : m[2] === "one or two" ? 2 : m[2] === "one, two, or three" ? 3 : numberOf(m[2].slice(6));
     if (!n || n > 10 || xRef) return fail();
     const noun = m[3] === "targets" ? "any target" : h.singularTargets(m[3]);
@@ -205,7 +205,7 @@ export function damageSentence(sentence, specs, h) {
       const t = specs.length - 1;
       specs[t] = { ...specs[t], share: mark, ...(most < n ? { shareMost: most } : {}) };
     }
-    return [{ type: "share", act: damage ? "damage" : "counters", ts: specs.slice(mark).map((_, i) => mark + i) }];
+    return [{ type: "share", act: damage ? "damage" : "counters", ...(/-1\/-1 counters/.test(text) ? { kind: "-1/-1" } : {}), ts: specs.slice(mark).map((_, i) => mark + i) }];
   }
   // „deals N damage to A and M damage to B“, „deals N damage to each opponent and each creature they control“
   if ((m = text.match(/^(~|it|(?:another )?target creature you control|that creature) deals? (.+)$/))) {
