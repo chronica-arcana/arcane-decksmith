@@ -5086,7 +5086,7 @@ function runEffect(game, rawEffect, ctx, rest) {
           names.push(nameOf(game, cardId));
           ctx.milledIds = [...(ctx.milledIds ?? []), cardId];
         }
-        addLog(game, `${player.name} mahlt: ${names.join(", ") || "–"} (${name}).`);
+        addLog(game, `${player.name} millt: ${names.join(", ") || "–"} (${name}).`);
       }
       return false;
     case "discard": {
@@ -9204,7 +9204,7 @@ function handleAction(game, userId, action, random, now) {
         player.graveyard.push(id);
         names.push(nameOf(game, id));
       }
-      addLog(game, `${player.name} mahlt ${names.length} Karte${names.length === 1 ? "" : "n"}: ${names.join(", ") || "–"}.`);
+      addLog(game, `${player.name} millt ${names.length} Karte${names.length === 1 ? "" : "n"}: ${names.join(", ") || "–"}.`);
       return ok();
     }
     case "shuffle":

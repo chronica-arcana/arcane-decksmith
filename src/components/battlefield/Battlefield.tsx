@@ -484,7 +484,7 @@ export default function Battlefield({
     if (manualMine) {
       const manual: MenuItem[] = [];
       if (manualAllows.draw) manual.push({ label: "Karte ziehen", onClick: () => act({ type: "draw" }) });
-      if (manualAllows.mill) manual.push({ label: "Oberste Karte mahlen", onClick: () => act({ type: "mill" }) });
+      if (manualAllows.mill) manual.push({ label: "Oberste Karte millen", onClick: () => act({ type: "mill" }) });
       if (manualAllows.shuffle) manual.push({ label: "Bibliothek mischen", onClick: () => act({ type: "shuffle" }) });
       if (manualAllows.tap) manual.push({ label: "Alles enttappen", onClick: () => act({ type: "untapAll" }) });
       if (manualAllows.token) {
@@ -521,7 +521,7 @@ export default function Battlefield({
       items: [
         ...(manualAllows.look ? [{ label: "Oberste 3 ansehen", onClick: () => look(3) }, { label: "Bibliothek durchsuchen", onClick: () => look("all") }] : []),
         ...(manualAllows.shuffle ? [{ label: "Mischen", onClick: () => act({ type: "shuffle" }) }] : []),
-        ...(manualAllows.mill ? [{ label: "Oberste Karte mahlen", onClick: () => act({ type: "mill" }) }] : [])
+        ...(manualAllows.mill ? [{ label: "Oberste Karte millen", onClick: () => act({ type: "mill" }) }] : [])
       ]
     });
   };

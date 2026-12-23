@@ -352,7 +352,7 @@ function parseWho(text, specs) {
 // ---------------------------------------------------------------------------
 const TYPE_WORDS = "(creature|land|artifact|enchantment|planeswalker|instant|sorcery|basic land|card)";
 
-/** Sätze rund um „aufgedeckt/exiliert/gemahlt auf diese Weise“ und ähnliche feste Folgen (Paket L). */
+/** Sätze rund um „aufgedeckt/exiliert/gemillt auf diese Weise“ und ähnliche feste Folgen (Paket L). */
 function parseRevealSentence(s, lower, specs) {
   let m;
   const inner = (text, own = specs) => {
@@ -2105,7 +2105,7 @@ function describeBase(effect) {
       const amount = typeof effect.n === "number" ? Math.abs(effect.n) : effect.n;
       return loss ? `${who} ${effect.who?.k === "you" ? "verlierst" : "verliert"} ${amount} Leben.` : `${who} ${effect.who?.k === "you" ? "erhältst" : "erhält"} ${amount} Leben.`;
     }
-    case "mill": return `${who} mahlt ${effect.n} ${plural(effect.n, "Karte", "Karten")}.`;
+    case "mill": return `${who} millt ${effect.n} ${plural(effect.n, "Karte", "Karten")}.`;
     case "discard": return `${who} wirft ${effect.n} ${plural(effect.n, "Karte", "Karten")} ab.`;
     case "scry": return `Wühlen ${effect.n}.`;
     case "surveil": return `Überwachen ${effect.n}.`;

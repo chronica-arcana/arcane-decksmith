@@ -237,7 +237,7 @@ describe("Satzformen", () => {
     expect(kit.power(bear)).toBe(3);
     expect(kit.me.battlefield.filter(id => kit.def(id).name === "Monster Role")).toHaveLength(1);
   });
-  it("aus den gemahlenen Karten auf die Hand", () => {
+  it("aus den gemillten Karten auf die Hand", () => {
     const kit = spell("Mill three cards, then put a creature card from among them into your hand.");
     const bears = kit.me.library.filter(id => kit.def(id).name === "Bear");
     kit.me.library = [...kit.me.library.filter(id => !bears.includes(id)), ...bears];

@@ -12,7 +12,7 @@ function cardKinds(text) {
   return words.every(word => /^[a-z]+$/.test(word) && !COLORED.test(word)) ? (words.length > 1 && words.includes("permanent") ? null : words.join("|")) : null;
 }
 
-/** Karten aus den gerade gemahlenen: „put a creature card from among them into your hand“. */
+/** Karten aus den gerade gemillten: „put a creature card from among them into your hand“. */
 function fromMilled(text) {
   const m = text.match(new RegExp(`^(you may )?(?:put|return) (up to )?(?:(all|any number of) |${N} )(.*?)cards? (?:from among (?:them|the milled cards|the cards milled this way)|milled this way) (into your hand|to your hand|onto the battlefield|to the battlefield)$`));
   if (!m) return null;

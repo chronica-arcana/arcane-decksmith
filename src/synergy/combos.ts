@@ -28,7 +28,7 @@ export const KNOWN_COMBOS: KnownCombo[] = [
   ...pairs("Food Chain", ["Eternal Scourge", "Misthollow Griffin", "Squee, the Immortal"], "Unendlich Mana für Kreaturen"),
   ...pairs("Worldgorger Dragon", ["Animate Dead", "Necromancy", "Dance of the Dead"], "Unendlich Mana"),
   ...pairs("Helm of Obedience", ["Rest in Peace", "Leyline of the Void"], "Mühlt eine ganze Bibliothek"),
-  ...pairs("Mindcrank", ["Bloodchief Ascension", "Duskmantle Guildmage"], "Unendlich Mühlen und Lebensverlust"),
+  ...pairs("Mindcrank", ["Bloodchief Ascension", "Duskmantle Guildmage"], "Unendlich Millen und Lebensverlust"),
   ...pairs("Chain of Smog", ["Witherbloom Apprentice", "Professor Onyx"], "Unendlicher Lebensentzug"),
   ...pairs("Niv-Mizzet, Parun", ["Curiosity", "Ophidian Eye", "Tandem Lookout"], "Unendlich Schaden (bis die Bibliothek leer ist)"),
   ...pairs("Niv-Mizzet, the Firemind", ["Curiosity", "Ophidian Eye", "Tandem Lookout"], "Unendlich Schaden (bis die Bibliothek leer ist)"),
