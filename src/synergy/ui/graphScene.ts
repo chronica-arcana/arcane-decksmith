@@ -1,15 +1,19 @@
 import ForceGraph3D, { type ForceGraph3DInstance, type LinkObject, type NodeObject } from "3d-force-graph";
-import { BufferAttribute, BufferGeometry, Line, LineDashedMaterial, Vector3, type Object3D, type PerspectiveCamera } from "three";
+import { Vector3, type Object3D, type PerspectiveCamera } from "three";
+import { Line2 } from "three/examples/jsm/lines/Line2.js";
+import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
+import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import type { Connectivity } from "../graph";
 import type { SynergyEdge, SynergyGraph, SynergyNode } from "../types";
-import { ROLE_COLORS, type Display, type ViewState } from "../view";
+import { ROLE_COLORS, type Display, type EdgeDisplay, type ViewState } from "../view";
 import { CardSprite } from "./cardSprite";
 import { pickCard, TouchGestures, type CardArea } from "./touch";
 import { TrailSystem } from "./trails";
 
 /** Eigene Hüllen um Knoten/Kanten: Die Bibliothek schreibt Positionen hinein, die Engine-Daten bleiben unberührt. */
 type SceneNode = NodeObject & { id: string; data: SynergyNode; fx?: number; fy?: number; fz?: number };
-type SceneLink = LinkObject<SceneNode> & { id: string; data: SynergyEdge };
+/** `__lineObj` hinterlegt die Bibliothek: das gezeichnete Objekt der Kante. */
+type SceneLink = LinkObject<SceneNode> & { id: string; data: SynergyEdge; __lineObj?: Object3D };
 
 export interface SceneCallbacks {
   onHover: (id: string | null) => void;
@@ -60,6 +64,11 @@ const HAND_RADIUS_X = 50;
 const HAND_RADIUS_Y = 30;
 const EDGE_RGB = { synergy: "74, 222, 128", loop: "255, 214, 92", conflict: "255, 84, 84" } as const;
 const EDGE_ALPHA = { hidden: 0, dimmed: 0.04, normal: 0.34, highlighted: 0.9 } as const;
+/** Auf dem Handy ist die Wolke klein und das Display hell umleuchtet: Linien im Ruhezustand kräftiger. */
+const EDGE_ALPHA_COARSE = { hidden: 0, dimmed: 0.07, normal: 0.68, highlighted: 0.95 } as const;
+/** Mindestbreite der Linien in CSS-Pixeln. Einfache GL-Linien sind immer genau einen Gerätepixel breit – am Handy ein Drittel davon. */
+const EDGE_PIXELS = { fine: { normal: 1, highlighted: 1.5 }, coarse: { normal: 1.7, highlighted: 2.4 } } as const;
+const TUBE = 1; // Grundbreite aller Röhren; die sichtbare Breite setzt `sizeLinks` je Bild
 
 const ease = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
 
@@ -98,6 +107,9 @@ export class GraphScene {
     this.callbacks.onMenu(this.hovered, keyboard ? box.left + box.width / 2 : event.clientX, keyboard ? box.top + box.height / 2 : event.clientY);
   };
 
+  /** Handy/Tablet: Bedienung mit dem Finger */
+  private readonly coarse = Boolean(window.matchMedia?.("(pointer: coarse)").matches);
+
   constructor(private readonly container: HTMLElement, private readonly callbacks: SceneCallbacks) {
     this.graph = new ForceGraph3D(container, { controlType: "orbit", rendererConfig: { antialias: true, alpha: true } }) as unknown as ForceGraph3DInstance<SceneNode, SceneLink>;
     this.graph
@@ -112,7 +124,7 @@ export class GraphScene {
       .linkVisibility((link: SceneLink) => (this.input?.display.edges.get(link.id) ?? "hidden") !== "hidden")
       .linkOpacity(0.99) // unter 1 schreiben Kanten keine Tiefe: Karten liegen immer sauber darüber
       .linkResolution(5)
-      .linkWidth((link: SceneLink) => (link.data.kind === "loop" ? 1.5 : link.data.weight >= 1.25 ? 0.16 + link.data.weight * 0.16 : 0))
+      .linkWidth((link: SceneLink) => (link.data.kind === "conflict" ? 0 : TUBE))
       .linkColor((link: SceneLink) => this.linkColor(link))
       .linkDirectionalParticles((link: SceneLink) => (link.data.kind === "loop" && !this.reducedMotion ? 4 : 0))
       .linkDirectionalParticleWidth(1.8)
@@ -122,12 +134,8 @@ export class GraphScene {
       .linkThreeObject(((link: SceneLink) => (link.data.kind === "conflict" ? dashedLine() : false)) as unknown as (link: SceneLink) => Object3D)
       .linkPositionUpdate((object, { start, end }, link) => {
         if (link.data.kind !== "conflict") return false;
-        const line = object as Line<BufferGeometry, LineDashedMaterial>;
-        const position = line.geometry.getAttribute("position") as BufferAttribute;
-        position.setXYZ(0, start.x, start.y, start.z);
-        position.setXYZ(1, end.x, end.y, end.z);
-        position.needsUpdate = true;
-        line.geometry.computeBoundingSphere();
+        const line = object as unknown as Line2;
+        line.geometry.setPositions([start.x, start.y, start.z, end.x, end.y, end.z]);
         line.computeLineDistances();
         return true;
       })
@@ -199,7 +207,7 @@ export class GraphScene {
       mode: touch => this.setTouchMode(touch)
     });
     // Schon vor der ersten Berührung umstellen, sonst zöge sie noch eine Karte
-    if (window.matchMedia?.("(pointer: coarse)").matches) this.graph.enableNodeDrag(false);
+    if (this.coarse) this.graph.enableNodeDrag(false);
     container.addEventListener("contextmenu", this.onContextMenu);
     this.resizeObserver = new ResizeObserver(() => this.graph.width(container.clientWidth).height(container.clientHeight));
     this.resizeObserver.observe(container);
@@ -224,11 +232,6 @@ export class GraphScene {
       .nodeVisibility(this.graph.nodeVisibility())
       .linkVisibility(this.graph.linkVisibility())
       .linkColor(this.graph.linkColor());
-    for (const link of this.links) {
-      // Gestrichelte Konfliktlinien sind eigene Objekte; `__lineObj` hinterlegt die Bibliothek an der Kante
-      const line = (link as SceneLink & { __lineObj?: Line<BufferGeometry, LineDashedMaterial> }).__lineObj;
-      if (link.data.kind === "conflict" && line?.material) line.material.opacity = Math.min(1, EDGE_ALPHA[input.display.edges.get(link.id) ?? "hidden"] * 2.2);
-    }
     // Neu eingeblendete Karten und Linien legt die Bibliothek neu an, positioniert sie aber nur, solange die Engine
     // rechnet. In einer zur Ruhe gekommenen Wolke blieben sie sonst unsichtbar im Mittelpunkt liegen.
     const visible = JSON.stringify([input.display.nodes, input.display.edges].map(states => [...states].filter(([, state]) => state !== "hidden").map(([id]) => id)));
@@ -370,12 +373,43 @@ export class GraphScene {
     return sprite;
   }
 
+  private get edgeAlpha() {
+    return this.coarse ? EDGE_ALPHA_COARSE : EDGE_ALPHA;
+  }
+
+  private edgePixels(display: EdgeDisplay): number {
+    return EDGE_PIXELS[this.coarse ? "coarse" : "fine"][display === "highlighted" ? "highlighted" : "normal"];
+  }
+
+  /** Hält jede Linie unabhängig vom Zoom mindestens `EDGE_PIXELS` breit; aus der Nähe wachsen starke Verbindungen mit. */
+  private sizeLinks() {
+    const camera = this.graph.camera() as PerspectiveCamera;
+    const unitsPerPixel = (2 * Math.tan((camera.fov * Math.PI) / 360)) / Math.max(1, this.container.clientHeight);
+    for (const link of this.links) {
+      const line = link.__lineObj;
+      const display = this.input?.display.edges.get(link.id) ?? "hidden";
+      if (!line || display === "hidden") continue;
+      if (link.data.kind === "conflict") {
+        // Gestrichelte Linien rechnen selbst in CSS-Pixeln
+        const { material } = line as unknown as Line2;
+        material.opacity = Math.min(1, this.edgeAlpha[display] * 2.2);
+        material.linewidth = this.edgePixels(display);
+        continue;
+      }
+      const { source, target } = link as { source: SceneNode; target: SceneNode };
+      const middle = this.middle.set(((source.x ?? 0) + (target.x ?? 0)) / 2, ((source.y ?? 0) + (target.y ?? 0)) / 2, ((source.z ?? 0) + (target.z ?? 0)) / 2);
+      const natural = link.data.kind === "loop" ? 1.5 : link.data.weight >= 1.25 ? 0.16 + link.data.weight * 0.16 : 0;
+      line.scale.x = line.scale.y = Math.max(natural, camera.position.distanceTo(middle) * unitsPerPixel * this.edgePixels(display)) / TUBE;
+    }
+  }
+  private readonly middle = new Vector3();
+
   private linkColor(link: SceneLink): string {
     const display = this.input?.display.edges.get(link.id) ?? "hidden";
     // Bei sehr vielen Kanten treten schwache zurück, sonst verdeckt ein grünes Knäuel die Karten
     const crowded = display === "normal" ? Math.min(1, Math.sqrt(260 / Math.max(1, this.links.length))) : 1;
     const strength = link.data.kind === "loop" ? 1.8 : (0.3 + link.data.weight * 0.28) * (link.data.kind === "synergy" ? crowded : 1);
-    return `rgba(${EDGE_RGB[link.data.kind]}, ${Math.min(1, EDGE_ALPHA[display] * strength).toFixed(3)})`;
+    return `rgba(${EDGE_RGB[link.data.kind]}, ${Math.min(1, this.edgeAlpha[display] * strength).toFixed(3)})`;
   }
 
   private readonly degrees = new Map<string, number>();
@@ -514,6 +548,7 @@ export class GraphScene {
     });
     this.followPivot(now, Math.min(100, now - this.lastTick));
     this.lastTick = now;
+    this.sizeLinks();
     if (this.reducedMotion) return;
     const visible = [...this.nodes.values()].filter(node => {
       const display = this.input?.display.nodes.get(node.id);
@@ -544,8 +579,9 @@ function randomPoint(radius: number) {
   return { x: Math.cos(theta) * flat * radius, y: Math.sin(theta) * flat * radius, z: z * radius };
 }
 
-function dashedLine(): Line {
-  const geometry = new BufferGeometry();
-  geometry.setAttribute("position", new BufferAttribute(new Float32Array(6), 3));
-  return new Line(geometry, new LineDashedMaterial({ color: "#ff5454", dashSize: 3, gapSize: 2.4, transparent: true, depthWrite: false }));
+function dashedLine(): Line2 {
+  const line = new Line2(new LineGeometry(), new LineMaterial({ color: "#ff5454", linewidth: 1, dashed: true, dashSize: 3, gapSize: 2.4, transparent: true, depthWrite: false }));
+  line.geometry.setPositions([0, 0, 0, 0, 0, 0]);
+  line.raycast = () => undefined; // nie Ziel von Hover/Klick
+  return line;
 }
