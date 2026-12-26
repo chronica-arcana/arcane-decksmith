@@ -3,6 +3,7 @@ import { useDialogA11y } from "../../components/useDialogA11y";
 import { edgesOf, type Connectivity } from "../graph";
 import type { SynergyGraph, SynergyNode } from "../types";
 import { ROLE_COLORS, ROLE_LABELS } from "../view";
+import type { MenuItem } from "./ContextMenu";
 
 const EUR = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
 const CONNECTIVITY_TEXT: Partial<Record<Connectivity, string>> = {
@@ -38,6 +39,29 @@ export function CardTooltip({ graph, node, connectivity, x, y }: { graph: Synerg
       </ul>
       {edges.length > 5 && <p className="synergy-note">+ {edges.length - 5} weitere (Rechtsklick → Details)</p>}
     </div>
+  );
+}
+
+/** Angetippte Karte am unteren Rand: der stärkste Grund und alle Aktionen als Knöpfe. */
+export function CardSheet({ graph, node, connectivity, actions, onClose }: { graph: SynergyGraph; node: SynergyNode; connectivity: Connectivity; actions: Extract<MenuItem, { type: "action" }>[]; onClose: () => void }) {
+  const edges = edgesOf(graph, node.id);
+  return (
+    <section className="synergy-sheet" aria-label={`Ausgewählt: ${node.name}`}>
+      <button type="button" className="synergy-close" onClick={onClose} aria-label="Auswahl aufheben">×</button>
+      <div className="synergy-sheet-card">
+        {node.imageUrl && <img src={node.imageUrl} alt="" />}
+        <div>
+          <Header node={node} connectivity={connectivity} />
+          <ul>
+            {edges.slice(0, 1).map(edge => <li key={edge.id} className={`edge-${edge.kind}`}>{edge.reasons[0].text}</li>)}
+          </ul>
+          {edges.length > 1 && <p className="synergy-note">+ {edges.length - 1} weitere unter Details</p>}
+        </div>
+      </div>
+      <div className="synergy-sheet-actions">
+        {actions.map(item => <button key={item.label} type="button" className={item.danger ? "danger-item" : ""} aria-pressed={item.checked} disabled={item.disabled} onClick={item.run}>{item.label}</button>)}
+      </div>
+    </section>
   );
 }
 

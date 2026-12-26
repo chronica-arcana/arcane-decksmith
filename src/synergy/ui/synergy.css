@@ -1,5 +1,5 @@
 .synergy-window { position: fixed; inset: 0; overflow: hidden; background: var(--bg-deep); color: var(--text); }
-.synergy-canvas { position: absolute; inset: 0; outline: none; touch-action: none; }
+.synergy-canvas { position: absolute; inset: 0; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .synergy-canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--arcane); }
 .synergy-message { position: absolute; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center; pointer-events: none; }
 
@@ -99,12 +99,70 @@
 .synergy-picker .owned { color: #7ddf9d; }
 .synergy-picker .missing { color: #f0a5fa; }
 
+/* Bedienung mit dem Finger: Leiste und Blätter am unteren Rand, große Knöpfe */
+.synergy-window.touch { --bar: calc(66px + env(safe-area-inset-bottom)); overscroll-behavior: none; }
+.touch .synergy-canvas { bottom: var(--bar); }
+.synergy-toolbar { position: absolute; z-index: 6; left: 0; right: 0; bottom: 0; display: flex; gap: 8px; padding: 9px max(12px, env(safe-area-inset-right)) calc(9px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); border-top: 1px solid var(--border); background: var(--bg-panel-solid); }
+.synergy-toolbar button { min-width: 46px; min-height: 48px; padding: 0 12px; border: 1px solid var(--border); border-radius: 11px; background: var(--bg-soft); color: var(--text); font-size: 0.92rem; font-weight: 600; white-space: nowrap; touch-action: manipulation; }
+.synergy-toolbar button:disabled { opacity: 0.4; }
+.synergy-toolbar .add { flex: 1; border-color: #d946ef; }
+.synergy-toolbar .sim { margin-left: auto; border-color: #d946ef; background: rgba(217, 70, 239, 0.16); color: #fbd5ff; }
+.synergy-toolbar .sim[aria-pressed="true"] { background: #a21caf; color: #fff; }
+
+.synergy-sheet { position: absolute; z-index: 7; left: 50%; bottom: calc(var(--bar) + 8px); transform: translateX(-50%); box-sizing: border-box; width: min(520px, calc(100% - 16px)); max-height: 46%; overflow: auto; padding: 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-panel-solid); box-shadow: var(--shadow-deep); font-size: 0.82rem; }
+.synergy-sheet .synergy-close { background: none; }
+.synergy-sheet-card { display: flex; gap: 12px; }
+.synergy-sheet-card > div { flex: 1; min-width: 0; }
+.synergy-sheet-card img { width: 72px; height: 100px; flex: none; border-radius: 5px; }
+.synergy-sheet h3 { margin: 0 40px 0 0; font-size: 1rem; }
+.synergy-sheet ul { margin: 0; padding: 0; list-style: none; }
+.synergy-sheet li { margin: 5px 0; padding-left: 9px; border-left: 3px solid #4ade80; }
+.synergy-sheet .synergy-note { margin: 4px 0 0; }
+.synergy-sheet-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.synergy-sheet-actions button { flex: 1 1 auto; min-height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-soft); color: var(--text); font-weight: 600; touch-action: manipulation; }
+.synergy-sheet-actions button[aria-pressed="true"] { border-color: var(--arcane); color: var(--arcane-bright); }
+.synergy-sheet-actions .danger-item { border-color: #ff9c9c66; color: #ff9c9c; }
+
+.synergy-sheet-backdrop { position: fixed; inset: 0; z-index: 19; background: rgba(3, 6, 12, 0.6); }
+.synergy-menu.sheet { left: 0; right: 0; bottom: 0; box-sizing: border-box; width: auto; max-width: 560px; max-height: 78%; margin: 0 auto; padding: 8px 10px calc(12px + env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0; overscroll-behavior: contain; }
+.synergy-menu.sheet button { align-items: center; min-height: 46px; font-size: 1rem; touch-action: manipulation; }
+
+.touch .synergy-hud { top: calc(10px + env(safe-area-inset-top)); left: 10px; gap: 8px; }
+.touch.simulating .synergy-hud { top: calc(66px + env(safe-area-inset-top)); }
+.touch .synergy-hud-item { min-width: 76px; padding: 6px 10px; }
+.touch .synergy-hud-item > strong { font-size: 1.7rem; }
+.touch .synergy-popover { position: fixed; top: calc(80px + env(safe-area-inset-top)); left: 10px; right: 10px; box-sizing: border-box; width: auto; max-width: 480px; max-height: 60%; }
+.touch.simulating .synergy-popover { top: calc(136px + env(safe-area-inset-top)); }
+.touch .synergy-banner { box-sizing: border-box; width: max-content; max-width: 100%; padding: calc(6px + env(safe-area-inset-top)) 18px 7px; font-size: 1rem; }
+.touch .synergy-filter { top: calc(80px + env(safe-area-inset-top)); left: 10px; max-width: calc(100% - 20px); }
+.touch.simulating .synergy-filter { top: calc(136px + env(safe-area-inset-top)); }
+.touch .synergy-filter button { min-height: 40px; }
+.touch .synergy-hand { bottom: calc(var(--bar) + 8px); box-sizing: border-box; max-width: calc(100% - 20px); }
+.touch .synergy-legend { bottom: calc(var(--bar) + 8px); left: 10px; }
+.touch .synergy-incomplete { right: 10px; bottom: calc(var(--bar) + 8px); left: 10px; max-width: none; }
+.touch .synergy-close { width: 44px; height: 44px; top: 4px; right: 4px; }
+.touch .synergy-details { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+.touch .synergy-details li button { min-height: 36px; }
+.touch .synergy-backdrop { padding: 8px; }
+.touch .synergy-dialog { padding: 16px; max-height: calc(100dvh - 16px); }
+/* Unter 16px zoomt iOS beim Antippen in das Feld hinein */
+.touch .synergy-dialog textarea, .touch .synergy-picker input { font-size: 16px; }
+.touch .synergy-dialog-actions button { min-height: 44px; }
+
 @media (max-width: 720px) {
-  .synergy-hud { top: 74px; }
-  .synergy-hud h1 { display: none; }
-  .synergy-filter { top: 170px; }
-  .synergy-sim-button { top: auto; right: 12px; bottom: 12px; }
-  .synergy-import-button { top: auto; right: auto; left: 12px; bottom: 12px; }
-  .synergy-hand { bottom: 70px; }
-  .synergy-legend { bottom: 70px; left: 12px; }
+  .touch .synergy-hud h1 { max-width: none; flex: 1; min-width: 0; }
+}
+@media (max-width: 420px) {
+  .synergy-toolbar button { padding: 0 10px; font-size: 0.86rem; }
+}
+@media (max-height: 480px) {
+  .touch.simulating .synergy-banner { right: 0; left: auto; transform: none; border-radius: 0 0 0 14px; }
+  .touch.simulating .synergy-hud { top: 10px; }
+  .touch.simulating .synergy-popover, .touch.simulating .synergy-filter { top: 80px; }
+  .touch .synergy-hand { right: 10px; left: auto; transform: none; }
+  .touch .synergy-hand span { display: none; }
+  .synergy-sheet { left: auto; right: 8px; transform: none; width: min(440px, 62%); max-height: calc(100% - var(--bar) - 56px); }
+  .synergy-sheet ul, .synergy-sheet .synergy-note { display: none; }
+  .synergy-sheet-card img { width: 46px; height: 64px; }
+  .synergy-sheet-actions button { min-height: 42px; padding: 0 9px; }
 }
