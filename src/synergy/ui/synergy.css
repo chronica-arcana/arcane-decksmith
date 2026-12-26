@@ -36,8 +36,9 @@
 .synergy-sim-button { position: absolute; z-index: 6; top: 16px; right: 16px; padding: 12px 20px; border: 1px solid #d946ef; border-radius: 12px; background: rgba(217, 70, 239, 0.16); color: #fbd5ff; font-weight: 700; cursor: pointer; }
 .synergy-sim-button:hover { background: rgba(217, 70, 239, 0.3); }
 .synergy-sim-button[aria-pressed="true"] { background: #a21caf; color: #fff; }
-.synergy-import-button { position: absolute; z-index: 6; top: 70px; right: 16px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 10px; background: rgba(9, 15, 26, 0.7); color: var(--text-soft); cursor: pointer; }
-.synergy-import-button:hover { color: var(--text); background: var(--bg-hover); }
+.synergy-side-buttons { position: absolute; z-index: 6; top: 70px; right: 16px; display: grid; justify-items: end; gap: 8px; }
+.synergy-side-buttons button { padding: 8px 14px; border: 1px solid var(--border); border-radius: 10px; background: rgba(9, 15, 26, 0.7); color: var(--text-soft); cursor: pointer; }
+.synergy-side-buttons button:hover { color: var(--text); background: var(--bg-hover); }
 .synergy-file { display: block; margin: 10px 0; font-size: 0.86rem; }
 .synergy-dialog > ul { margin: 0; padding-left: 20px; font-size: 0.86rem; }
 
@@ -82,12 +83,19 @@
 .synergy-dialog { position: relative; width: min(620px, 100%); max-height: calc(100vh - 32px); overflow: auto; padding: 22px; border: 1px solid var(--border); border-radius: 15px; background: var(--bg-panel-solid); outline: none; }
 .synergy-dialog h2 { margin: 0 44px 10px 0; font-size: 1.2rem; }
 .synergy-dialog textarea { width: 100%; resize: vertical; font-family: ui-monospace, monospace; font-size: 0.82rem; }
-.synergy-dialog textarea, .synergy-picker input { box-sizing: border-box; padding: 11px 13px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-deep); color: var(--text); color-scheme: dark; }
+.synergy-dialog textarea, .synergy-picker input, .synergy-sims-save input { box-sizing: border-box; padding: 11px 13px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-deep); color: var(--text); color-scheme: dark; }
 .synergy-tabs { display: flex; gap: 6px; margin: 12px 0 8px; }
 .synergy-tabs button { padding: 7px 14px; border: 1px solid var(--border); border-radius: 8px; background: none; color: var(--text-soft); cursor: pointer; }
 .synergy-tabs button[aria-pressed="true"] { border-color: var(--arcane); background: var(--bg-hover); color: var(--text); }
 .synergy-dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .synergy-dialog-actions > span { flex: 1; }
+.synergy-sims-save label { font-size: 0.8rem; color: var(--text-soft); }
+.synergy-sims-save > div { display: flex; gap: 8px; margin: 5px 0 14px; }
+.synergy-sims-save input { flex: 1; min-width: 0; }
+.synergy-dialog > .synergy-sims { display: grid; gap: 6px; padding: 0; list-style: none; }
+.synergy-sims li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 11px; border-radius: 9px; background: var(--bg-soft); }
+.synergy-sims li > div { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.synergy-sims small { display: block; margin-top: 2px; color: var(--muted); }
 .synergy-picker input { width: 100%; }
 .synergy-picker ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; }
 .synergy-picker li button { display: flex; gap: 11px; width: 100%; padding: 7px; border: 1px solid transparent; border-radius: 9px; background: var(--bg-soft); color: var(--text); text-align: left; cursor: pointer; }
@@ -146,8 +154,8 @@
 .touch .synergy-backdrop { padding: 8px; }
 .touch .synergy-dialog { padding: 16px; max-height: calc(100dvh - 16px); }
 /* Unter 16px zoomt iOS beim Antippen in das Feld hinein */
-.touch .synergy-dialog textarea, .touch .synergy-picker input { font-size: 16px; }
-.touch .synergy-dialog-actions button { min-height: 44px; }
+.touch .synergy-dialog textarea, .touch .synergy-picker input, .touch .synergy-sims-save input { font-size: 16px; }
+.touch .synergy-dialog-actions button, .touch .synergy-sims-save button, .touch .synergy-sims button { min-height: 44px; }
 
 @media (max-width: 720px) {
   .touch .synergy-hud h1 { max-width: none; flex: 1; min-width: 0; }

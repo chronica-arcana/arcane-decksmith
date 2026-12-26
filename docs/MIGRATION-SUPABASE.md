@@ -179,6 +179,10 @@ Die App hat **keine Selbstregistrierung, keinen Demo-Modus und kein „Passwort 
 - **Konto sperren oder löschen:** `⋯ → Ban user` bzw. `Delete user` (löscht auch alle Daten des Nutzers).
 - **Registrierung über die API verhindern:** *Sign In / Providers → „Allow new users to sign up“* ausschalten (siehe Schritt 4).
 
+## Simulationsstände der 3D-Ansicht
+
+Damit sich Simulationsstände speichern lassen, einmalig im **SQL Editor** den Inhalt von `supabase/migrations/20261226000000_simulations.sql` einfügen und **Run** klicken. Ohne diesen Schritt läuft alles andere weiter, nur das Speichern meldet, dass die Einrichtung fehlt.
+
 ## Betrieb: Keep-alive gegen die Pause im Gratis-Tarif
 
 Supabase pausiert Gratis-Projekte nach etwa einer Woche ohne Aktivität. Der Workflow `.github/workflows/keepalive.yml` verhindert das: Er fragt täglich um 05:17 UTC die Datenbank an (Funktion `public.ping()`) und prüft, ob die Vercel-Seite antwortet. Schlägt ein Aufruf fehl, schickt GitHub eine E-Mail zum fehlgeschlagenen Lauf.

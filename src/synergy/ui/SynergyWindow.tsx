@@ -8,7 +8,8 @@ import { canAddCopy, ownedNames, synergyCardsFromDeck } from "../deckInput";
 import { buildSynergyGraph, connectivityOf } from "../graph";
 import { drawHand } from "../hand";
 import { scoreGraph } from "../score";
-import { applyChanges, diffChanges, hasChanges, INITIAL_SIM, simReducer } from "../simulation";
+import { restoreSim, toSavedChanges, type SavedSim } from "../savedSims";
+import { applyChanges, diffChanges, hasChanges, INITIAL_SIM, simReducer, type SimChanges } from "../simulation";
 import type { SynergyCard } from "../types";
 import { useCompletePool, useGameChangers } from "../useDeckBracket";
 import { activeFilters, clearFilters, computeDisplay, FILTERS, INITIAL_VIEW, keyCardIds, ROLE_COLORS, ROLE_LABELS, selectFilter, type GraphFilter, type ViewState } from "../view";
@@ -19,6 +20,7 @@ import ExportDialog from "./ExportDialog";
 import GraphCanvas, { type GraphCanvasHandle } from "./GraphCanvas";
 import { BracketBadge, ScoreDisplay } from "./Hud";
 import ImportDialog from "./ImportDialog";
+import SimsDialog from "./SimsDialog";
 import { useTouchLayout } from "./touch";
 import "./synergy.css";
 
@@ -59,10 +61,10 @@ export default function SynergyWindow({ uid, deckId }: { uid: string; deckId: st
 
   if (error) return <div className="synergy-window"><div className="synergy-message" role="alert"><h2>Synergie-Ansicht</h2><p>{error}</p></div></div>;
   if (!deck || !collection) return <div className="synergy-window"><div className="synergy-message"><p>Deck wird geladen…</p></div></div>;
-  return <SynergyView deck={deck} collection={collection} />;
+  return <SynergyView uid={uid} deck={deck} collection={collection} />;
 }
 
-export function SynergyView({ deck, collection }: { deck: DeckRecord; collection: CardRecord[] }) {
+export function SynergyView({ uid, deck, collection }: { uid: string; deck: DeckRecord; collection: CardRecord[] }) {
   const [sim, dispatch] = useReducer(simReducer, INITIAL_SIM);
   const [view, setView] = useState<ViewState>(INITIAL_VIEW);
   const [selected, setSelected] = useState<string | null>(null);
@@ -70,7 +72,10 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
   const [menu, setMenu] = useState<{ id: string | null; x: number; y: number } | null>(null);
   const [details, setDetails] = useState<string | null>(null);
   const [picker, setPicker] = useState<{ replace: string | null } | null>(null);
-  const [exporting, setExporting] = useState(false);
+  const [exporting, setExporting] = useState<"stay" | "leave" | null>(null);
+  const [simsOpen, setSimsOpen] = useState<"stay" | "leave" | null>(null);
+  /** Zuletzt gespeicherter oder geladener Stand; stimmt `changes` mit der Simulation überein, ist nichts offen. */
+  const [saved, setSaved] = useState<{ name: string; changes: SimChanges | null } | null>(null);
   const [importing, setImporting] = useState(false);
   const canvas = useRef<GraphCanvasHandle>(null);
   const pointer = useRef({ x: 0, y: 0 });
@@ -95,6 +100,7 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
   const keyCards = useMemo(() => keyCardIds(graph), [graph]);
   const diff = useMemo(() => diffChanges(base, sim.present), [base, sim.present]);
   const changed = sim.active && hasChanges(diff);
+  const unsaved = changed && saved?.changes !== sim.present;
 
   // Verweise auf inzwischen entfernte Karten ignorieren
   const known = useCallback((id: string | null | undefined) => (id && nodesById.has(id) ? id : null), [nodesById]);
@@ -110,7 +116,7 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
   const resetFilters: MenuItem = { type: "action", label: "Filter zurücksetzen", disabled: restrictions.length === 0 && !selected, run: () => showFilter("all") };
 
   // Strg+Z / Strg+Y in der Simulation, Escape hebt Auswahl und Fokus auf
-  const dialogOpen = Boolean(picker || exporting || importing || details || menu);
+  const dialogOpen = Boolean(picker || exporting || simsOpen || importing || details || menu);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (dialogOpen) return;
@@ -129,11 +135,11 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
 
   // Fenster nicht versehentlich mit offenen Änderungen schließen
   useEffect(() => {
-    if (!changed) return;
+    if (!unsaved) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [changed]);
+  }, [unsaved]);
 
   const resetView = () => {
     setView(INITIAL_VIEW);
@@ -141,9 +147,24 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
     canvas.current?.resetCamera();
   };
 
+  const stopSimulation = () => {
+    setSaved(null);
+    dispatch({ type: "stop" });
+  };
   const leaveSimulation = () => {
-    if (changed) setExporting(true);
-    else dispatch({ type: "stop" });
+    if (unsaved) setExporting("leave");
+    else stopSimulation();
+  };
+  const loadSim = (stored: SavedSim) => {
+    const { changes, skipped } = restoreSim(stored, base, owned, deck.format);
+    const applied = changes.added.length > 0 || Object.keys(changes.removed).length > 0;
+    if (applied) {
+      setSelected(null);
+      setView(clearFilters);
+      dispatch({ type: "import", changes });
+      setSaved({ name: stored.name, changes: skipped.length === 0 ? changes : null });
+    }
+    return { applied, skipped };
   };
 
   const shortcut = (keys: string) => (touch ? "" : ` (${keys})`);
@@ -155,9 +176,10 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
           { type: "action", label: "Karte hinzufügen …", run: () => setPicker({ replace: null }) },
           { type: "action", label: `Rückgängig${shortcut("Strg+Z")}`, disabled: sim.past.length === 0, run: () => dispatch({ type: "undo" }) },
           { type: "action", label: `Wiederholen${shortcut("Strg+Y")}`, disabled: sim.future.length === 0, run: () => dispatch({ type: "redo" }) },
-          { type: "action", label: "Änderungen exportieren …", disabled: !changed, run: () => setExporting(true) }
+          { type: "action", label: "Änderungen exportieren …", disabled: !changed, run: () => setExporting("stay") }
         ] satisfies MenuItem[])
       : ([{ type: "heading", label: "Simulation" }] satisfies MenuItem[])),
+    { type: "action", label: changed ? "Stand speichern oder laden …" : "Gespeicherte Stände …", run: () => setSimsOpen("stay") },
     { type: "action", label: "Export laden …", run: () => setImporting(true) },
     { type: "heading", label: "Ansicht" },
     { type: "action", label: "Ansicht zurücksetzen", run: () => resetView() },
@@ -197,7 +219,7 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
     setPicker(null);
   };
 
-  const tooltipNode = hovered && !menu && !details && !picker && !exporting && !importing ? nodesById.get(hovered.id) : undefined;
+  const tooltipNode = hovered && !menu && !details && !picker && !exporting && !simsOpen && !importing ? nodesById.get(hovered.id) : undefined;
   const sheetId = touch && !dialogOpen ? known(selected) : null;
   const detailNode = details ? nodesById.get(details) : undefined;
   const commanderColors = deck.format === "commander" ? [...new Set(cards.filter(card => card.isCommander).flatMap(card => card.colorIdentity))] : null;
@@ -238,7 +260,12 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
       ) : <button type="button" className="synergy-sim-button" aria-pressed={sim.active} onClick={() => (sim.active ? leaveSimulation() : dispatch({ type: "start" }))}>
         {sim.active ? "Simulation beenden" : "Simulationsmodus"}
       </button>}
-      {!touch && !changed && <button type="button" className="synergy-import-button" onClick={() => setImporting(true)}>Export laden</button>}
+      {!touch && (
+        <div className="synergy-side-buttons">
+          <button type="button" onClick={() => setSimsOpen("stay")}>{changed ? "Stand speichern" : "Gespeicherte Stände"}</button>
+          {!changed && <button type="button" onClick={() => setImporting(true)}>Export laden</button>}
+        </div>
+      )}
 
       {restrictions.length > 0 && (
         <div className="synergy-filter" role="status">
@@ -281,8 +308,26 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
       {exporting && (
         <ExportDialog
           input={{ deckName: deck.name, diff, scoreBefore: original.score.score, scoreAfter: current.score.score, bracketBefore: original.bracket?.label ?? null, bracketAfter: current.bracket?.label ?? null }}
-          onContinue={() => setExporting(false)}
-          onDiscard={() => { setExporting(false); dispatch({ type: "stop" }); }}
+          onSave={() => { setSimsOpen(exporting); setExporting(null); }}
+          onContinue={() => setExporting(null)}
+          onDiscard={() => { setExporting(null); stopSimulation(); }}
+        />
+      )}
+      {simsOpen && (
+        <SimsDialog
+          uid={uid}
+          deckId={deck.id}
+          current={changed ? toSavedChanges(base, sim.present, current.score.score) : null}
+          currentName={saved?.name ?? null}
+          unsaved={unsaved}
+          onSaved={name => {
+            if (simsOpen === "leave") stopSimulation();
+            else setSaved({ name, changes: sim.present });
+            setSimsOpen(null);
+          }}
+          onLoad={loadSim}
+          onDeleted={name => setSaved(last => (last?.name === name ? null : last))}
+          onClose={() => setSimsOpen(null)}
         />
       )}
       {importing && (
