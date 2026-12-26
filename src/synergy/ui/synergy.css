@@ -159,6 +159,8 @@
 
 @media (max-width: 720px) {
   .touch .synergy-hud h1 { max-width: none; flex: 1; min-width: 0; }
+  .synergy-sims li > div { flex-basis: 100%; }
+  .synergy-sims li > button { flex: 1; }
 }
 @media (max-width: 420px) {
   .synergy-toolbar button { padding: 0 10px; font-size: 0.86rem; }
