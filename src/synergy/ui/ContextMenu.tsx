@@ -4,8 +4,10 @@ export type MenuItem =
   | { type: "action"; label: string; run: () => void; checked?: boolean; disabled?: boolean; danger?: boolean }
   | { type: "heading"; label: string };
 
-export default function ContextMenu({ x, y, title, items, onClose }: { x: number; y: number; title: string; items: MenuItem[]; onClose: () => void }) {
+/** Menü am Mauszeiger oder, mit `sheet`, als Blatt am unteren Rand für die Bedienung mit dem Finger. */
+export default function ContextMenu({ x, y, title, items, sheet = false, onClose }: { x: number; y: number; title: string; items: MenuItem[]; sheet?: boolean; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
+  const pressed = useRef(false);
   const [position, setPosition] = useState({ left: x, top: y });
 
   // Am Fensterrand nach innen schieben
@@ -18,7 +20,8 @@ export default function ContextMenu({ x, y, title, items, onClose }: { x: number
 
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
-      if (!ref.current?.contains(event.target as Node)) onClose();
+      // Das Blatt schließt über seinen Hintergrund: Sonst träfe derselbe Tipp noch die Fläche darunter
+      if (!sheet && !ref.current?.contains(event.target as Node)) onClose();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") return onClose();
@@ -34,10 +37,10 @@ export default function ContextMenu({ x, y, title, items, onClose }: { x: number
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [onClose]);
+  }, [onClose, sheet]);
 
-  return (
-    <div ref={ref} className="synergy-menu" role="menu" aria-label={title} style={position} onContextMenu={event => event.preventDefault()}>
+  const menu = (
+    <div ref={ref} className={`synergy-menu${sheet ? " sheet" : ""}`} role="menu" aria-label={title} style={sheet ? undefined : position} onContextMenu={event => event.preventDefault()}>
       <div className="synergy-menu-title">{title}</div>
       {items.map((item, index) =>
         item.type === "heading" ? (
@@ -60,6 +63,19 @@ export default function ContextMenu({ x, y, title, items, onClose }: { x: number
           </button>
         )
       )}
+    </div>
+  );
+  if (!sheet) return menu;
+  return (
+    <div
+      onPointerDownCapture={() => { pressed.current = true; }}
+      onClickCapture={event => {
+        // Nach langem Drücken landet das Loslassen als Klick im gerade geöffneten Blatt (detail 0 = Tastatur)
+        if (!pressed.current && event.detail > 0) event.stopPropagation();
+      }}
+    >
+      <div className="synergy-sheet-backdrop" aria-hidden="true" onClick={onClose} />
+      {menu}
     </div>
   );
 }

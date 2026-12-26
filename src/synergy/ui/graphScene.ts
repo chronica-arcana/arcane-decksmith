@@ -4,6 +4,7 @@ import type { Connectivity } from "../graph";
 import type { SynergyEdge, SynergyGraph, SynergyNode } from "../types";
 import { ROLE_COLORS, type Display, type ViewState } from "../view";
 import { CardSprite } from "./cardSprite";
+import { pickCard, TouchGestures, type CardArea } from "./touch";
 import { TrailSystem } from "./trails";
 
 /** Eigene Hüllen um Knoten/Kanten: Die Bibliothek schreibt Positionen hinein, die Engine-Daten bleiben unberührt. */
@@ -13,7 +14,7 @@ type SceneLink = LinkObject<SceneNode> & { id: string; data: SynergyEdge };
 export interface SceneCallbacks {
   onHover: (id: string | null) => void;
   onSelect: (id: string | null) => void;
-  /** Rechtsklick; `null` steht für die freie Fläche. */
+  /** Rechtsklick oder langes Drücken; `null` steht für die freie Fläche. */
   onMenu: (id: string | null, x: number, y: number) => void;
 }
 
@@ -86,11 +87,12 @@ export class GraphScene {
   private fitTimer = 0;
   private readonly reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
   private readonly resizeObserver: ResizeObserver;
+  private readonly gestures: TouchGestures;
   private readonly onContextMenu = (event: MouseEvent) => {
     event.preventDefault();
     // Rechte Maustaste meldet die Bibliothek selbst (und unterscheidet sie vom Schwenken);
-    // hier bleiben Kontextmenü-Taste, langes Tippen und Strg+Klick
-    if (event.button === 2) return;
+    // hier bleiben Kontextmenü-Taste und Strg+Klick
+    if (event.button === 2 || this.gestures.active) return; // langes Drücken meldet TouchGestures
     const box = this.container.getBoundingClientRect();
     const keyboard = event.clientX === 0 && event.clientY === 0;
     this.callbacks.onMenu(this.hovered, keyboard ? box.left + box.width / 2 : event.clientX, keyboard ? box.top + box.height / 2 : event.clientY);
@@ -130,14 +132,16 @@ export class GraphScene {
         return true;
       })
       .onNodeHover(node => {
+        if (this.gestures.active && node) return; // der Finger „überfährt“ beim Drehen ständig Karten
         this.hovered = node?.id ?? null;
         this.callbacks.onHover(this.hovered);
       })
-      .onNodeClick(node => {
+      .onNodeClick((node, event) => {
+        if (isTouch(event)) return;
         this.focusCard(node.id);
         this.callbacks.onSelect(node.id);
       })
-      .onBackgroundClick(() => this.callbacks.onSelect(null))
+      .onBackgroundClick(event => { if (!isTouch(event)) this.callbacks.onSelect(null); })
       .onNodeRightClick((node, event) => this.callbacks.onMenu(node.id, event.clientX, event.clientY))
       .onBackgroundRightClick(event => this.callbacks.onMenu(null, event.clientX, event.clientY))
       .onNodeDragEnd(node => {
@@ -182,6 +186,20 @@ export class GraphScene {
     this.graph.scene().add(this.trails.points);
     this.graph.renderer().setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
 
+    this.gestures = new TouchGestures(container, {
+      tap: (x, y) => {
+        const id = this.cardAt(x, y);
+        if (id) this.focusCard(id);
+        this.callbacks.onSelect(id);
+      },
+      hold: (x, y) => {
+        navigator.vibrate?.(15);
+        this.callbacks.onMenu(this.cardAt(x, y), x, y);
+      },
+      mode: touch => this.setTouchMode(touch)
+    });
+    // Schon vor der ersten Berührung umstellen, sonst zöge sie noch eine Karte
+    if (window.matchMedia?.("(pointer: coarse)").matches) this.graph.enableNodeDrag(false);
     container.addEventListener("contextmenu", this.onContextMenu);
     this.resizeObserver = new ResizeObserver(() => this.graph.width(container.clientWidth).height(container.clientHeight));
     this.resizeObserver.observe(container);
@@ -281,7 +299,7 @@ export class GraphScene {
     const radius = Math.max(45, radii[Math.floor((radii.length - 1) * 0.92)] ?? 0) + 12;
     const camera = this.graph.camera() as PerspectiveCamera;
     const aspect = this.container.clientWidth / Math.max(1, this.container.clientHeight);
-    const distance = radius / Math.tan((camera.fov * Math.PI) / 360) / Math.min(1, aspect);
+    const distance = radius / Math.tan((camera.fov * Math.PI) / 360) / Math.min(1, aspect * 1.3); // hochkant etwas näher, sonst sind die Karten winzig
     const eye = camera.position.clone().sub(this.controls().target).setLength(distance);
     this.pivot = null;
     this.cameraBusyUntil = performance.now() + RESET_MS;
@@ -298,6 +316,30 @@ export class GraphScene {
     }
   }
 
+  /** Mit dem Finger dreht jede Bewegung die Wolke, auch wenn sie auf einer Karte beginnt; Karten ziehen kann nur die Maus. */
+  private setTouchMode(touch: boolean) {
+    this.graph.enableNodeDrag(!touch);
+    if (!touch) return;
+    this.hovered = null;
+    this.callbacks.onHover(null);
+  }
+
+  /** Karte unter dem Finger (Fensterkoordinaten). */
+  private cardAt(x: number, y: number): string | null {
+    const camera = this.graph.camera() as PerspectiveCamera;
+    const pixels = this.container.clientHeight / (2 * Math.tan((camera.fov * Math.PI) / 360));
+    const areas: CardArea[] = [];
+    for (const node of this.nodes.values()) {
+      const display = this.input?.display.nodes.get(node.id);
+      const at = this.screenPosition(node.id);
+      if (display === "hidden" || !at) continue;
+      const depth = -new Vector3(node.x ?? 0, node.y ?? 0, node.z ?? 0).applyMatrix4(camera.matrixWorldInverse).z;
+      const { scale } = this.spriteFor(node).sprite;
+      areas.push({ id: node.id, ...at, depth, halfWidth: (scale.x / 2) * (pixels / depth), halfHeight: (scale.y / 2) * (pixels / depth), dimmed: display === "dimmed" });
+    }
+    return pickCard(areas, x, y);
+  }
+
   /** Bildschirmposition einer Karte (für Tooltip und Tests). */
   screenPosition(id: string): { x: number; y: number } | null {
     const node = this.nodes.get(id);
@@ -311,6 +353,7 @@ export class GraphScene {
     cancelAnimationFrame(this.frame);
     clearTimeout(this.fitTimer);
     this.resizeObserver.disconnect();
+    this.gestures.destroy();
     this.container.removeEventListener("contextmenu", this.onContextMenu);
     this.trails.dispose();
     for (const sprite of this.sprites.values()) sprite.dispose();
@@ -423,17 +466,18 @@ export class GraphScene {
     const back = new Vector3().setFromMatrixColumn(camera.matrixWorld, 2);
     // Vor die Wolke, damit keine andere Karte die Hand verdeckt
     const center = back.clone().multiplyScalar(this.cloudRadius() + 40);
+    const aspect = this.container.clientWidth / Math.max(1, this.container.clientHeight);
+    const [radiusX, radiusY] = aspect < 1 ? [HAND_RADIUS_Y, HAND_RADIUS_X] : [HAND_RADIUS_X, HAND_RADIUS_Y]; // hochkant steht der Kreis aufrecht
     const now = performance.now();
     this.tweens = ids.map((id, index) => {
       const node = this.nodes.get(id)!;
       const angle = (index / ids.length) * Math.PI * 2;
-      const to = center.clone().addScaledVector(right, Math.sin(angle) * HAND_RADIUS_X).addScaledVector(up, Math.cos(angle) * HAND_RADIUS_Y);
+      const to = center.clone().addScaledVector(right, Math.sin(angle) * radiusX).addScaledVector(up, Math.cos(angle) * radiusY);
       return { node, from: new Vector3(node.x ?? 0, node.y ?? 0, node.z ?? 0), to, start: now + index * 110, duration: this.reducedMotion ? 1 : 1300 };
     });
     for (const { node, from } of this.tweens) Object.assign(node, { fx: from.x, fy: from.y, fz: from.z });
-    const aspect = this.container.clientWidth / Math.max(1, this.container.clientHeight);
     const halfFov = Math.tan(((camera as PerspectiveCamera).fov * Math.PI) / 360);
-    const distance = Math.max(HAND_RADIUS_Y + 25, (HAND_RADIUS_X + 14) / aspect) / halfFov;
+    const distance = Math.max(radiusY + (aspect < 1 ? 42 : 25), (radiusX + 14) / aspect) / halfFov;
     const eye = center.clone().addScaledVector(back, distance);
     this.graph.cameraPosition({ x: eye.x, y: eye.y, z: eye.z }, { x: center.x, y: center.y, z: center.z }, this.reducedMotion ? 0 : 1500);
     this.reheat();
@@ -484,6 +528,8 @@ export class GraphScene {
     })));
   };
 }
+
+const isTouch = (event: MouseEvent) => (event as PointerEvent).pointerType === "touch";
 
 function unpin(node: SceneNode) {
   delete node.fx;

@@ -12,13 +12,14 @@ import { applyChanges, diffChanges, hasChanges, INITIAL_SIM, simReducer } from "
 import type { SynergyCard } from "../types";
 import { useCompletePool, useGameChangers } from "../useDeckBracket";
 import { activeFilters, clearFilters, computeDisplay, FILTERS, INITIAL_VIEW, keyCardIds, ROLE_COLORS, ROLE_LABELS, selectFilter, type GraphFilter, type ViewState } from "../view";
-import { CardDetails, CardTooltip } from "./CardInfo";
+import { CardDetails, CardSheet, CardTooltip } from "./CardInfo";
 import CardPicker from "./CardPicker";
 import ContextMenu, { type MenuItem } from "./ContextMenu";
 import ExportDialog from "./ExportDialog";
 import GraphCanvas, { type GraphCanvasHandle } from "./GraphCanvas";
 import { BracketBadge, ScoreDisplay } from "./Hud";
 import ImportDialog from "./ImportDialog";
+import { useTouchLayout } from "./touch";
 import "./synergy.css";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -73,6 +74,7 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
   const [importing, setImporting] = useState(false);
   const canvas = useRef<GraphCanvasHandle>(null);
   const pointer = useRef({ x: 0, y: 0 });
+  const touch = useTouchLayout();
 
   const { pool, incomplete } = useCompletePool(deck, collection);
   const gameChangers = useGameChangers();
@@ -144,13 +146,15 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
     else dispatch({ type: "stop" });
   };
 
+  const shortcut = (keys: string) => (touch ? "" : ` (${keys})`);
+  const drawStartingHand = () => { setSelected(null); patch({ hand: drawHand(cards), focusId: null }); };
   const canvasItems: MenuItem[] = [
     ...(sim.active
       ? ([
           { type: "heading", label: "Simulation" },
           { type: "action", label: "Karte hinzufügen …", run: () => setPicker({ replace: null }) },
-          { type: "action", label: "Rückgängig (Strg+Z)", disabled: sim.past.length === 0, run: () => dispatch({ type: "undo" }) },
-          { type: "action", label: "Wiederholen (Strg+Y)", disabled: sim.future.length === 0, run: () => dispatch({ type: "redo" }) },
+          { type: "action", label: `Rückgängig${shortcut("Strg+Z")}`, disabled: sim.past.length === 0, run: () => dispatch({ type: "undo" }) },
+          { type: "action", label: `Wiederholen${shortcut("Strg+Y")}`, disabled: sim.future.length === 0, run: () => dispatch({ type: "redo" }) },
           { type: "action", label: "Änderungen exportieren …", disabled: !changed, run: () => setExporting(true) }
         ] satisfies MenuItem[])
       : ([{ type: "heading", label: "Simulation" }] satisfies MenuItem[])),
@@ -163,24 +167,28 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
     ...FILTERS.map(([filter, label]): MenuItem => ({ type: "action", label, checked: view.filter === filter, run: () => showFilter(filter) })),
     resetFilters,
     { type: "heading", label: "Hand-Simulation" },
-    { type: "action", label: "7 Karten ziehen (Starthand)", disabled: cards.length === 0, run: () => { setSelected(null); patch({ hand: drawHand(cards), focusId: null }); } },
+    { type: "action", label: "7 Karten ziehen (Starthand)", disabled: cards.length === 0, run: drawStartingHand },
     { type: "action", label: "Hand zurücksetzen", disabled: !view.hand, run: () => patch({ hand: null }) }
   ];
 
   const menuNode = known(menu?.id);
+  type ActionItem = Extract<MenuItem, { type: "action" }>;
+  const lookItems = (id: string): ActionItem[] => [
+    { type: "action", label: "Heranzoomen", run: () => { setSelected(id); canvas.current?.focusCard(id, true); } },
+    { type: "action", label: "Verbindungen isolieren", checked: view.focusId === id, run: () => patch({ focusId: view.focusId === id ? null : id, hand: null }) },
+    { type: "action", label: "Details & Begründungen", run: () => setDetails(id) }
+  ];
+  const simItems = (id: string): ActionItem[] => sim.active
+    ? [
+        { type: "action", label: "Karte ersetzen …", run: () => setPicker({ replace: id }) },
+        { type: "action", label: "Karte entfernen", danger: true, run: () => dispatch({ type: "remove", id }) }
+      ]
+    : [];
   const nodeItems: MenuItem[] = !menuNode ? [] : [
-    { type: "action", label: "Heranzoomen", run: () => { setSelected(menuNode); canvas.current?.focusCard(menuNode, true); } },
-    { type: "action", label: "Verbindungen isolieren", checked: view.focusId === menuNode, run: () => patch({ focusId: view.focusId === menuNode ? null : menuNode, hand: null }) },
-    { type: "action", label: "Details & Begründungen", run: () => setDetails(menuNode) },
+    ...lookItems(menuNode),
     resetFilters,
     { type: "action", label: "Ansicht zurücksetzen", run: () => resetView() },
-    ...(sim.active
-      ? ([
-          { type: "heading", label: "Simulation" },
-          { type: "action", label: "Karte ersetzen …", run: () => setPicker({ replace: menuNode }) },
-          { type: "action", label: "Karte entfernen", danger: true, run: () => dispatch({ type: "remove", id: menuNode }) }
-        ] satisfies MenuItem[])
-      : [])
+    ...(sim.active ? [{ type: "heading", label: "Simulation" } satisfies MenuItem, ...simItems(menuNode)] : [])
   ];
 
   const pick = (card: SynergyCard) => {
@@ -190,13 +198,14 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
   };
 
   const tooltipNode = hovered && !menu && !details && !picker && !exporting && !importing ? nodesById.get(hovered.id) : undefined;
+  const sheetId = touch && !dialogOpen ? known(selected) : null;
   const detailNode = details ? nodesById.get(details) : undefined;
   const commanderColors = deck.format === "commander" ? [...new Set(cards.filter(card => card.isCommander).flatMap(card => card.colorIdentity))] : null;
   const handCounts = view.hand?.reduce((counts, id) => counts.set(id, (counts.get(id) ?? 0) + 1), new Map<string, number>());
   const handEdges = view.hand ? graph.edges.filter(edge => input.display.edges.get(edge.id) !== "hidden") : [];
 
   return (
-    <div className={`synergy-window${sim.active ? " simulating" : ""}`} onPointerMove={event => { pointer.current = { x: event.clientX, y: event.clientY }; }}>
+    <div className={`synergy-window${sim.active ? " simulating" : ""}${touch ? " touch" : ""}`} onPointerMove={event => { pointer.current = { x: event.clientX, y: event.clientY }; }}>
       <GraphCanvas
         ref={canvas}
         input={input}
@@ -211,12 +220,25 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
         <h1>{deck.name}</h1>
       </header>
 
-      {sim.active && <div className="synergy-banner" role="status">SIMULATIONSMODUS<small>{diff.added.length + diff.removed.length === 0 ? "Rechtsklick: Karten hinzufügen, entfernen, tauschen" : `+${diff.added.reduce((sum, item) => sum + item.count, 0)} / −${diff.removed.reduce((sum, item) => sum + item.count, 0)} Karten`}</small></div>}
+      {sim.active && <div className="synergy-banner" role="status">SIMULATIONSMODUS<small>{diff.added.length + diff.removed.length === 0 ? (touch ? "Karte antippen zum Ersetzen oder Entfernen" : "Rechtsklick: Karten hinzufügen, entfernen, tauschen") : `+${diff.added.reduce((sum, item) => sum + item.count, 0)} / −${diff.removed.reduce((sum, item) => sum + item.count, 0)} Karten`}</small></div>}
 
-      <button type="button" className="synergy-sim-button" aria-pressed={sim.active} onClick={() => (sim.active ? leaveSimulation() : dispatch({ type: "start" }))}>
+      {touch ? (
+        <nav className="synergy-toolbar" aria-label="Bedienung">
+          <button type="button" aria-haspopup="menu" onClick={() => setMenu({ id: null, x: 0, y: 0 })}>☰ Menü</button>
+          {!sim.active && <button type="button" disabled={cards.length === 0} onClick={() => (view.hand ? patch({ hand: null }) : drawStartingHand())}>{view.hand ? "Hand ablegen" : "Hand ziehen"}</button>}
+          {sim.active && (
+            <>
+              <button type="button" className="add" onClick={() => setPicker({ replace: null })}>＋ Karte</button>
+              <button type="button" aria-label="Rückgängig" disabled={sim.past.length === 0} onClick={() => dispatch({ type: "undo" })}>↶</button>
+              <button type="button" aria-label="Wiederholen" disabled={sim.future.length === 0} onClick={() => dispatch({ type: "redo" })}>↷</button>
+            </>
+          )}
+          <button type="button" className="sim" aria-pressed={sim.active} onClick={() => (sim.active ? leaveSimulation() : dispatch({ type: "start" }))}>{sim.active ? "Beenden" : "Simulationsmodus"}</button>
+        </nav>
+      ) : <button type="button" className="synergy-sim-button" aria-pressed={sim.active} onClick={() => (sim.active ? leaveSimulation() : dispatch({ type: "start" }))}>
         {sim.active ? "Simulation beenden" : "Simulationsmodus"}
-      </button>
-      {!changed && <button type="button" className="synergy-import-button" onClick={() => setImporting(true)}>Export laden</button>}
+      </button>}
+      {!touch && !changed && <button type="button" className="synergy-import-button" onClick={() => setImporting(true)}>Export laden</button>}
 
       {restrictions.length > 0 && (
         <div className="synergy-filter" role="status">
@@ -231,7 +253,7 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
         </ul>
       )}
 
-      {handCounts && (
+      {handCounts && !sheetId && (
         <section className="synergy-hand" aria-label="Starthand">
           <b>Starthand · {handEdges.length} {handEdges.length === 1 ? "Verbindung" : "Verbindungen"}</b>
           <span>{[...handCounts].map(([id, count]) => `${count > 1 ? `${count}× ` : ""}${nodesById.get(id)?.name ?? id}`).join(" · ")}</span>
@@ -242,8 +264,9 @@ export function SynergyView({ deck, collection }: { deck: DeckRecord; collection
       {incomplete && <p className="synergy-incomplete" role="status">Zu einigen Karten fehlt der Regeltext; ihre Verbindungen sind unvollständig.</p>}
 
       {tooltipNode && <CardTooltip graph={graph} node={tooltipNode} connectivity={connectivity.get(tooltipNode.id)!} x={hovered!.x} y={hovered!.y} />}
+      {sheetId && <CardSheet key={sheetId} graph={graph} node={nodesById.get(sheetId)!} connectivity={connectivity.get(sheetId)!} actions={[...lookItems(sheetId), ...simItems(sheetId)]} onClose={() => setSelected(null)} />}
       {detailNode && <CardDetails key={detailNode.id} graph={graph} node={detailNode} connectivity={connectivity.get(detailNode.id)!} onSelect={id => { setDetails(id); setSelected(id); canvas.current?.focusCard(id); }} onClose={() => setDetails(null)} />}
-      {menu && <ContextMenu x={menu.x} y={menu.y} title={menuNode ? nodesById.get(menuNode)!.name : deck.name} items={menuNode ? nodeItems : canvasItems} onClose={() => setMenu(null)} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} title={menuNode ? nodesById.get(menuNode)!.name : deck.name} items={menuNode ? nodeItems : canvasItems} sheet={touch} onClose={() => setMenu(null)} />}
       {picker && (
         <CardPicker
           title={picker.replace ? `„${nodesById.get(picker.replace)?.name ?? ""}“ ersetzen` : "Karte hinzufügen"}

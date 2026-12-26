@@ -51,7 +51,7 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, { input: SceneInput } & SceneC
 
   return (
     <>
-      <div ref={container} className="synergy-canvas" tabIndex={0} role="application" aria-label="3D-Beziehungswolke des Decks. Kontextmenü-Taste öffnet das Menü." />
+      <div ref={container} className="synergy-canvas" tabIndex={0} role="application" aria-label="3D-Beziehungswolke des Decks. Kontextmenü-Taste oder langes Drücken öffnet das Menü." />
       {failed && (
         <div className="synergy-message" role="alert">
           <h2>3D-Ansicht nicht verfügbar</h2>
