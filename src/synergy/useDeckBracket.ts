@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import type { CardRecord, DeckRecord } from "../types";
 import { BUNDLED_GAME_CHANGERS, type BracketResult, type GameChangerList } from "./bracket";
-import { cachedCards, deckBracket, fetchMissingCards, loadGameChangers } from "./deckBracket";
-import { missingCardIds } from "./deckInput";
+import { cachedCards, deckBracket, fetchCardsById, fetchMissingCards, loadGameChangers } from "./deckBracket";
+import { missingCardIds, missingPowerIds } from "./deckInput";
 
 export function useGameChangers(): GameChangerList {
   const [list, setList] = useState<GameChangerList>(BUNDLED_GAME_CHANGERS);
@@ -34,6 +34,19 @@ export function useCompletePool(deck: DeckRecord | null, pool: CardRecord[]): { 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [missing]);
   return { pool: complete, incomplete: failed && missing !== "" };
+}
+
+/** Lädt die Stärke älterer Karteneinträge einmal nach; bis dahin und ohne Netz gilt eine Schätzung nach Manabetrag. */
+export function usePowerValues(deck: DeckRecord, pool: CardRecord[]): CardRecord[] {
+  const [fetched, setFetched] = useState<CardRecord[]>([]);
+  const missing = useMemo(() => missingPowerIds(deck, pool).sort().join(","), [deck, pool]);
+  useEffect(() => {
+    if (!missing) return;
+    let cancelled = false;
+    void fetchCardsById(missing.split(",")).then(cards => { if (!cancelled && cards.length > 0) setFetched(cards); });
+    return () => { cancelled = true; };
+  }, [missing]);
+  return useMemo(() => (fetched.length > 0 ? [...fetched, ...pool] : pool), [fetched, pool]);
 }
 
 export function useDeckBracket(deck: DeckRecord | null, pool: CardRecord[]): BracketResult | null {

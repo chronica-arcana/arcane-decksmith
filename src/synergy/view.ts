@@ -1,4 +1,4 @@
-import type { Connectivity } from "./graph";
+import type { Connectivity } from "./score";
 import type { SynergyEdge, SynergyGraph, SynergyRole } from "./types";
 
 export type GraphFilter = "all" | "synergies" | "loops" | "conflicts" | "isolated";

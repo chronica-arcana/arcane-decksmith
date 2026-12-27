@@ -12,7 +12,7 @@ vi.mock("./ui/GraphCanvas", () => ({
     return null;
   }
 }));
-vi.mock("./useDeckBracket", () => ({ useCompletePool: (_deck: unknown, pool: unknown) => ({ pool, incomplete: false }), useGameChangers: () => new Set() }));
+vi.mock("./useDeckBracket", () => ({ useCompletePool: (_deck: unknown, pool: unknown) => ({ pool, incomplete: false }), useGameChangers: () => new Set(), usePowerValues: (_deck: unknown, pool: unknown) => pool }));
 
 afterEach(() => {
   cleanup();

@@ -1,3 +1,4 @@
+import { eventsOf, RECURS, recursionTargets, TOKEN_KEYWORD, withoutForeignTokens } from "./events";
 import type { SynergyCard, SynergyRole } from "./types";
 
 /**
@@ -8,6 +9,8 @@ export interface TagContext {
   card: SynergyCard;
   /** Regeltext klein, ohne Erinnerungstext, eigener Name durch „~“ ersetzt. */
   text: string;
+  /** Wie `text`, aber ohne Spielsteine, die ein anderer Spieler bekommt. */
+  own: string;
   type: string;
 }
 
@@ -23,31 +26,29 @@ const SELF_GRAVEYARD_HATE =
 
 export const TAG_RULES: Array<[tag: string, test: TagTest]> = [
   // Opfern und Sterben
-  ["sac_outlet", /sacrifice (?:a|an|another|one or more|any number of|two|three|x) (?:other |nontoken |untapped )*(?:creatures?|permanents?|artifact or creature|creature or \w+)[^.:]*:|additional cost to cast ~, sacrifice (?:a|an|one or more|any number of|two|x) (?:creatures?|artifact or creature|permanents?)|you may sacrifice (?:a|another|one or more|any number of) (?:other )?creatures?/],
-  ["death_payoff", /whenever (?:~ or )?(?:another|a|one or more) (?:other )?(?:nontoken |nonland )?(?:creatures?|permanents?)[^,.]*(?:dies?|put into (?:a|your) graveyard from the battlefield)|whenever ~ or another [^,.]*dies|whenever (?:you|a player) sacrifices?|whenever (?:equipped|enchanted) creature dies/],
   ["death_drain", c => /whenever [^.]*(?:dies|sacrifice)[^.]*(?:loses? \d+ life|loses? x life|deals? \d+ damage)/.test(c.text)],
   ["dies_value", c => isCreature(c) && /when(?:ever)? ~ (?:enters or )?dies|\b(?:persist|undying|afterlife)\b/.test(c.text)],
-  ["recurring", /return ~ from your graveyard to (?:the battlefield|your hand)|cast ~ from your graveyard|\b(?:persist|undying|escape|unearth|embalm|eternalize|encore)\b/],
+  ["recurring", RECURS],
 
   // Spielsteine und viele Kreaturen
-  ["token_maker", /creates? (?!a (?:treasure|clue|food|map|blood|powerstone))[^.]*creature tokens?|\b(?:populate|amass|fabricate|afterlife)\b|creates? [^.]*tokens? that(?:'s| are) (?:a )?cop/],
+  ["token_maker", c => /creates? (?!a (?:treasure|clue|food|map|blood|powerstone))[^.]*creature tokens?|creates? [^.]*tokens? that(?:'s| are) (?:a )?cop/.test(c.own) || TOKEN_KEYWORD.test(c.own)],
   ["token_payoff", /tokens? (?:would be created|you control|entering)|populate|for each (?:creature )?token|twice that many (?:of those )?tokens/],
   ["wide_payoff", /creatures you control get \+|for each creature you control|number of creatures you control|\bconvoke\b|whenever you attack with (?:two|three|four|\w+ or more)/],
   ["creature_enters_payoff", /whenever (?:~ or )?(?:another|a|one or more) (?:other )?(?:nontoken )?creatures?[^,.]*enters?/],
 
   // Lebenspunkte
-  ["lifegain", /\blifelink\b|you gain (?:\d+|x|that much|life)|\bgain (?:\d+|x) life/],
+  ["lifegain", /\b(?:lifelink|extort)\b|you gain (?:\d+|x|that much|life)|\bgain (?:\d+|x) life/],
   ["lifegain_payoff", /whenever you gain life|if you (?:would gain|gained) (?:\d+ or more )?life|for each 1 life you gain|life you gained this turn/],
-  ["drain", /(?:each opponent|target opponent|target player|that player|defending player) loses (?:\d+|x|that much|half)[^.]*life/],
+  ["drain", /\bextort\b|(?:each opponent|target opponent|target player|that player|defending player) loses (?:\d+|x|that much|half)[^.]*life/],
   ["lifeloss_payoff", /whenever (?:an opponent|one or more opponents) loses? life|if an opponent lost (?:\d+ or more )?life|opponents? (?:who )?lost life this turn/],
   ["no_lifegain", /^players can't gain life|\bplayers can't gain life/],
 
   // Friedhof
-  ["recursion", /return (?:up to \w+ )?(?:target|all|each|a|another target|two|x) [^.]*cards?[^.]* from (?:your|a) graveyard|put (?:target|all|a) [^.]*cards? from (?:your|a) graveyard onto the battlefield|you may (?:cast|play) [^.]*from your graveyard/],
+  ["recursion", c => recursionTargets(c.text).length > 0],
   ["self_mill", /\bmills? (?:a|two|three|four|five|six|x|\d+|that many) cards?|put (?:the top|the rest|them|those cards)[^.]*into your graveyard|search your library for [^.]*put (?:it|them|that card) into your graveyard|\bsurveil\b|\bdredge\b/],
   ["graveyard_payoff", /(?:cards?|creatures?) (?:\w+ )*in your graveyard|\b(?:delirium|threshold|descend|undergrowth|delve|flashback|escape)\b|cards? (?:are put into|leaves?) your graveyard/],
   ["graveyard_hate", SELF_GRAVEYARD_HATE],
-  ["discard_outlet", /discard (?:a|two|three|x|your|any number of) (?:\w+ )?(?:cards?|hand)[^.:]*:|draw [^.]*(?:,|and|\. then) (?:then )?discard|additional cost to cast ~, discard/],
+  ["discard_outlet", /discard (?:a|two|three|x|your|any number of) (?:\w+ )?(?:cards?|hand)[^.:]*:|draw [^.]*(?:,|and|\. then) (?:then )?discard|\bconnives?\b|additional cost to cast ~, discard/],
   ["discard_payoff", /whenever you discard|whenever (?:a player|an opponent) discards|\bmadness\b|if you discarded/],
   ["opp_discard", /(?:each|target) (?:opponent|player) discards/],
 
@@ -74,7 +75,7 @@ export const TAG_RULES: Array<[tag: string, test: TagTest]> = [
   ["creature_care", c => !isSpell(c) && /\b(?:target|another target|up to \w+ target|a|another|each|one or more) (?:other |attacking |nontoken )*creatures? you control\b(?! with (?!power|base power|toughness))(?![^.]*:)|tap an untapped creature you control|put [^.]*\+1\/\+1 counters? on (?:each of )?(?:another |up to \w+ (?:other )?)?target creatures?|whenever you cast (?:a|another|your first) creature spell|creatures you control (?:attack|deal combat damage)|number of (?:other )?creatures you control|for each (?:other )?creature you control/.test(c.text)],
   ["power_payoff", /you control [^.]*greatest (?:power|toughness)|(?:greatest|total|highest) (?:power|toughness) (?:among |of )?(?:other )?creatures you control|creatures? you control with power (?:\d+|x) or greater|you control (?:a|another|two or more) creatures? with power|creature with power (?:\d+|x) or greater (?:you control|enters)|\b(?:ferocious|formidable)\b|creature you control deals (?:x )?damage equal to its power|(?:draw cards|life|tokens?) equal to (?:that creature's|the sacrificed creature's|the greatest) power|x is (?:that creature's|the sacrificed creature's) power/],
   ["power_boost", /(?:creature|creatures|~)[^.]*gets? \+(?:[1-9x]\d*)\/|put [^.]*\+1\/\+1 counters? on|\bdouble [^.]*power/],
-  ["big_body", c => isCreature(c) && c.card.cmc >= 5],
+  ["big_body", c => isCreature(c) && (c.card.power === undefined ? c.card.cmc >= 5 : c.card.power >= 4)],
   ["defender", c => isCreature(c) && /\bdefender\b/.test(c.text)],
   ["defender_payoff", /creatures? (?:you control )?with defender(?: you control| can attack|:)|creatures? you control with defender|sacrifice a creature with defender/],
   ["untap_team", /untap (?:all|each) (?:other )?(?:creatures|permanents|nonland permanents|artifacts)[^.]*you control/],
@@ -105,7 +106,7 @@ export const TAG_RULES: Array<[tag: string, test: TagTest]> = [
 
   // Artefakte, Verzauberungen, Ausrüstung
   ["artifact", c => /\bartifact\b/.test(c.type)],
-  ["treasure_maker", /creates? [^.]*(?:treasure|clue|food|blood|map|powerstone) tokens?|\binvestigate\b/],
+  ["treasure_maker", c => /creates? [^.]*(?:treasure|clue|food|blood|map|powerstone) tokens?|\binvestigate\b/.test(c.own)],
   ["artifact_payoff", /artifacts? (?:spells? )?you (?:control|cast)|whenever (?:another|an|one or more)(?: nontoken)? artifacts?|\b(?:affinity for artifacts|metalcraft|improvise)\b|sacrifice (?:an|another|two|three) artifacts?|whenever you cast an artifact/],
   ["artifact_hate", /activated abilities of artifacts can't be activated|(?:^|\n)artifacts [^.]*don't untap/],
   ["enchantment", c => /\benchantment\b/.test(c.type)],
@@ -119,9 +120,9 @@ export const TAG_RULES: Array<[tag: string, test: TagTest]> = [
   ["extra_combat", /additional combat phase/],
 
   // Länder und Mana
-  ["land_ramp", /search your library for [^.]*(?:land|forest|plains|island|swamp|mountain) cards?|additional lands?|put (?:a|up to \w+|any number of|that) (?:basic )?land cards?[^.]*onto the battlefield/],
+  ["land_ramp", /search your library for [^.]*(?:land|forest|plains|island|swamp|mountain) cards?[^.]*(?:battlefield|put (?:it|them|that card|those cards|one) onto)|additional lands?|put (?:a|up to \w+|any number of|that) (?:basic )?land cards?[^.]*onto the battlefield/],
   ["landfall", /\blandfall\b|whenever a land (?:you control )?enters|lands you control/],
-  ["ramp", c => !isLand(c) && (/add (?:\{|one mana|two mana|three mana|x mana|an amount|that much)|creates? [^.]*treasure tokens?|spells? (?:you cast )?costs? \{[^}]+\} less/.test(c.text) || /search your library for [^.]*(?:land|forest|plains|island|swamp|mountain) cards?[^.]*(?:onto the battlefield|put (?:it|them|that card|those cards|one) onto)/.test(c.text))],
+  ["ramp", c => !isLand(c) && (/add (?:\{|one mana|two mana|three mana|x mana|an amount|that much)|creates? [^.]*treasure tokens?|spells? (?:you cast )?costs? \{[^}]+\} less/.test(c.own) || /search your library for [^.]*(?:land|forest|plains|island|swamp|mountain) cards?[^.]*(?:onto the battlefield|put (?:it|them|that card|those cards|one) onto)/.test(c.text))],
   ["mana_land", c => isLand(c) && !c.card.isBasicLand && (/add (?:\{|one mana|two mana)|search your library for/.test(c.text) || /\b(?:plains|island|swamp|mountain|forest)\b/.test(c.type))],
   ["expensive", c => !isLand(c) && c.card.cmc >= 6],
 
@@ -137,11 +138,14 @@ export const TAG_RULES: Array<[tag: string, test: TagTest]> = [
   ["boardwipe", /(?:destroy|exile) (?:all|each) (?:other )?(?:creatures?|nonland permanents|permanents|nontoken creatures)|(?:all|each) (?:other )?creatures? gets? -|damage to each (?:other )?creature|return (?:all|each) (?:nonland permanents?|creatures?)|each (?:player|opponent) sacrifices (?:all|two|three|x|\w+) creatures/],
   ["mass_protection", /(?:creatures|permanents) you control (?:gain|have|phase|get)[^.]*(?:indestructible|hexproof|phase out|protection)|(?:creatures|permanents) you control phase out/],
   ["protection", c => /(?:target|equipped|enchanted) (?:creature|permanent)[^.]*(?:indestructible|hexproof|shroud|protection from|phases out)|(?:creatures|permanents) you control[^.]*(?:indestructible|hexproof|phase out)|commander[^.]*(?:indestructible|hexproof)/.test(c.text)],
+  // Grundversorgung ohne eigene Synergieregel (siehe utility.ts)
+  ["landcycling", /\b(?:land|plains|island|swamp|mountain|forest)cycling\b/],
+  ["pillow", /can't attack you(?: or [^.]*)? unless|prevent all combat damage|creatures can't attack you\b/],
   ["creature", isCreature]
 ];
 
 /** Kreaturentypen, die im Regeltext Alltagswörter sind oder keinen Stamm bilden. */
-const TRIBE_STOPWORDS = new Set(["creature", "legendary", "artifact", "enchantment", "land", "token", "snow", "basic", "world", "kindred", "tribal", "time", "wall", "ally"]);
+const TRIBE_STOPWORDS = new Set(["creature", "legendary", "artifact", "enchantment", "land", "token", "snow", "basic", "world", "kindred", "tribal", "time", "wall", "ally", "aura", "curse", "saga", "room", "equipment", "vehicle"]);
 
 export function normalizedText(card: SynergyCard): string {
   // Erinnerungstext entfernen, sonst zählt z. B. „Treasure … add one mana“ bei jeder Schatzkarte doppelt
@@ -185,15 +189,19 @@ export function deckTribes(cards: SynergyCard[]): string[] {
  * und `tribe_payoff:zombie` (belohnt sie).
  */
 export function tagsOf(card: SynergyCard, tribes: string[] = []): string[] {
-  const context: TagContext = { card, text: normalizedText(card), type: card.typeLine.toLowerCase() };
+  const text = normalizedText(card);
+  const context: TagContext = { card, text, own: withoutForeignTokens(text), type: card.typeLine.toLowerCase() };
   const tags = TAG_RULES
     .filter(([, test]) => (test instanceof RegExp ? test.test(context.text) : test(context)))
     .map(([tag]) => tag);
 
-  // Opferfutter: Spielsteinerzeuger, Kreaturen mit Todesfähigkeit und wiederkehrende Kreaturen
-  if (tags.includes("token_maker") || tags.includes("dies_value") || (tags.includes("recurring") && tags.includes("creature"))) {
-    tags.push("sac_fodder");
-  }
+  // Opfern und Sterben: Rollen aus den Ereignissen; die genauen Paare bildet graph.ts
+  const { causes, triggers } = eventsOf(card, text);
+  if (causes.some(cause => cause.source === "outlet" && cause.types.some(type => type !== "land"))) tags.push("sac_outlet");
+  if (causes.some(cause => cause.source === "fodder")) tags.push("sac_fodder");
+  if (causes.some(cause => cause.source === "edict")) tags.push("opp_sac");
+  if (triggers.length > 0) tags.push("death_payoff");
+  if (triggers.some(trigger => trigger.verb === "die")) tags.push("dies_payoff");
   if (tags.includes("creature") && (card.cmc >= 6 || (card.cmc >= 5 && tags.includes("etb_value")))) tags.push("high_value_target");
 
   const own = new Set(subtypesOf(card.typeLine));
@@ -201,7 +209,7 @@ export function tagsOf(card: SynergyCard, tribes: string[] = []): string[] {
   const mentionsChosenType = /chosen type|choose a creature type/.test(context.text);
   for (const tribe of tribes) {
     const word = `(?:${escapeRegExp(tribe)}|${escapeRegExp(plural(tribe))})`;
-    const makesTokens = new RegExp(`creates?[^.]*\\b${word}\\b[^.]*tokens?`).test(context.text);
+    const makesTokens = new RegExp(`creates?[^.]*\\b${word}\\b[^.]*tokens?`).test(context.own);
     if (own.has(tribe) || changeling || makesTokens) tags.push(`tribe:${tribe}`);
     // Erzeugte Spielsteine zählen nicht als Belohnung: Satzteile mit „create … token“ ausblenden
     const withoutTokens = context.text.replace(/creates?[^.]*tokens?/g, " ");
@@ -215,7 +223,7 @@ const ROLE_PRIORITY: Array<[SynergyRole, string[]]> = [
   ["recursion", ["recursion"]],
   ["outlet", ["sac_outlet", "discard_outlet", "blink"]],
   ["payoff", ["death_payoff", "lifegain_payoff", "lifeloss_payoff", "graveyard_payoff", "token_payoff", "wide_payoff", "creature_enters_payoff", "counters_payoff", "spell_payoff", "cast_payoff", "artifact_payoff", "enchantment_payoff", "equipment_payoff", "landfall", "draw_payoff", "opp_draw_payoff", "discard_payoff", "energy_payoff", "exile_play_payoff", "attack_payoff", "etb_double", "extra_combat"]],
-  ["control", ["boardwipe", "removal", "graveyard_hate", "protection", "opp_discard", "artifact_hate"]],
+  ["control", ["boardwipe", "removal", "opp_sac", "graveyard_hate", "protection", "opp_discard", "artifact_hate"]],
   ["mana", ["mana_land", "ramp", "land_ramp"]],
   ["fuel", ["sac_fodder", "self_mill", "token_maker", "lifegain", "counters_source", "energy_source", "treasure_maker", "draw", "tutor", "creature", "equipment"]]
 ];

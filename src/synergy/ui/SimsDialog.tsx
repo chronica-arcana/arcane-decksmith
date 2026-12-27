@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useDialogA11y } from "../../components/useDialogA11y";
 import { showToast } from "../../toast";
 import { defaultSimName, deleteSim, loadSims, MAX_SIM_NAME, saveSim, type SavedSim } from "../savedSims";
+import { SCORE_VERSION } from "../score";
 
 const total = (list: Array<{ count: number }>) => list.reduce((sum, item) => sum + item.count, 0);
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -109,7 +110,7 @@ export default function SimsDialog({ uid, deckId, current, currentName, unsaved,
                         <b>{sim.name}</b>
                         <small>
                           +{total(sim.data.added)} / −{total(sim.data.removed)} Karten
-                          {sim.data.score !== undefined && ` · Score ${sim.data.score}`}
+                          {sim.data.score !== undefined && ` · Score ${sim.data.score}${sim.data.scoreVersion === SCORE_VERSION ? "" : " (alte Berechnung)"}`}
                           {` · ${new Date(sim.updatedAt).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}`}
                         </small>
                       </div>

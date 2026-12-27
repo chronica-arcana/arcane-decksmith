@@ -36,6 +36,8 @@ export interface CardRecord {
   colorIdentity: string[];
   typeLine?: string;
   oracleText?: string;
+  /** Aufgedruckte Stärke, z. B. "4" oder "*". */
+  power?: string;
   imageUri?: string;
   imageUris?: { small?: string; normal?: string; large?: string };
   legalities?: Record<string, string>;

@@ -3,7 +3,7 @@ import { Vector3, type Object3D, type PerspectiveCamera } from "three";
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
 import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
-import type { Connectivity } from "../graph";
+import type { Connectivity } from "../score";
 import type { SynergyEdge, SynergyGraph, SynergyNode } from "../types";
 import { ROLE_COLORS, type Display, type EdgeDisplay, type ViewState } from "../view";
 import { CardSprite } from "./cardSprite";

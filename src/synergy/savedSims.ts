@@ -2,6 +2,7 @@ import { cleanRecord } from "../db";
 import { supabase } from "../supabase";
 import type { DeckRecord } from "../types";
 import { planImport, type ImportPlan } from "./importDiff";
+import { SCORE_VERSION } from "./score";
 import { diffChanges, type SimChanges, type SimDiff } from "./simulation";
 import type { SynergyCard } from "./types";
 
@@ -13,6 +14,8 @@ interface SavedChanges {
   commanders?: string[];
   /** Synergie-Score beim Speichern, zum Vergleichen in der Liste. */
   score?: number;
+  /** Berechnungsweise von `score`; fehlt bei Ständen aus der ersten Fassung. */
+  scoreVersion?: number;
 }
 
 export interface SavedSim {
@@ -25,7 +28,7 @@ export const MAX_SIM_NAME = 80;
 
 export function toSavedChanges(base: SynergyCard[], changes: SimChanges, score: number): SavedChanges {
   const diff = diffChanges(base, changes);
-  return { added: changes.added, removed: diff.removed.map(({ name, count }) => ({ name, count })), swaps: diff.swaps, score, ...(changes.commanders ? { commanders: changes.commanders } : {}) };
+  return { added: changes.added, removed: diff.removed.map(({ name, count }) => ({ name, count })), swaps: diff.swaps, score, scoreVersion: SCORE_VERSION, ...(changes.commanders ? { commanders: changes.commanders } : {}) };
 }
 
 /** Wendet einen Stand auf das heutige Deck an; was nicht mehr passt, steht in `skipped`. */

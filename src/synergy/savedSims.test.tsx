@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CardRecord, DeckRecord } from "../types";
 import { defaultSimName, restoreSim, saveSim, toSavedChanges, type SavedSim } from "./savedSims";
+import { SCORE_VERSION } from "./score";
 import { diffChanges, INITIAL_SIM, simReducer, type SimAction } from "./simulation";
 import type { SynergyCard } from "./types";
 import type { SceneCallbacks } from "./ui/graphScene";
@@ -39,7 +40,7 @@ vi.mock("../supabase", () => ({
 
 let scene: SceneCallbacks;
 vi.mock("./ui/GraphCanvas", () => ({ default: (props: SceneCallbacks) => { scene = props; return null; } }));
-vi.mock("./useDeckBracket", () => ({ useCompletePool: (_deck: unknown, pool: unknown) => ({ pool, incomplete: false }), useGameChangers: () => new Set() }));
+vi.mock("./useDeckBracket", () => ({ useCompletePool: (_deck: unknown, pool: unknown) => ({ pool, incomplete: false }), useGameChangers: () => new Set(), usePowerValues: (_deck: unknown, pool: unknown) => pool }));
 
 beforeEach(() => { db.rows = []; db.error = null; });
 afterEach(cleanup);
@@ -54,6 +55,10 @@ const run = (...actions: SimAction[]) => actions.reduce(simReducer, simReducer(I
 describe("Simulationsstand", () => {
   const changes = run({ type: "replace", id: "boss", card: card("Neuer Boss"), commander: true }, { type: "replace", id: "altar", card: card("Ring", { isOwned: false }) }, { type: "remove", id: "swamp" });
   const sim: SavedSim = { name: "A", updatedAt: 1, data: JSON.parse(JSON.stringify(toSavedChanges(base, changes, 70))) };
+
+  it("merkt sich die Berechnungsweise des Scores", () => {
+    expect(sim.data).toMatchObject({ score: 70, scoreVersion: SCORE_VERSION });
+  });
 
   it("ergibt nach dem Laden dieselbe Simulation", () => {
     const plan = restoreSim(sim, base, new Set(["neuer boss"]), "commander");

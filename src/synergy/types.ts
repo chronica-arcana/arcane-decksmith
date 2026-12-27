@@ -14,6 +14,8 @@ export interface SynergyCard {
   oracleText: string;
   manaCost: string;
   cmc: number;
+  /** Aufgedruckte Stärke; fehlt bei Nichtkreaturen, „*“ und Karten ohne diese Angabe. */
+  power?: number;
   colorIdentity: string[];
   /** Preis des günstigsten bekannten Finishs in Euro. */
   price?: number;
@@ -38,6 +40,8 @@ export interface EdgeReason {
   text: string;
   kind: EdgeKind;
   weight: number;
+  /** Karte, die auslöst oder liefert; die andere belohnt das. Fehlt bei Kombos. */
+  from?: string;
 }
 
 /** Höchstens eine positive und eine negative Kante je Kartenpaar; mehrere Gründe werden gebündelt. */

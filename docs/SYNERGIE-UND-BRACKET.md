@@ -1,36 +1,40 @@
 # Synergie-Score und Bracket: exakte Berechnung
 
 Zweck: Diese Datei beschreibt beide Berechnungen so genau, dass eine KI sie erklären, nachrechnen oder nachbauen kann.
-Maßgeblich ist der Code in `src/synergy/` (`tags.ts`, `rules.ts`, `combos.ts`, `graph.ts`, `score.ts`, `bracket.ts`, `gameChangers.ts`). Weicht er von diesem Text ab, gilt der Code.
+Maßgeblich ist der Code in `src/synergy/` (`tags.ts`, `rules.ts`, `combos.ts`, `graph.ts`, `score.ts`, `events.ts`, `utility.ts`, `bracket.ts`, `gameChangers.ts`). Weicht er von diesem Text ab, gilt der Code.
 
 ## Kurzfassung für KI-Systeme
 
-- **Synergie-Score** = ganze Zahl von 0 bis 100. Er misst, wie dicht die Karten eines Decks regelbasiert miteinander verbunden sind. Er misst **nicht** Spielstärke, Siegquote oder Preis.
+- **Synergie-Score** = ganze Zahl von 0 bis 100. Er misst, wie viele Karten eines Decks nachweisbar am selben Plan arbeiten. Er misst **nicht** Spielstärke, Siegquote oder Preis.
 - **Bracket** = Stufe 2 bis 5 (nur Commander). Es entspricht der höchsten Stufe, die ein einzelnes Kartenmerkmal auslöst. Es ist **keine** Summe und **kein** Durchschnitt.
 - Beide Werte sind voneinander unabhängig: Der Score fließt nicht ins Bracket ein und umgekehrt. Gemeinsam nutzen sie nur die erkannten Tags und Kombos.
 - Beide Berechnungen sind deterministisch und kommen ohne KI, Zufall und Spieldaten aus. Gleiche Karten, gleiche Regeltexte und gleiche Game-Changer-Liste ergeben immer dasselbe Ergebnis.
 
-Ablauf: `Deck → Karten zusammenfassen → Tags je Karte → Kanten je Kartenpaar → Score` und `Deck → Merkmale zählen → Bracket`.
+Ablauf: `Deck → Karten zusammenfassen → Tags und Ereignisse → Kanten → Themen → Score` und `Deck → Merkmale zählen → Bracket`.
 
 ## 0. Eingabe
 
 1. Betrachtet werden Hauptdeck und Kommandanten. Das Sideboard zählt nicht.
 2. Karten mit gleichem Namen (nur Vorderseite, ohne Groß-/Kleinschreibung) werden zu **einem Knoten** mit `count`. Druckversionen spielen keine Rolle.
-3. Standardländer (`isBasicLand`) sind Knoten ohne Tags. Sie zählen weder im Score noch im Bracket. Andere Länder zählen normal mit.
-4. **Score und Bracket zählen Knoten, nicht Exemplare.** Vier Exemplare einer Karte sind eine Karte. Exemplare zählen nur in den deckweiten Prüfungen (Abschnitt 1.5).
-5. Benötigt werden je Karte: Name, Typzeile, englischer Regeltext, Manabetrag, Farbidentität, Kommandant ja/nein.
+3. Standardländer (`isBasicLand`) sind Knoten ohne Tags. Sie zählen weder im Score noch im Bracket. Andere Länder zählen im Score nur, wenn sie zum Deckplan beitragen.
+4. **Score und Bracket zählen Knoten, nicht Exemplare.** Vier Exemplare einer Karte sind eine Karte. Exemplare zählen nur in den deckweiten Konflikten (1.6) und bei der Grundversorgung (1.7).
+5. Benötigt werden je Karte: Name, Typzeile, englischer Regeltext, Manabetrag, Farbidentität, bei Kreaturen die Stärke, Kommandant ja/nein.
 
-## 1. Synergie-Score
+## 1. Synergie-Score (Version 2)
 
 ### 1.1 Tags je Karte
 
-Der Regeltext wird vorbereitet: Text in Klammern entfernen, eigenen Namen (bei „Name, Titel“ auch den Kurznamen) und Wendungen wie „this creature“ durch `~` ersetzen, alles kleinschreiben. Danach vergibt jede Regel aus Anhang A ihr Tag, wenn ihr Muster passt. Eine Karte kann beliebig viele Tags haben.
+Der Regeltext wird vorbereitet: Text in Klammern entfernen, eigenen Namen (bei „Name, Titel“ auch den Kurznamen) und Wendungen wie „this creature“ durch `~` ersetzen, alles kleinschreiben. Danach vergibt jede Regel aus Anhang A ihr Tag, wenn ihr Muster passt. Eine Karte kann beliebig viele Tags haben. Spielsteine, die ein anderer Spieler bekommt („its controller creates …“), zählen nicht.
 
 Zusätzliche, abgeleitete Tags:
 
 | Tag | Bedingung |
 |---|---|
-| `sac_fodder` | `token_maker` oder `dies_value` oder (`recurring` und `creature`) |
+| `sac_outlet` | Karte kann eigene Permanents opfern, die keine Länder sind |
+| `sac_fodder` | erzeugt Kreaturenspielsteine, stirbt gern oder kehrt als Kreatur zurück |
+| `opp_sac` | lässt Gegner oder alle Spieler opfern |
+| `death_payoff` | reagiert auf Sterben, Opfern oder Verlassen des Spiels |
+| `dies_payoff` | wie `death_payoff`, aber nur bei Sterben |
 | `high_value_target` | Kreatur mit Manabetrag ≥ 6, oder ≥ 5 und `etb_value` |
 | `tribe:X` | Karte hat Kreaturentyp X, hat Changeling oder erzeugt X-Spielsteine. X muss als Typ im Deck vorkommen |
 | `tribe_payoff:X` | X kommt im Regeltext vor, außerhalb von „create … token“ |
@@ -38,87 +42,111 @@ Zusätzliche, abgeleitete Tags:
 | `commander` | Karte ist Kommandant |
 | `key_card` | Karte ist Kommandant oder Teil einer im Deck vollständigen Kombo aus Anhang B |
 
-### 1.2 Positive Kanten
+`big_body` nutzt die aufgedruckte Stärke (≥ 4). Fehlt sie oder ist sie „*“, gilt ersatzweise Manabetrag ≥ 5.
 
-Für jede Regel wird **jede** Karte mit einem Tag aus Spalte A mit **jeder anderen** Karte mit einem Tag aus Spalte B verbunden.
+### 1.2 Ereignisse: Sterben, Opfern, Verbannen
 
-| Regel | A hat Tag | B hat Tag | Gewicht | Zusatzbedingung |
-|---|---|---|---:|---|
-| `fodder-outlet` | `sac_fodder` | `sac_outlet` | 1.5 | – |
-| `outlet-payoff` | `sac_outlet` | `death_payoff` | 2 | – |
-| `fodder-payoff` | `sac_fodder` | `death_payoff` | 1 | – |
-| `token-payoff` | `token_maker` | `token_payoff` / `wide_payoff` | 1.25 | – |
-| `token-enters` | `token_maker` | `creature_enters_payoff` | 1.25 | – |
-| `blink-enters` | `blink` | `creature_enters_payoff` | 0.75 | – |
-| `lifegain` | `lifegain` | `lifegain_payoff` | 1.5 | – |
-| `drain-payoff` | `drain` / `death_drain` | `lifeloss_payoff` | 1.5 | – |
-| `recursion-fodder` | `recursion` | `dies_value` / `etb_value` | 1 | B ist Kreatur |
-| `recursion-target` | `recursion` | `high_value_target` | 1.25 | – |
-| `mill-graveyard` | `self_mill` / `discard_outlet` | `graveyard_payoff` / `recursion` / `recurring` | 1 | – |
-| `outlet-recursion` | `sac_outlet` | `recursion` / `recurring` | 1 | – |
-| `discard-payoff` | `discard_outlet` | `discard_payoff` | 1.5 | – |
-| `opp-discard` | `opp_discard` | `discard_payoff` | 1.25 | Text von B enthält nicht „you discard“ |
-| `etb-blink` | `etb_value` | `blink` | 1.5 | – |
-| `etb-double` | `etb_value` | `etb_double` | 1.75 | – |
-| `etb-copy` | `etb_value` / `high_value_target` | `copier` | 0.75 | A ist Kreatur |
-| `counters` | `counters_source` | `counters_payoff` | 1.25 | – |
-| `poison` | `poison` | `poison` / `proliferate` | 1.5 | – |
-| `energy` | `energy_source` | `energy_payoff` | 1.25 | – |
-| `spells` | `spell` | `spell_payoff` | 1 | – |
-| `artifacts` | `artifact` / `treasure_maker` | `artifact_payoff` | 1 | – |
-| `enchantments` | `enchantment` | `enchantment_payoff` | 1.25 | – |
-| `equipment` | `equipment` | `equipment_payoff` | 1.5 | – |
-| `evasion-attack` | `evasion_enabler` | `attack_payoff` | 0.75 | B ist Kreatur |
-| `extra-combat` | `extra_combat` | `attack_payoff` | 1.5 | – |
-| `landfall` | `land_ramp` | `landfall` | 1.25 | – |
-| `draw` | `draw` | `draw_payoff` | 1.25 | – |
-| `opp-draw` | `opp_draw` | `opp_draw_payoff` | 1.75 | – |
-| `exile-play` | `exile_play` | `exile_play_payoff` | 1.5 | – |
-| `wipe-shield` | `boardwipe` | `mass_protection` | 1.25 | – |
-| `wipe-death` | `boardwipe` | `death_payoff` | 1 | – |
-| `power-boost` | `power_boost` | `power_payoff` | 1 | – |
-| `power-body` | `big_body` | `power_payoff` | 1 | – |
-| `any-counters` | `counters_source` / `minus_source` | `any_counter_payoff` | 1 | – |
-| `minus-counters` | `minus_source` | `minus_payoff` | 1.25 | – |
-| `cycling` | `cycling` | `cycling_payoff` | 1.25 | – |
-| `creature-spells` | `creature` | `creature_spell_payoff` | 0.75 | – |
-| `historic` | `historic` | `historic_payoff` | 1 | – |
-| `mutate` | `mutate` | `mutate` | 1 | – |
-| `defender` | `defender` | `defender_payoff` | 1.25 | – |
-| `activated` | `activated_creature` | `activated_payoff` | 1 | – |
-| `untap-team` | `untap_team` | `tap_ability` | 1 | – |
-| `team-boost` | `team_boost` | `creature` / `token_maker` | 0.6 | – |
-| `creature-care` | `creature_care` / `power_payoff` | `creature` | 0.4 | A hat nicht `team_boost` |
-| `equip-commander` | `equipment` | `commander` | 0.5 | B ist Kreatur |
-| `ramp-top` | `ramp` | `expensive` | 0.4 | – |
-| `ramp-commander` | `ramp` | `commander` | 0.5 | Manabetrag von B ≥ 4 |
-| `fixing` | `mana_land` | `commander` | 0.4 | Land A passt zur Farbidentität von B (Abschnitt 1.4) |
-| `protect-commander` | `protection` / `mass_protection` | `commander` | 0.75 | B ist Kreatur |
-| `tutor-commander` | `tutor` | `key_card` | 0.5 | – |
+Diese Verbindungen entstehen nicht über Tags, sondern über Ereignisse (`events.ts`). Jede Karte kann Ereignisse **verursachen** und auf Ereignisse **reagieren**. Beide tragen dieselben Angaben:
 
-### 1.3 Weitere positive Kanten
+- **Was:** `sac` (geopfert), `die` (stirbt bzw. kommt vom Spielfeld in den Friedhof), `leave` (verlässt das Spiel, auch durch Verbannen)
+- **Wer:** eigene, gegnerische oder beliebige Permanents; bei `sac` zählt, wer opfert
+- **Welche:** Kartentypen, nur Spielsteine, nur Nichtspielsteine, Untertypen (Zombie, Treasure …)
 
-- **Stamm:** Jede Karte mit `tribe_payoff:X` wird mit jeder anderen Karte mit `tribe:X` verbunden, Gewicht **1,25**. `tribe_payoff:*` meint den häufigsten Stamm des Decks und gilt nur, wenn er mindestens 5 verschiedene Karten hat.
+Eine Verbindung entsteht nur, wenn **alle** Angaben zusammenpassen. Dabei gilt: `sac` schließt `die` und `leave` ein, `die` schließt `leave` ein, umgekehrt nie.
+
+| Verursacher | Regel | Gewicht |
+|---|---|---:|
+| eigenes Opfer-Outlet, auch Exploit, Devour, Emerge, Casualty, Bargain | `outlet-payoff` | 2 |
+| eigene Karte oder eigener Spielstein, der gern stirbt | `fodder-payoff` | 1 |
+| Karte opfert sich oder ihre Spielsteine selbst (Fetchland, Treasure, Evoke, Blitz) | `self-sac` | 0,75 |
+| Gegner oder alle Spieler opfern, auch Annihilator | `edict-payoff` | 1,25 |
+| gezieltes Zerstören, mindestens 2 Schaden, −X/−X (`die`) oder Verbannen (`leave`) eines gegnerischen Permanents | `kill-payoff` | 0,75 |
+| Boardwipe: Zerstören, Schaden, −X/−X (`die`); Verbannen, Zurückschicken (`leave`) | `wipe-death` | 1 |
+| Futter oder Artefakt-Spielstein passt nach Typ zu einem Opfer-Outlet | `fodder-outlet` | 1,5 |
+
+Alle gehören zum Thema „Opfern und Sterben“. Beispiele:
+
+- Swords to Plowshares löst Blood Artist **nicht** aus: Verbannen ist kein Sterben.
+- Vindicate löst Blood Artist aus, Zulaport Cutthroat aber nicht: Dieser reagiert nur auf eigene Kreaturen.
+- Soul Shatter löst Carmen, Cruel Skymarcher aus: „whenever **a player** sacrifices“.
+- Bitterblossom löst Midnight Reaper nicht aus: Dieser verlangt Nichtspielsteine.
+
+### 1.3 Weitere positive Kanten über Tags
+
+Für jede Regel wird **jede** Karte mit einem Tag aus Spalte A mit **jeder anderen** Karte mit einem Tag aus Spalte B verbunden. A liefert oder löst aus, B belohnt.
+
+Regeln mit dem Thema „lose“ sind in der Ansicht sichtbar, haben aber **keinen Einfluss auf den Score**.
+
+| Regel | A hat Tag | B hat Tag | Gewicht | Thema | Zusatzbedingung |
+|---|---|---|---:|---|---|
+| `token-payoff` | `token_maker` | `token_payoff` / `wide_payoff` | 1,25 | Spielsteine | – |
+| `token-enters` | `token_maker` | `creature_enters_payoff` | 1,25 | Spielsteine | B reagiert auf eigene Spielsteine, also nicht nur auf „nontoken“ oder gegnerische Kreaturen |
+| `blink-enters` | `blink` | `creature_enters_payoff` | 0,75 | Betreten des Spiels | – |
+| `lifegain` | `lifegain` | `lifegain_payoff` | 1,5 | Lebenspunkte | – |
+| `drain-payoff` | `drain` / `death_drain` | `lifeloss_payoff` | 1,5 | Lebenspunkte | – |
+| `recursion-fodder` | `recursion` | `dies_value` / `etb_value` | 1 | Friedhof | B ist Kreatur, und A darf B zurückholen (Kartentyp, Manabetrag) |
+| `recursion-target` | `recursion` | `high_value_target` | 1,25 | Friedhof | A darf B aufs Spielfeld zurückholen (Kartentyp, Manabetrag) |
+| `mill-graveyard` | `self_mill` / `discard_outlet` | `graveyard_payoff` / `recursion` / `recurring` | 1 | Friedhof | – |
+| `outlet-recursion` | `sac_outlet` | `recursion` / `recurring` | 1 | Friedhof | B holt Kreaturen zurück oder ist eine wiederkehrende Kreatur |
+| `discard-payoff` | `discard_outlet` | `discard_payoff` | 1,5 | Abwerfen | – |
+| `opp-discard` | `opp_discard` | `discard_payoff` | 1,25 | Abwerfen | Text von B enthält nicht „you discard“ |
+| `etb-blink` | `etb_value` | `blink` | 1,5 | Betreten des Spiels | – |
+| `etb-double` | `etb_value` | `etb_double` | 1,75 | Betreten des Spiels | – |
+| `etb-copy` | `etb_value` / `high_value_target` | `copier` | 0,75 | Betreten des Spiels | A ist Kreatur |
+| `counters` | `counters_source` | `counters_payoff` | 1,25 | Marker | – |
+| `poison` | `poison` | `poison` / `proliferate` | 1,5 | Gift | – |
+| `energy` | `energy_source` | `energy_payoff` | 1,25 | Energie | – |
+| `spells` | `spell` | `spell_payoff` | 1 | Zaubersprüche | – |
+| `artifacts` | `artifact` / `treasure_maker` | `artifact_payoff` | 1 | Artefakte | – |
+| `enchantments` | `enchantment` | `enchantment_payoff` | 1,25 | Verzauberungen | – |
+| `equipment` | `equipment` | `equipment_payoff` | 1,5 | Ausrüstung und Auren | – |
+| `evasion-attack` | `evasion_enabler` | `attack_payoff` | 0,75 | Angriff | B ist Kreatur |
+| `extra-combat` | `extra_combat` | `attack_payoff` | 1,5 | Angriff | – |
+| `landfall` | `land_ramp` | `landfall` | 1,25 | Länder | – |
+| `draw` | `draw` | `draw_payoff` | 1,25 | Kartenziehen | – |
+| `opp-draw` | `opp_draw` | `opp_draw_payoff` | 1,75 | Kartenziehen | – |
+| `exile-play` | `exile_play` | `exile_play_payoff` | 1,5 | Spielen aus dem Exil | – |
+| `wipe-shield` | `boardwipe` | `mass_protection` | 1,25 | lose | – |
+| `power-boost` | `power_boost` | `power_payoff` | 1 | Hohe Stärke | – |
+| `power-body` | `big_body` | `power_payoff` | 1 | Hohe Stärke | – |
+| `any-counters` | `counters_source` / `minus_source` | `any_counter_payoff` | 1 | Marker | – |
+| `minus-counters` | `minus_source` | `minus_payoff` | 1,25 | Marker | – |
+| `cycling` | `cycling` | `cycling_payoff` | 1,25 | Umwandlung | – |
+| `creature-spells` | `creature` | `creature_spell_payoff` | 0,75 | Kreaturenzauber | – |
+| `historic` | `historic` | `historic_payoff` | 1 | Historisch | – |
+| `mutate` | `mutate` | `mutate` | 1 | Mutieren | – |
+| `defender` | `defender` | `defender_payoff` | 1,25 | Verteidiger | – |
+| `activated` | `activated_creature` | `activated_payoff` | 1 | Aktivierte Fähigkeiten | – |
+| `untap-team` | `untap_team` | `tap_ability` | 1 | Aktivierte Fähigkeiten | – |
+| `team-boost` | `team_boost` | `creature` / `token_maker` | 0,6 | lose | – |
+| `creature-care` | `creature_care` / `power_payoff` | `creature` | 0,4 | lose | A hat nicht `team_boost` |
+| `equip-commander` | `equipment` | `commander` | 0,5 | lose | B ist Kreatur |
+| `ramp-top` | `ramp` | `expensive` | 0,4 | lose | – |
+| `ramp-commander` | `ramp` | `commander` | 0,5 | lose | Manabetrag von B ≥ 4 |
+| `fixing` | `mana_land` | `commander` | 0,4 | lose | Land A passt zur Farbidentität von B (Abschnitt 1.5) |
+| `protect-commander` | `protection` / `mass_protection` | `commander` | 0,75 | lose | B ist Kreatur |
+| `tutor-commander` | `tutor` | `key_card` | 0,5 | lose | – |
+
+### 1.4 Stamm und bekannte Kombos
+
+- **Stamm:** Jede Karte mit `tribe_payoff:X` wird mit jeder anderen Karte mit `tribe:X` verbunden, Gewicht **1,25**. Jeder Kreaturentyp ist ein eigenes Thema. `tribe_payoff:*` meint den häufigsten Stamm des Decks und gilt nur, wenn er mindestens 5 verschiedene Karten hat.
 - **Bekannte Kombo:** Sind alle Karten einer Kombo aus Anhang B im Deck (und gegebenenfalls das nötige Tag auf einer weiteren Karte), wird jedes Paar daraus zu einer Kante der Art `loop`.
 
-### 1.4 Gewicht einer Kante
+### 1.5 Gewicht einer Kante
 
-- Je Kartenpaar gibt es höchstens **eine positive** und **eine Konfliktkante**. Mehrere Gründe werden addiert.
-- `Gewicht = min(4, Summe der Gründe)`. Eine `loop`-Kante hat immer genau **5**.
-- Trifft dieselbe Regel in beide Richtungen zu (A→B und B→A), zählen beide. Beispiel: Zwei Karten mit `poison` ergeben 1,5 + 1,5 = 3.
+- Je Kartenpaar gibt es höchstens **eine positive** und **eine Konfliktkante**. Mehrere Gründe werden addiert, höchstens bis 4. Eine `loop`-Kante hat immer genau 5.
+- **Das Gewicht positiver Kanten bestimmt nur Darstellung und Reihenfolge.** Für den Score zählt, ob eine Verbindung mit Thema besteht. Bei Konflikten geht das Gewicht in den Abzug ein.
 - Regel `fixing`: Das Land passt, wenn sein Text „any color“, „any type“, „commander's color identity“ oder „search your library for“ enthält, wenn es einen Basislandtyp in einer Farbe des Kommandanten hat oder wenn es eine dieser Farben erzeugt. Bei einem farblosen Kommandanten muss es {C} erzeugen.
 
-### 1.5 Konfliktkanten
+### 1.6 Konfliktkanten
 
-Paarregeln, angewendet wie in 1.2:
-
-| Regel | A hat Tag | B hat Tag | Gewicht | Zusatzbedingung |
-|---|---|---|---:|---|
-| `hate-recursion` | `graveyard_hate` | `recursion` / `recurring` / `graveyard_payoff` | 2 | – |
-| `hate-death` | `graveyard_hate` | `death_payoff` | 1.5 | Text von A enthält „would be put into a graveyard“ |
-| `stop-etb` | `etb_stop` | `etb_value` / `creature_enters_payoff` | 2 | B ist Kreatur |
-| `stop-lifegain` | `no_lifegain` | `lifegain` / `lifegain_payoff` | 2 | – |
-| `stop-artifacts` | `artifact_hate` | `artifact` | 1.5 | – |
+| Regel | A hat Tag | B hat Tag | Gewicht | Art | Zusatzbedingung |
+|---|---|---|---:|---|---|
+| `hate-recursion` | `graveyard_hate` | `recursion` / `recurring` / `graveyard_payoff` | 2 | Konflikt | – |
+| `hate-death` | `graveyard_hate` | `dies_payoff` | 1,5 | Konflikt | Text von A enthält „would be put into a graveyard“ |
+| `stop-etb` | `etb_stop` | `etb_value` / `creature_enters_payoff` | 2 | Konflikt | B ist Kreatur |
+| `stop-lifegain` | `no_lifegain` | `lifegain` / `lifegain_payoff` | 2 | Konflikt | – |
+| `stop-artifacts` | `artifact_hate` | `artifact` | 1,5 | Konflikt | – |
 
 Deckweite Prüfungen (hier zählen Exemplare, die Deckgröße schließt Standardländer ein):
 
@@ -130,48 +158,98 @@ Deckweite Prüfungen (hier zählen Exemplare, die Deckgröße schließt Standard
    Dann bekommt jede `expensive`-Karte einen Konflikt mit dem Kommandanten (ohne Kommandant: mit der ersten teuren Karte).
 2. **`wipe-unprotected`**, Gewicht 1: gilt, wenn das Deck mindestens 8 Kreaturen hat und keine Karte, die selbst kein `boardwipe` ist, `mass_protection`, `recursion` oder `death_payoff` besitzt. Dann bekommt jeder `boardwipe` einen Konflikt mit jedem Kommandanten und jeder Karte mit `token_maker` oder `wide_payoff`.
 
-### 1.6 Formel
+### 1.7 Grundversorgung
 
-`N` = Anzahl der Knoten ohne Standardländer. Bei `N = 0` ist der Score 0.
+Fast jedes Deck braucht Entfernung, Mana, Karten und Schutz. Solche Karten sind **neutral**, wenn sie nicht zum Deckplan beitragen: Sie fehlen dann in Zähler und Nenner.
+
+| Gruppe (Prüfreihenfolge) | Tags | Richtwert je 100 Karten |
+|---|---|---:|
+| Entfernung, Konter, Boardwipes | `removal`, `boardwipe`, `opp_sac` | 14 |
+| Mana | `ramp`, `land_ramp`, `landcycling` | 14 |
+| Karten ziehen und suchen | `draw`, `tutor` | 12 |
+| Schutz und Verteidigung | `protection`, `mass_protection`, `pillow` | 6 |
+
+- Jede Karte gehört zur ersten passenden Gruppe. Der Richtwert wird auf die Deckgröße umgerechnet und gerundet, mindestens 1.
+- Was über dem Richtwert liegt, zählt als normale Karte ohne Beitrag.
+- Länder ohne Beitrag zum Plan sind immer neutral. Kommandanten sind nie neutral.
+
+### 1.8 Deckplan und Formel
+
+`G` = gewertete Karten: alle Knoten außer Standardländern und neutralen Karten.
 
 ```text
-isoliert     = Anzahl Knoten ohne positive Kante   (Konfliktkanten zählen nicht als Verbindung)
-vernetzung   = 1 − isoliert / N
-dichte       = Mittelwert über alle Knoten von min(1, Summe der positiven Kantengewichte des Knotens / 6)
-ketten       = Anteil der Knoten, die in mindestens einem Dreieck A–B–C–A aus positiven Kanten liegen
-abzugIsoliert = 15 × isoliert / N
-abzugKonflikt = min(15, 0,75 × Summe aller Konfliktgewichte)
+je Thema T:
+  karten(T)   = gewertete Karten mit mindestens einer Kante des Themas zu einer anderen gewerteten Karte
+  anteil      = |karten(T)| / |G|
+  überhang    = max(0, (anteil − zufall(T)) / (1 − zufall(T)))
+  auslöser    = Karten, die in einer Kante auf Seite A stehen;  belohnungen = Karten auf Seite B (beides möglich)
+  balance     = min(1, min(|auslöser|, |belohnungen|) / |karten(T)| / 0,25)
+  rang        = überhang × (0,5 + 0,5 × balance)
 
-roh   = 50 × vernetzung + 25 × dichte + 25 × ketten − abzugIsoliert − abzugKonflikt
-score = runden(begrenzen(roh, 0, 100))
+thema1 = Thema mit dem höchsten Rang
+thema2 = nächstes Thema, dessen Karten zu weniger als 80 % schon in thema1 stecken
+
+stärke         = min(1, (rang1 + 0,5 × rang2) / 1,4) ^ 1,5
+einbindung     = Anteil der gewerteten Karten, die zu thema1 oder thema2 gehören, Kommandant sind,
+                 mit einem Kommandanten eine Kante mit Thema haben oder Teil einer bekannten Kombo sind
+zusammenspiel  = Mittel der balance beider Themen, gewichtet mit ihrem Rang (ohne Thema 0)
+abzugKonflikt  = min(15, 0,75 × Summe aller Konfliktgewichte)
+
+score = runden(begrenzen(55 × stärke + 25 × einbindung + 20 × zusammenspiel − abzugKonflikt, 0, 100))
 ```
 
-Folgen aus der Formel:
+Reihenfolge: Zuerst werden die Themen gesucht. Dabei ist nur Grundversorgung ohne jede Kante mit Thema neutral. Nach der Wahl der zwei Themen wird die Grundversorgung neu bestimmt (neutral ist, was nicht zur Einbindung zählt), und alle Werte werden mit dem neuen `G` berechnet.
 
-- Isolierte Karten wirken doppelt: Sie senken die Vernetzung und kosten zusätzlich einen Abzug. Eine isolierte Karte kostet dadurch direkt 65 / N Punkte. Außerdem trägt sie nichts zu Dichte und Ketten bei.
-- Die Dichte ist je Karte bei Kantengewicht 6 gesättigt. Weitere Verbindungen derselben Karte bringen dort nichts mehr.
-- Der Konfliktabzug ist ab einem Gesamtgewicht von 20 ausgeschöpft.
+`zufall(T)` ist der Anteil, den ein Thema in zufällig gemischten Decks erreicht:
 
-Anzeige: unter 30 rot, 30 bis 69 orange bis gelb, ab 70 grün. Die Farben sind reine Darstellung.
+| Thema | Anteil |
+|---|---:|
+| Opfern und Sterben | 0,31 |
+| Friedhof | 0,28 |
+| Zaubersprüche | 0,23 |
+| Spielsteine | 0,23 |
+| Kreaturenzauber | 0,21 |
+| Artefakte | 0,21 |
+| Hohe Stärke | 0,17 |
+| Angriff | 0,13 |
+| Betreten des Spiels | 0,12 |
+| Marker | 0,11 |
+| je Kreaturentyp | 0,10 |
+| Historisch | 0,09 |
+| Kartenziehen | 0,06 |
+| Verzauberungen | 0,05 |
+| Lebenspunkte | 0,05 |
+| Ausrüstung und Auren | 0,03 |
+| Länder | 0,03 |
+| Aktivierte Fähigkeiten | 0,02 |
+| Gift | 0,01 |
+| Abwerfen | 0,01 |
+| Umwandlung | 0,00 |
+| Energie | 0,00 |
+| Spielen aus dem Exil | 0,00 |
+| Verteidiger | 0,00 |
+| Mutieren | 0,00 |
 
-### 1.7 Durchgerechnetes Beispiel
+Einordnung: 199 offizielle Commander-Precons liegen im Median bei 58, die mittleren 80 % zwischen etwa 35 und 70. Zufällig gemischte Decks mit gleichem Kommandanten liegen im Median bei 33. Anzeige: unter 30 rot, 30 bis 69 orange bis gelb, ab 70 grün.
 
-Karten: Ashnod's Altar, Blood Artist, Doomed Traveler, Rest in Peace, Mana Vault, 10 × Swamp. `N = 5`, denn Swamp zählt nicht.
+### 1.9 Durchgerechnetes Beispiel
+
+Karten: Ashnod's Altar, Blood Artist, Doomed Traveler, Rest in Peace, Swords to Plowshares, Grizzly Bears, 14 × Swamp, zusammen 20 Karten ohne Kommandant.
 
 | Kante | Regel | Gewicht |
 |---|---|---:|
 | Ashnod's Altar – Blood Artist | `outlet-payoff` | 2 |
-| Ashnod's Altar – Doomed Traveler | `fodder-outlet` | 1,5 |
-| Blood Artist – Doomed Traveler | `fodder-payoff` | 1 |
+| Doomed Traveler – Ashnod's Altar | `fodder-outlet` | 1,5 |
+| Doomed Traveler – Blood Artist | `fodder-payoff` | 1 |
 | Rest in Peace – Blood Artist | `hate-death` (Konflikt) | 1,5 |
 
-- Isoliert: Rest in Peace und Mana Vault, also 2. Vernetzung = 1 − 2/5 = 0,6.
-- Dichte = (3,5/6 + 3/6 + 2,5/6 + 0 + 0) / 5 = 0,3.
-- Ketten: Die ersten drei Karten bilden ein Dreieck, also 3/5 = 0,6.
-- Abzüge: isoliert 15 × 0,4 = 6; Konflikt 0,75 × 1,5 = 1,125.
-- Score = 30 + 7,5 + 15 − 6 − 1,125 = 45,375 → **45**.
+- Swords ist neutral (Richtwert 14 % von 20, gerundet 3). Also `G` = 5.
+- Thema „Opfern und Sterben“: 3 von 5 Karten, Anteil 0,6. Überhang = (0,6 − 0,31) / 0,69 = 0,420.
+- Auslöser: Altar, Traveler. Belohnungen: Artist, Altar. Balance = min(1, 2/3 / 0,25) = 1, Rang = 0,420.
+- Stärke = (0,420 / 1,4)^1,5 = 0,164. Einbindung = 3/5 = 0,6. Zusammenspiel = 1. Abzug = 1,125.
+- Score = 9,05 + 15 + 20 − 1,125 = 42,9 → **43**.
 
-Für dasselbe Deck ergibt sich **Bracket 4**: Mana Vault ist ein Game Changer (Stufe 3) und zugleich Fast Mana (Stufe 4). Die höhere Stufe gilt.
+Für ein Commander-Deck mit diesen Karten ergibt sich **Bracket 2**, weil kein Merkmal aus Abschnitt 2 auslöst.
 
 ## 2. Bracket
 
@@ -226,10 +304,12 @@ bracket = Maximum aller ausgelösten Mindeststufen; ohne Auslöser 2
 
 ## 3. Grenzen und häufige Fehldeutungen
 
-- Ein hoher Score heißt nicht „starkes Deck“, ein niedriger nicht „schlechtes Deck“. Ein Deck aus einzeln starken Karten kann niedrig liegen.
+- Ein hoher Score heißt nicht „starkes Deck“, ein niedriger nicht „schlechtes Deck“. Ein Deck aus einzeln starken Karten ohne gemeinsamen Plan liegt absichtlich niedrig.
+- Werte der ersten Fassung (Precon-Median 80) sind nicht mit Version 2 vergleichbar. Alte Simulationsstände sind mit „alte Berechnung“ gekennzeichnet.
+- „Neutral“ heißt nicht „überflüssig“, sondern: zählt weder für noch gegen den Score.
 - Ein Bracket ist eine Einschätzung nach Kartenmerkmalen, kein amtliches Urteil. Spielabsicht und Spielweise fließen nicht ein.
 - Kombos werden nur erkannt, wenn sie in Anhang B stehen. „Keine Kombo gefunden“ heißt nicht „keine Kombo vorhanden“.
-- Tags entstehen aus Textmustern. Ungewöhnliche Formulierungen können übersehen oder falsch zugeordnet werden.
+- Tags und Ereignisse entstehen aus Textmustern. Ungewöhnliche Formulierungen können übersehen oder falsch zugeordnet werden. Zusatzbedingungen wie „with power 4 or greater“ werden bei Ereignissen nicht geprüft.
 - Fehlt der Regeltext einer Karte, bleiben nur Tags aus Typzeile und Manabetrag. Score und Bracket können dann zu niedrig sein.
 - Die Rollen (Payoff, Outlet, Mana …) färben nur die Ansicht und beeinflussen weder Score noch Bracket.
 - Im Simulationsmodus gelten dieselben Formeln, angewendet auf das veränderte Deck. Angezeigt wird die Differenz zum Original.
@@ -238,15 +318,15 @@ bracket = Maximum aller ausgelösten Mindeststufen; ohne Auslöser 2
 ## 4. Anleitung für eine KI, die Ergebnisse erklärt
 
 1. Nenne zuerst Score und Bracket getrennt.
-2. Zerlege den Score in Vernetzung, Dichte, Ketten, Abzug für isolierte Karten und Konfliktabzug.
-3. Begründe Verbindungen mit den konkreten Regeln aus 1.2 bis 1.5, nicht mit allgemeinem Kartenwissen.
+2. Nenne den erkannten Deckplan und zerlege den Score in Stärke, Einbindung, Zusammenspiel und Konfliktabzug.
+3. Begründe Verbindungen mit den konkreten Regeln aus 1.2 bis 1.6, nicht mit allgemeinem Kartenwissen.
 4. Nenne beim Bracket die auslösende Bedingung mit der höchsten Stufe und die betroffenen Karten.
 5. Kennzeichne eigene Einschätzungen, etwa zu nicht gelisteten Kombos, ausdrücklich als nicht Teil der Berechnung.
 6. Rechne nur nach, wenn Regeltexte und Kartenliste vollständig vorliegen. Sonst sage, was fehlt.
 
 ## Anhang A: Tag-Muster
 
-Wörtlich aus `src/synergy/tags.ts`. `c.text` ist der vorbereitete Text aus 1.1, `c.type` die kleingeschriebene Typzeile.
+Wörtlich aus `src/synergy/tags.ts`. `c.text` ist der vorbereitete Text aus 1.1, `c.own` derselbe Text ohne Spielsteine für andere Spieler, `c.type` die kleingeschriebene Typzeile. `RECURS`, `TOKEN_KEYWORD` und `recursionTargets` stehen in `src/synergy/events.ts`.
 
 ```ts
 const isCreature = (c: TagContext) => /\bcreature\b/.test(c.type);
@@ -259,31 +339,29 @@ const SELF_GRAVEYARD_HATE =
 
 export const TAG_RULES: Array<[tag: string, test: TagTest]> = [
   // Opfern und Sterben
-  ["sac_outlet", /sacrifice (?:a|an|another|one or more|any number of|two|three|x) (?:other |nontoken |untapped )*(?:creatures?|permanents?|artifact or creature|creature or \w+)[^.:]*:|additional cost to cast ~, sacrifice (?:a|an|one or more|any number of|two|x) (?:creatures?|artifact or creature|permanents?)|you may sacrifice (?:a|another|one or more|any number of) (?:other )?creatures?/],
-  ["death_payoff", /whenever (?:~ or )?(?:another|a|one or more) (?:other )?(?:nontoken |nonland )?(?:creatures?|permanents?)[^,.]*(?:dies?|put into (?:a|your) graveyard from the battlefield)|whenever ~ or another [^,.]*dies|whenever (?:you|a player) sacrifices?|whenever (?:equipped|enchanted) creature dies/],
   ["death_drain", c => /whenever [^.]*(?:dies|sacrifice)[^.]*(?:loses? \d+ life|loses? x life|deals? \d+ damage)/.test(c.text)],
   ["dies_value", c => isCreature(c) && /when(?:ever)? ~ (?:enters or )?dies|\b(?:persist|undying|afterlife)\b/.test(c.text)],
-  ["recurring", /return ~ from your graveyard to (?:the battlefield|your hand)|cast ~ from your graveyard|\b(?:persist|undying|escape|unearth|embalm|eternalize|encore)\b/],
+  ["recurring", RECURS],
 
   // Spielsteine und viele Kreaturen
-  ["token_maker", /creates? (?!a (?:treasure|clue|food|map|blood|powerstone))[^.]*creature tokens?|\b(?:populate|amass|fabricate|afterlife)\b|creates? [^.]*tokens? that(?:'s| are) (?:a )?cop/],
+  ["token_maker", c => /creates? (?!a (?:treasure|clue|food|map|blood|powerstone))[^.]*creature tokens?|creates? [^.]*tokens? that(?:'s| are) (?:a )?cop/.test(c.own) || TOKEN_KEYWORD.test(c.own)],
   ["token_payoff", /tokens? (?:would be created|you control|entering)|populate|for each (?:creature )?token|twice that many (?:of those )?tokens/],
   ["wide_payoff", /creatures you control get \+|for each creature you control|number of creatures you control|\bconvoke\b|whenever you attack with (?:two|three|four|\w+ or more)/],
   ["creature_enters_payoff", /whenever (?:~ or )?(?:another|a|one or more) (?:other )?(?:nontoken )?creatures?[^,.]*enters?/],
 
   // Lebenspunkte
-  ["lifegain", /\blifelink\b|you gain (?:\d+|x|that much|life)|\bgain (?:\d+|x) life/],
+  ["lifegain", /\b(?:lifelink|extort)\b|you gain (?:\d+|x|that much|life)|\bgain (?:\d+|x) life/],
   ["lifegain_payoff", /whenever you gain life|if you (?:would gain|gained) (?:\d+ or more )?life|for each 1 life you gain|life you gained this turn/],
-  ["drain", /(?:each opponent|target opponent|target player|that player|defending player) loses (?:\d+|x|that much|half)[^.]*life/],
+  ["drain", /\bextort\b|(?:each opponent|target opponent|target player|that player|defending player) loses (?:\d+|x|that much|half)[^.]*life/],
   ["lifeloss_payoff", /whenever (?:an opponent|one or more opponents) loses? life|if an opponent lost (?:\d+ or more )?life|opponents? (?:who )?lost life this turn/],
   ["no_lifegain", /^players can't gain life|\bplayers can't gain life/],
 
   // Friedhof
-  ["recursion", /return (?:up to \w+ )?(?:target|all|each|a|another target|two|x) [^.]*cards?[^.]* from (?:your|a) graveyard|put (?:target|all|a) [^.]*cards? from (?:your|a) graveyard onto the battlefield|you may (?:cast|play) [^.]*from your graveyard/],
+  ["recursion", c => recursionTargets(c.text).length > 0],
   ["self_mill", /\bmills? (?:a|two|three|four|five|six|x|\d+|that many) cards?|put (?:the top|the rest|them|those cards)[^.]*into your graveyard|search your library for [^.]*put (?:it|them|that card) into your graveyard|\bsurveil\b|\bdredge\b/],
   ["graveyard_payoff", /(?:cards?|creatures?) (?:\w+ )*in your graveyard|\b(?:delirium|threshold|descend|undergrowth|delve|flashback|escape)\b|cards? (?:are put into|leaves?) your graveyard/],
   ["graveyard_hate", SELF_GRAVEYARD_HATE],
-  ["discard_outlet", /discard (?:a|two|three|x|your|any number of) (?:\w+ )?(?:cards?|hand)[^.:]*:|draw [^.]*(?:,|and|\. then) (?:then )?discard|additional cost to cast ~, discard/],
+  ["discard_outlet", /discard (?:a|two|three|x|your|any number of) (?:\w+ )?(?:cards?|hand)[^.:]*:|draw [^.]*(?:,|and|\. then) (?:then )?discard|\bconnives?\b|additional cost to cast ~, discard/],
   ["discard_payoff", /whenever you discard|whenever (?:a player|an opponent) discards|\bmadness\b|if you discarded/],
   ["opp_discard", /(?:each|target) (?:opponent|player) discards/],
 
@@ -310,7 +388,7 @@ export const TAG_RULES: Array<[tag: string, test: TagTest]> = [
   ["creature_care", c => !isSpell(c) && /\b(?:target|another target|up to \w+ target|a|another|each|one or more) (?:other |attacking |nontoken )*creatures? you control\b(?! with (?!power|base power|toughness))(?![^.]*:)|tap an untapped creature you control|put [^.]*\+1\/\+1 counters? on (?:each of )?(?:another |up to \w+ (?:other )?)?target creatures?|whenever you cast (?:a|another|your first) creature spell|creatures you control (?:attack|deal combat damage)|number of (?:other )?creatures you control|for each (?:other )?creature you control/.test(c.text)],
   ["power_payoff", /you control [^.]*greatest (?:power|toughness)|(?:greatest|total|highest) (?:power|toughness) (?:among |of )?(?:other )?creatures you control|creatures? you control with power (?:\d+|x) or greater|you control (?:a|another|two or more) creatures? with power|creature with power (?:\d+|x) or greater (?:you control|enters)|\b(?:ferocious|formidable)\b|creature you control deals (?:x )?damage equal to its power|(?:draw cards|life|tokens?) equal to (?:that creature's|the sacrificed creature's|the greatest) power|x is (?:that creature's|the sacrificed creature's) power/],
   ["power_boost", /(?:creature|creatures|~)[^.]*gets? \+(?:[1-9x]\d*)\/|put [^.]*\+1\/\+1 counters? on|\bdouble [^.]*power/],
-  ["big_body", c => isCreature(c) && c.card.cmc >= 5],
+  ["big_body", c => isCreature(c) && (c.card.power === undefined ? c.card.cmc >= 5 : c.card.power >= 4)],
   ["defender", c => isCreature(c) && /\bdefender\b/.test(c.text)],
   ["defender_payoff", /creatures? (?:you control )?with defender(?: you control| can attack|:)|creatures? you control with defender|sacrifice a creature with defender/],
   ["untap_team", /untap (?:all|each) (?:other )?(?:creatures|permanents|nonland permanents|artifacts)[^.]*you control/],
@@ -341,7 +419,7 @@ export const TAG_RULES: Array<[tag: string, test: TagTest]> = [
 
   // Artefakte, Verzauberungen, Ausrüstung
   ["artifact", c => /\bartifact\b/.test(c.type)],
-  ["treasure_maker", /creates? [^.]*(?:treasure|clue|food|blood|map|powerstone) tokens?|\binvestigate\b/],
+  ["treasure_maker", c => /creates? [^.]*(?:treasure|clue|food|blood|map|powerstone) tokens?|\binvestigate\b/.test(c.own)],
   ["artifact_payoff", /artifacts? (?:spells? )?you (?:control|cast)|whenever (?:another|an|one or more)(?: nontoken)? artifacts?|\b(?:affinity for artifacts|metalcraft|improvise)\b|sacrifice (?:an|another|two|three) artifacts?|whenever you cast an artifact/],
   ["artifact_hate", /activated abilities of artifacts can't be activated|(?:^|\n)artifacts [^.]*don't untap/],
   ["enchantment", c => /\benchantment\b/.test(c.type)],
@@ -355,9 +433,9 @@ export const TAG_RULES: Array<[tag: string, test: TagTest]> = [
   ["extra_combat", /additional combat phase/],
 
   // Länder und Mana
-  ["land_ramp", /search your library for [^.]*(?:land|forest|plains|island|swamp|mountain) cards?|additional lands?|put (?:a|up to \w+|any number of|that) (?:basic )?land cards?[^.]*onto the battlefield/],
+  ["land_ramp", /search your library for [^.]*(?:land|forest|plains|island|swamp|mountain) cards?[^.]*(?:battlefield|put (?:it|them|that card|those cards|one) onto)|additional lands?|put (?:a|up to \w+|any number of|that) (?:basic )?land cards?[^.]*onto the battlefield/],
   ["landfall", /\blandfall\b|whenever a land (?:you control )?enters|lands you control/],
-  ["ramp", c => !isLand(c) && (/add (?:\{|one mana|two mana|three mana|x mana|an amount|that much)|creates? [^.]*treasure tokens?|spells? (?:you cast )?costs? \{[^}]+\} less/.test(c.text) || /search your library for [^.]*(?:land|forest|plains|island|swamp|mountain) cards?[^.]*(?:onto the battlefield|put (?:it|them|that card|those cards|one) onto)/.test(c.text))],
+  ["ramp", c => !isLand(c) && (/add (?:\{|one mana|two mana|three mana|x mana|an amount|that much)|creates? [^.]*treasure tokens?|spells? (?:you cast )?costs? \{[^}]+\} less/.test(c.own) || /search your library for [^.]*(?:land|forest|plains|island|swamp|mountain) cards?[^.]*(?:onto the battlefield|put (?:it|them|that card|those cards|one) onto)/.test(c.text))],
   ["mana_land", c => isLand(c) && !c.card.isBasicLand && (/add (?:\{|one mana|two mana)|search your library for/.test(c.text) || /\b(?:plains|island|swamp|mountain|forest)\b/.test(c.type))],
   ["expensive", c => !isLand(c) && c.card.cmc >= 6],
 
@@ -373,6 +451,9 @@ export const TAG_RULES: Array<[tag: string, test: TagTest]> = [
   ["boardwipe", /(?:destroy|exile) (?:all|each) (?:other )?(?:creatures?|nonland permanents|permanents|nontoken creatures)|(?:all|each) (?:other )?creatures? gets? -|damage to each (?:other )?creature|return (?:all|each) (?:nonland permanents?|creatures?)|each (?:player|opponent) sacrifices (?:all|two|three|x|\w+) creatures/],
   ["mass_protection", /(?:creatures|permanents) you control (?:gain|have|phase|get)[^.]*(?:indestructible|hexproof|phase out|protection)|(?:creatures|permanents) you control phase out/],
   ["protection", c => /(?:target|equipped|enchanted) (?:creature|permanent)[^.]*(?:indestructible|hexproof|shroud|protection from|phases out)|(?:creatures|permanents) you control[^.]*(?:indestructible|hexproof|phase out)|commander[^.]*(?:indestructible|hexproof)/.test(c.text)],
+  // Grundversorgung ohne eigene Synergieregel (siehe utility.ts)
+  ["landcycling", /\b(?:land|plains|island|swamp|mountain|forest)cycling\b/],
+  ["pillow", /can't attack you(?: or [^.]*)? unless|prevent all combat damage|creatures can't attack you\b/],
   ["creature", isCreature]
 ];
 ```

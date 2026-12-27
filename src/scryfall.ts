@@ -579,6 +579,9 @@ export function normalizeCard(
           )
           .filter(Boolean)
           .join("\n//\n"),
+      power:
+        card.power ??
+        face?.power,
       ...(imageUri !== undefined
         ? {
             imageUri

@@ -1,6 +1,16 @@
 # Konzept: Synergie-Score Version 2
 
-Stand: 27.12.2026. Nur Konzept, am Code wurde nichts geändert. Wie heute gerechnet wird, steht in `SYNERGIE-UND-BRACKET.md`.
+Stand: 27.12.2026. **Umgesetzt**; die gültige Berechnung steht in `SYNERGIE-UND-BRACKET.md`. „Heute“ meint in diesem Dokument die erste Fassung.
+
+Ergebnis der Umsetzung, gemessen mit `tools/synergy-benchmark.mjs` an 99 Precons, aus denen das Zufallsniveau nicht abgeleitet wurde: Trennwert **0,91** (Ziel 0,80), Median 58 gegen 33 bei Zufallsdecks.
+
+Abweichungen vom Konzept:
+
+- Das zweite Thema zählt nur halb. Sonst hätten reine Stammesdecks nie hoch punkten können.
+- Themen mit nur ein, zwei Belohnungen zählen schwächer.
+- „Eingebunden“ verlangt, dass eine Karte zum Plan gehört, den Kommandanten konkret unterstützt oder Teil einer Kombo ist. Eine Mindeststärke der Verbindung gibt es nicht.
+- Landcycling gilt als Mana-Grundversorgung, nicht als Länder-Auslöser: Das Land kommt nur auf die Hand.
+- Ghostly Prison und ähnliche Karten gehören zur Gruppe „Schutz und Verteidigung“.
 
 ## 1. Ergebnis
 

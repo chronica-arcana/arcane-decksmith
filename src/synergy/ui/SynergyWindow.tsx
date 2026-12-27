@@ -5,13 +5,13 @@ import type { CardRecord, DeckRecord } from "../../types";
 import { evaluateBracket } from "../bracket";
 import { subscribeDeck } from "../channel";
 import { canAddCopy, ownedNames, synergyCardsFromDeck } from "../deckInput";
-import { buildSynergyGraph, connectivityOf } from "../graph";
+import { buildSynergyGraph } from "../graph";
 import { drawHand } from "../hand";
-import { scoreGraph } from "../score";
+import { connectivityOf, scoreGraph } from "../score";
 import { restoreSim, toSavedChanges, type SavedSim } from "../savedSims";
 import { applyChanges, diffChanges, hasChanges, INITIAL_SIM, NO_CHANGES, simReducer, type SimChanges } from "../simulation";
 import type { SynergyCard } from "../types";
-import { useCompletePool, useGameChangers } from "../useDeckBracket";
+import { useCompletePool, useGameChangers, usePowerValues } from "../useDeckBracket";
 import { activeFilters, clearFilters, computeDisplay, FILTERS, INITIAL_VIEW, keyCardIds, ROLE_COLORS, ROLE_LABELS, selectFilter, type GraphFilter, type ViewState } from "../view";
 import { CardDetails, CardSheet, CardTooltip } from "./CardInfo";
 import CardPicker from "./CardPicker";
@@ -81,7 +81,8 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
   const pointer = useRef({ x: 0, y: 0 });
   const touch = useTouchLayout();
 
-  const { pool, incomplete } = useCompletePool(deck, collection);
+  const { pool: texts, incomplete } = useCompletePool(deck, collection);
+  const pool = usePowerValues(deck, texts);
   const gameChangers = useGameChangers();
 
   const owned = useMemo(() => ownedNames(collection), [collection]);

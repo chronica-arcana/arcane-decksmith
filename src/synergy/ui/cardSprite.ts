@@ -1,5 +1,5 @@
 import { CanvasTexture, SRGBColorSpace, Sprite, SpriteMaterial } from "three";
-import type { Connectivity } from "../graph";
+import type { Connectivity } from "../score";
 import type { SynergyNode } from "../types";
 import { ROLE_COLORS, type NodeDisplay } from "../view";
 
