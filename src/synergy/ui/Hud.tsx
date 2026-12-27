@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { BracketResult } from "../bracket";
+import { reportRows, smoothChange, weakestPoint } from "../goldfishReport";
 import { scoreColor, SCORE_WEIGHTS, type ScoreBreakdown } from "../score";
+import type { GoldfishState } from "../useGoldfish";
 
 /** Zählt flüssig vom angezeigten zum neuen Wert, auch wenn mitten im Lauf eine weitere Änderung kommt. */
 function useCountUp(target: number, duration = 900): number {
@@ -102,6 +104,40 @@ export function BracketBadge({ result }: { result: BracketResult }) {
           {result.facts.flatMap(fact => [<dt key={`${fact.label}-l`}>{fact.label}</dt>, <dd key={fact.label}>{fact.value}</dd>])}
         </dl>
         <p className="synergy-note">{result.note}</p>
+      </div>
+    </div>
+  );
+}
+
+/** Tempo und Konstanz: Anteil der Testspiele, in denen das Deck rund läuft. `baseline` nur im Simulationsmodus. */
+export function TempoBadge({ state, baseline }: { state: GoldfishState; baseline: GoldfishState | null }) {
+  const { result, status } = state;
+  const settled = status === "ready" && baseline?.status === "ready";
+  const delta = settled ? smoothChange(baseline.result, result) : 0;
+  const weak = result ? weakestPoint(result) : "";
+  const value = result ? `${Math.round(result.smooth * 100)} %` : status === "pending" ? "…" : "–";
+  return (
+    <div className={`synergy-hud-item synergy-tempo${status === "pending" ? " pending" : ""}`} tabIndex={0} aria-busy={status === "pending"} aria-label={result ? `Läuft rund in ${value} der Testspiele` : "Läuft rund"}>
+      <strong>{value}</strong>
+      <span>
+        Läuft rund
+        {delta !== 0 && <em className={delta > 0 ? "up" : "down"}>{delta > 0 ? `+${delta}` : `−${-delta}`}</em>}
+      </span>
+      <div className="synergy-popover" role="tooltip">
+        {result ? (
+          <>
+            <h3>In {value} der Testspiele läuft dein Deck rund</h3>
+            {weak ? <p className="synergy-warning">{weak}</p> : <p>Keine auffällige Schwäche beim Start.</p>}
+            {settled && delta === 0 && result !== baseline.result && <p>Gegenüber dem Original kein klarer Unterschied.</p>}
+            <table>
+              <thead><tr><th scope="col">Einzelwerte</th><th scope="col">Dein Deck</th><th scope="col">Precons</th></tr></thead>
+              <tbody>{reportRows(result).map(row => <tr key={row.id}><th scope="row">{row.label}</th><td>{row.value}</td><td>{row.precons}</td></tr>)}</tbody>
+            </table>
+            <p className="synergy-note">{result.games.toLocaleString("de-DE")} Testspiele über 7 Züge ohne Gegner. Rund heißt: höchstens ein Mulligan, 4 Mana in Zug 5, bis dahin kein Farbproblem und höchstens ein Zug ohne Aktion. Das ist keine Siegchance, denn Gegner und ihre Antworten fehlen. Bei den meisten Precons läuft es in 41 bis 78 % der Spiele rund.</p>
+          </>
+        ) : status === "pending" ? <p>Testspiele laufen …</p> : status === "failed" ? <p>Die Testspiele konnten in diesem Browser nicht berechnet werden.</p> : (
+          <p>Dieses Deck lässt sich noch nicht durchspielen. Nötig sind mindestens 60 Karten mit Ländern und für fast alle Karten der Regeltext.</p>
+        )}
       </div>
     </div>
   );

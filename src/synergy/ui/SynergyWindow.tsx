@@ -11,6 +11,7 @@ import { connectivityOf, scoreGraph } from "../score";
 import { restoreSim, toSavedChanges, type SavedSim } from "../savedSims";
 import { applyChanges, diffChanges, hasChanges, INITIAL_SIM, NO_CHANGES, simReducer, type SimChanges } from "../simulation";
 import type { SynergyCard } from "../types";
+import { useGoldfish } from "../useGoldfish";
 import { useCompletePool, useGameChangers, usePowerValues } from "../useDeckBracket";
 import { activeFilters, clearFilters, computeDisplay, FILTERS, INITIAL_VIEW, keyCardIds, ROLE_COLORS, ROLE_LABELS, selectFilter, type GraphFilter, type ViewState } from "../view";
 import { CardDetails, CardSheet, CardTooltip } from "./CardInfo";
@@ -18,7 +19,7 @@ import CardPicker from "./CardPicker";
 import ContextMenu, { type MenuItem } from "./ContextMenu";
 import ExportDialog from "./ExportDialog";
 import GraphCanvas, { type GraphCanvasHandle } from "./GraphCanvas";
-import { BracketBadge, ScoreDisplay } from "./Hud";
+import { BracketBadge, ScoreDisplay, TempoBadge } from "./Hud";
 import ImportDialog from "./ImportDialog";
 import SimsDialog from "./SimsDialog";
 import { useTouchLayout } from "./touch";
@@ -95,6 +96,15 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
   }, [deck.cedh, deck.format, gameChangers]);
   const original = useMemo(() => evaluate(base), [evaluate, base]);
   const current = useMemo(() => (cards === base ? original : evaluate(cards)), [cards, base, original, evaluate]);
+  // Testspiele gibt es nur für Commander: Mulligan-Regeln und Vergleichswerte gelten nur dort
+  const originalInput = useMemo(() => (deck.format === "commander" ? { cards: base, plan: original.score.plan[0]?.cards ?? [] } : null), [deck.format, base, original]);
+  const currentInput = useMemo(
+    () => (cards === base || deck.format !== "commander" ? originalInput : { cards, reference: base, plan: current.score.plan[0]?.cards ?? [] }),
+    [cards, base, deck.format, originalInput, current]
+  );
+  const originalTempo = useGoldfish(originalInput);
+  const changedTempo = useGoldfish(currentInput === originalInput ? null : currentInput);
+  const tempo = currentInput === originalInput ? originalTempo : changedTempo;
   const { graph } = current;
   const nodesById = useMemo(() => new Map(graph.nodes.map(node => [node.id, node])), [graph]);
   const connectivity = useMemo(() => connectivityOf(graph), [graph]);
@@ -240,6 +250,7 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
       <header className="synergy-hud">
         <ScoreDisplay breakdown={current.score} baseline={sim.active ? original.score.score : null} />
         {current.bracket && <BracketBadge result={current.bracket} />}
+        {currentInput && <TempoBadge state={tempo} baseline={sim.active ? originalTempo : null} />}
         <h1>{deck.name}</h1>
       </header>
 
