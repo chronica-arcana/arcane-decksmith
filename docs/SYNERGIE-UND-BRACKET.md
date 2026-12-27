@@ -1,14 +1,15 @@
-# Synergie-Score und Bracket: exakte Berechnung
+# Synergie-Score, Bracket und „Läuft rund“: exakte Berechnung
 
-Zweck: Diese Datei beschreibt beide Berechnungen so genau, dass eine KI sie erklären, nachrechnen oder nachbauen kann.
-Maßgeblich ist der Code in `src/synergy/` (`tags.ts`, `rules.ts`, `combos.ts`, `graph.ts`, `score.ts`, `events.ts`, `utility.ts`, `bracket.ts`, `gameChangers.ts`). Weicht er von diesem Text ab, gilt der Code.
+Zweck: Diese Datei beschreibt die Berechnungen so genau, dass eine KI sie erklären, nachrechnen oder nachbauen kann.
+Maßgeblich ist der Code in `src/synergy/` (`tags.ts`, `rules.ts`, `combos.ts`, `graph.ts`, `score.ts`, `events.ts`, `utility.ts`, `bracket.ts`, `gameChangers.ts`, `manaProfile.ts`, `goldfish.ts`, `goldfishReport.ts`). Weicht er von diesem Text ab, gilt der Code.
 
 ## Kurzfassung für KI-Systeme
 
 - **Synergie-Score** = ganze Zahl von 0 bis 100. Er misst, wie viele Karten eines Decks nachweisbar am selben Plan arbeiten. Er misst **nicht** Spielstärke, Siegquote oder Preis.
 - **Bracket** = Stufe 2 bis 5 (nur Commander). Es entspricht der höchsten Stufe, die ein einzelnes Kartenmerkmal auslöst. Es ist **keine** Summe und **kein** Durchschnitt.
-- Beide Werte sind voneinander unabhängig: Der Score fließt nicht ins Bracket ein und umgekehrt. Gemeinsam nutzen sie nur die erkannten Tags und Kombos.
-- Beide Berechnungen sind deterministisch und kommen ohne KI, Zufall und Spieldaten aus. Gleiche Karten, gleiche Regeltexte und gleiche Game-Changer-Liste ergeben immer dasselbe Ergebnis.
+- **„Läuft rund“** = Anteil von 5.000 simulierten Spielen ohne Gegner, in denen das Deck ohne größere Probleme startet (nur Commander, Abschnitt 5). Es ist **keine** Siegchance.
+- Score und Bracket sind voneinander unabhängig: Der Score fließt nicht ins Bracket ein und umgekehrt. Gemeinsam nutzen sie nur die erkannten Tags und Kombos.
+- Alle Berechnungen sind deterministisch und kommen ohne KI und Spieldaten aus. Die Testspiele nutzen feste Zufallsfolgen. Gleiche Karten, gleiche Regeltexte und gleiche Game-Changer-Liste ergeben immer dasselbe Ergebnis.
 
 Ablauf: `Deck → Karten zusammenfassen → Tags und Ereignisse → Kanten → Themen → Score` und `Deck → Merkmale zählen → Bracket`.
 
@@ -323,6 +324,54 @@ bracket = Maximum aller ausgelösten Mindeststufen; ohne Auslöser 2
 4. Nenne beim Bracket die auslösende Bedingung mit der höchsten Stufe und die betroffenen Karten.
 5. Kennzeichne eigene Einschätzungen, etwa zu nicht gelisteten Kombos, ausdrücklich als nicht Teil der Berechnung.
 6. Rechne nur nach, wenn Regeltexte und Kartenliste vollständig vorliegen. Sonst sage, was fehlt.
+
+## 5. „Läuft rund“: Tempo und Konstanz
+
+Nur für Commander-Decks mit mindestens 60 Karten (ohne Kommandant), mindestens einem Land und höchstens 5 % Karten ohne Regeltext. Sonst gibt es keinen Wert.
+
+### 5.1 Was aus dem Kartentext gelesen wird (`manaProfile.ts`)
+
+- **Kosten:** aus dem Manasymbol. X zählt 2, Phyrexianisches Mana 0, Hybridmana jede der beiden Farben. Kostensenkung und Alternativkosten fehlen.
+- **Länder:** Farben, Ertrag, getappt oder nicht (auch „unless …“), Bouncelands, Fetchländer, gewählte Farbe.
+- **Ramp:** Mana-Artefakte, Mana-Kreaturen (ab dem nächsten Zug), Landverzauberungen, Landsuche, zusätzliche Landabwürfe, sofort erzeugte Treasures, Landcycling. Aktivierungskosten werden vom Ertrag abgezogen.
+- **Kartenziehen:** einmalig (Zaubersprüche, „when ~ enters“, Suchen einer Karte auf die Hand), je Zug („at the beginning of …“, Loyalitätsfähigkeiten) und als Fähigkeit gegen Mana. Sonstige Auslöser („whenever …“) zählen pauschal als eine Karte alle zwei Züge.
+- Doppelseitige Karten mit Land auf der Rückseite werden als Land gespielt, wenn sonst eines fehlt.
+
+Eine Stichprobe von 200 Karten aus Precons war zu rund 97 % richtig erkannt.
+
+### 5.2 Spielablauf (`goldfish.ts`)
+
+1. 7 Karten. Behalten bei 3 bis 5 Ländern oder bei 2 Ländern und einer Karte für höchstens 2 Mana, spätestens nach 3 Mulligans. Der erste Mulligan ist kostenlos, jeder weitere kostet eine Karte.
+2. 7 Züge, jeder mit einer gezogenen Karte (auch der erste).
+3. Land: bevorzugt die am dringendsten fehlende Farbe. Ein getapptes Land kommt, wenn das Mana diesen Zug ohnehin nicht gebraucht wird.
+4. Ausspielen, solange etwas bezahlbar ist: bis Zug 4 zuerst Ramp, dann der Kommandant, dann die teuerste Karte. Karten des Deckplans und Kartenziehen gewinnen bei Gleichstand. Farben werden wirklich bezahlt.
+5. Übriges Mana geht in wiederholbares Kartenziehen.
+
+Removal, Konter und Boardwipes werden wie andere Karten ausgespielt, haben aber keine Wirkung. Es gibt 5.000 Spiele mit festen Zufallsfolgen. Im Simulationsmodus übernehmen getauschte Karten den Platz der alten, beide Decks sehen also dieselben Hände.
+
+### 5.3 Kennzahlen
+
+„Läuft rund“ ist der Anteil der Spiele mit **allen** vier Eigenschaften: höchstens ein Mulligan, mindestens 4 Mana verfügbar in Zug 5, bis Zug 5 keine Karte, die nur an der Farbe scheitert, höchstens ein Zug zwischen 2 und 7 ohne Aktion.
+
+| Kennzahl | Bedeutung | Precons: untere 10 % / Mitte / obere 10 % |
+|---|---|---|
+| Läuft rund | siehe oben | 41 / 60 / 78 % |
+| Starthand ohne Mulligan spielbar | erste Hand behalten | 71 / 76 / 80 % |
+| Mindestens 4 Länder in Zug 4 | auch durch Ramp ins Spiel gebrachte; ein Bounceland zählt als zwei | 80 / 84 / 90 % |
+| Kommandant pünktlich | spätestens im Zug seines Manabetrags; entfällt über 7 Mana | 49 / 71 / 83 % |
+| Karte scheitert an der Farbe | mindestens einmal bis Zug 7, Mana hätte gereicht | 10 / 32 / 53 % |
+| Zu viele Länder auf der Hand | nach Zug 7 mindestens 2 Länder und höchstens eine andere Karte | 4 / 7 / 10 % |
+| Deckplan steht bis Zug 5 | drei Karten des stärksten Themas (1.8) gespielt | 7 / 49 / 81 % |
+| Ausgegebenes Mana bis Zug 7 | Durchschnitt | 22,4 / 24,3 / 26,3 |
+
+Der Hinweis nennt die Kennzahl, die am weitesten hinter der Mitte der Precons liegt, wenn sie mindestens drei Viertel des Abstands zu den schwächsten 10 % erreicht.
+
+### 5.4 Deutung
+
+- Keine Siegchance: Gegner und ihre Antworten fehlen.
+- Langsame Decks schneiden schlechter ab, auch wenn das Absicht ist.
+- Keine Länderzahl daraus ableiten: 7 Züge zeigen den Nachteil zu vieler Länder nur teilweise.
+- Unterschiede im Simulationsmodus unter 1 Prozentpunkt werden nicht angezeigt, sie liegen in der Messungenauigkeit.
 
 ## Anhang A: Tag-Muster
 

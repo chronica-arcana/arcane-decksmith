@@ -1,6 +1,17 @@
 # Konzept: Tempo und Konstanz
 
-Stand: 27.12.2026. Nur Konzept, an der App wurde nichts geändert. Die Zahlen stammen aus einem Prototyp außerhalb des Projekts, der 199 offizielle Commander-Precons durchgespielt hat.
+Stand: 27.12.2026. **Umgesetzt**; die gültige Berechnung steht in `SYNERGIE-UND-BRACKET.md`, Abschnitt 5. Die Zahlen in diesem Dokument stammen noch aus dem Prototyp.
+
+Abweichungen vom Konzept:
+
+- **7 statt 8 Züge**, weil alle Kennzahlen spätestens in Zug 7 enden.
+- **Unterschiede zählen ab 1 statt 3 Prozentpunkten.** Original und geändertes Deck bekommen dieselben Hände. Ein einzelner Tausch ist dadurch auf etwa ±0,5 Punkte genau messbar.
+- **Fetchländer suchen ein echtes Land aus dem Deck.** Im Prototyp gaben sie jede Farbe, Farbprobleme waren zu selten.
+- **Zeile „Zu viele Länder“** zählt nur Hände, auf denen sonst fast nichts mehr ist. Sonst hätten Decks mit viel Kartenziehen zu Unrecht schlecht ausgesehen.
+- **Kartenziehen** wirkt jetzt stärker, bleibt in 7 Zügen aber ein kleiner Faktor: ohne Ziehen −1,3 Mana und −1 Punkt bei „Läuft rund“.
+- Auch in der Umsetzung sehen mehr Länder leicht besser aus (+2 Punkte bei 6 Ländern mehr). Die App empfiehlt deshalb keine Länderzahl.
+
+Der Zufallsgenerator im Synergie-Prüfstand ist ersetzt. Der Trennwert bleibt bei 0,91.
 
 ## 1. Ergebnis
 

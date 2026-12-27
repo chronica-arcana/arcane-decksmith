@@ -18,6 +18,13 @@
 .synergy-hud-item .up { color: #4ade80; }
 .synergy-hud-item .down { color: #ff7b7b; }
 .synergy-bracket > strong { color: var(--gold-bright); }
+.synergy-tempo > strong { color: var(--text); white-space: nowrap; }
+.synergy-tempo.pending > strong { opacity: 0.55; }
+.synergy-popover table { width: 100%; margin-top: 10px; border-collapse: collapse; }
+.synergy-popover thead th { color: var(--gold-bright); }
+.synergy-popover th { padding: 2px 0; font-weight: 400; text-align: left; }
+.synergy-popover td, .synergy-popover thead th:not(:first-child) { padding: 2px 0 2px 12px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.synergy-popover td:last-child { color: var(--muted); }
 .synergy-popover { position: absolute; top: calc(100% + 8px); left: 0; display: none; width: 340px; max-width: calc(100vw - 32px); max-height: 70vh; overflow: auto; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-panel-solid); box-shadow: var(--shadow-deep); font-size: 0.84rem; cursor: default; }
 /* Brücke zwischen Badge und Panel, damit es beim Hineinfahren offen bleibt */
 .synergy-hud-item:hover::after, .synergy-hud-item:focus::after { content: ""; position: absolute; top: 100%; left: 0; right: 0; height: 9px; }
@@ -163,7 +170,13 @@
   .synergy-sims li > button { flex: 1; }
 }
 @media (max-width: 420px) {
+  .touch .synergy-hud h1 { display: none; }
+  .touch .synergy-hud { gap: 6px; max-width: calc(100% - 20px); }
+  .touch .synergy-hud-item { flex: 1; min-width: 0; padding: 6px 8px; }
+  .touch .synergy-hud-item em { margin-left: 3px; }
   .synergy-toolbar button { padding: 0 10px; font-size: 0.86rem; }
+  .synergy-toolbar { gap: 6px; }
+  .synergy-toolbar .add { flex: 1 0 auto; }
 }
 @media (max-height: 480px) {
   .touch.simulating .synergy-banner { right: 0; left: auto; transform: none; border-radius: 0 0 0 14px; }

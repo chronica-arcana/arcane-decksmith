@@ -8,63 +8,16 @@
  * Daten: https://mtgjson.com/api/v5/AtomicCards.json.gz und …/AllDeckFiles.tar.gz (nicht im Repo).
  * Jedes zweite Precon dient zur Eichung, die übrigen nur zur Prüfung. Zielwert dort: Trennwert ≥ 0,80.
  */
-import fs from "node:fs";
-import path from "node:path";
-import { createServer } from "vite";
+import { close, load, loadDecks, quantile } from "./precons.mjs";
 
-const [cardFile, deckDir] = process.argv.slice(2);
-if (!cardFile || !deckDir) throw new Error("Aufruf: node tools/synergy-benchmark.mjs <AtomicCards.json> <Deck-Ordner>");
+const { buildSynergyGraph } = await load("graph.ts");
+const { deckPlan, deckThemes, scoreGraph } = await load("score.ts");
+const { randomFrom } = await load("goldfish.ts");
 
-const vite = await createServer({ root: path.resolve(import.meta.dirname, ".."), server: { middlewareMode: true }, appType: "custom", logLevel: "error", optimizeDeps: { noDiscovery: true } });
-const { buildSynergyGraph } = await vite.ssrLoadModule("/src/synergy/graph.ts");
-const { deckPlan, deckThemes, scoreGraph } = await vite.ssrLoadModule("/src/synergy/score.ts");
-
-const atomic = JSON.parse(fs.readFileSync(cardFile, "utf8")).data;
-const byFront = new Map(Object.keys(atomic).map(name => [name.split(" // ")[0], name]));
-function toCard(name, extra = {}) {
-  const faces = atomic[name] ?? atomic[byFront.get(name.split(" // ")[0])];
-  if (!faces) return null;
-  const [first] = faces;
-  const power = Number.parseInt(first.power, 10);
-  return {
-    id: first.name.split(" // ")[0].toLowerCase(), name: first.name, count: 1, typeLine: faces.map(face => face.type).join(" // "),
-    oracleText: faces.map(face => face.text ?? "").join("\n//\n"), manaCost: first.manaCost ?? "", cmc: first.manaValue, colorIdentity: first.colorIdentity,
-    ...(Number.isNaN(power) ? {} : { power }), isCommander: false, isBasicLand: /^Basic/.test(first.type), isOwned: true, isSimulated: false, gameChanger: false, ...extra
-  };
-}
-
-function loadDecks() {
-  const files = fs.readdirSync(deckDir, { recursive: true }).filter(file => file.endsWith(".json")).sort();
-  const decks = new Map();
-  for (const file of files) {
-    const { data } = JSON.parse(fs.readFileSync(path.join(deckDir, file), "utf8"));
-    if (data?.type !== "Commander Deck" || decks.has(data.name)) continue;
-    const cards = new Map();
-    for (const [list, isCommander] of [[data.commander, true], [data.mainBoard, false]]) {
-      for (const { name, count } of list ?? []) {
-        const card = toCard(name, { isCommander });
-        if (!card) continue;
-        const known = cards.get(card.id);
-        if (known) known.count += count;
-        else cards.set(card.id, { ...card, count });
-      }
-    }
-    const list = [...cards.values()];
-    const size = list.reduce((sum, card) => sum + card.count, 0);
-    if (size >= 98 && size <= 102 && list.some(card => card.isCommander)) decks.set(data.name, { name: data.name, cards: list });
-  }
-  return [...decks.values()];
-}
-
-/** Reproduzierbarer Zufall, damit zwei Läufe vergleichbar sind. */
-function random(seed) {
-  let state = seed;
-  return () => (state = (state * 1103515245 + 12345) % 2147483648) / 2147483648;
-}
 const kind = card => (/Land/.test(card.typeLine) ? "land" : /Creature/.test(card.typeLine) ? "creature" : /Instant|Sorcery/.test(card.typeLine) ? "spell" : "permanent");
 
 function shuffled(decks, pool, seed) {
-  const next = random(seed);
+  const next = randomFrom(seed);
   return decks.map(deck => {
     const colors = new Set(deck.cards.filter(card => card.isCommander).flatMap(card => card.colorIdentity));
     const legal = pool.filter(card => card.colorIdentity.every(color => colors.has(color)));
@@ -83,7 +36,6 @@ function shuffled(decks, pool, seed) {
   });
 }
 
-const quantile = (values, p) => [...values].sort((a, b) => a - b)[Math.floor(p * (values.length - 1))];
 const auc = (real, mixed) => real.flatMap(a => mixed.map(b => (a > b ? 1 : a === b ? 0.5 : 0))).reduce((sum, value) => sum + value, 0) / (real.length * mixed.length);
 
 const decks = loadDecks();
@@ -115,4 +67,4 @@ for (const [label, group, seed] of [["Eichung", training, 23], ["Prüfung", test
   }
   if (process.argv.includes("--decks")) for (const item of real) console.log(`  ${String(item.score).padStart(3)} ${item.name}: ${item.plan.map(theme => `${theme.label} ${theme.cards.length} (b ${theme.balance.toFixed(2)})`).join(", ")}`);
 }
-await vite.close();
+await close();
