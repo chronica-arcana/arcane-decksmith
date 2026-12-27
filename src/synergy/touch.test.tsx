@@ -126,13 +126,13 @@ describe("Bedienung am Handy", () => {
     fireEvent.click(backdrop, { detail: 1 });
     expect(screen.queryByRole("menu")).toBeNull();
     click("☰ Menü");
-    expect(screen.getByRole("menuitem", { name: "Export laden …" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Deckliste importieren …" })).toBeTruthy();
   });
   it("lässt die Bedienung mit der Maus unverändert", async () => {
     await open(false);
     expect(screen.queryByRole("navigation", { name: "Bedienung" })).toBeNull();
     act(() => scene.onSelect("alpha"));
     expect(screen.queryByRole("region", { name: /Ausgewählt/ })).toBeNull();
-    expect(button("Export laden")).toBeTruthy();
+    expect(button("Deckliste importieren")).toBeTruthy();
   });
 });

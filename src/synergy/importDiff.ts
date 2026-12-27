@@ -48,10 +48,10 @@ export interface ImportPlan {
   skipped: string[];
 }
 
-/** Wendet einen eingelesenen Bericht auf das heutige Deck an. Was nicht mehr passt, wird ausgelassen und gemeldet. */
-export function planImport(diff: ImportedDiff, base: SynergyCard[], find: (id: string) => SynergyCard | undefined, format: DeckRecord["format"]): ImportPlan {
+/** Wendet einen eingelesenen Bericht auf das heutige Deck (oder auf `start`) an. Was nicht mehr passt, wird ausgelassen und gemeldet. */
+export function planImport(diff: ImportedDiff, base: SynergyCard[], find: (id: string) => SynergyCard | undefined, format: DeckRecord["format"], start: SimChanges = NO_CHANGES): ImportPlan {
   const skipped: string[] = [];
-  let changes = NO_CHANGES;
+  let changes = start;
   const copies = (count: number) => (count > 1 ? `${count}× ` : "");
 
   for (const { name, count } of diff.removed) {
@@ -79,6 +79,6 @@ export function planImport(diff: ImportedDiff, base: SynergyCard[], find: (id: s
     if (placed < count) skipped.push(`${copies(count - placed)}${name}: schon so oft wie erlaubt im Deck`);
   }
 
-  const swaps = pairs.filter(pair => (changes.removed[pair.from] ?? 0) > 0 && changes.added.some(card => card.id === pair.to));
+  const swaps = [...start.swaps, ...pairs].filter(pair => (changes.removed[pair.from] ?? 0) > 0 && changes.added.some(card => card.id === pair.to));
   return { changes: { ...changes, swaps }, skipped };
 }

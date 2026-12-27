@@ -1660,3 +1660,23 @@ export async function getCardsByNames(names: string[]): Promise<CardRecord[]> {
   }
   return cards;
 }
+
+/** Übersetzt deutsche Kartennamen: aufgedruckter Name → englischer Name. Unbekannte fehlen im Ergebnis. */
+export async function englishNamesFor(germanNames: string[]): Promise<Array<{ printed: string; name: string }>> {
+  const result: Array<{ printed: string; name: string }> = [];
+  for (let index = 0; index < germanNames.length; index += 15) {
+    const wanted = germanNames.slice(index, index + 15).map(name => `!"${escapeScryfallSearchValue(name)}"`).join(" OR ");
+    const params = new URLSearchParams({ q: `lang:de (${wanted})`, unique: "cards" });
+    try {
+      const response = await getJson<SearchResponse>(`${API}/cards/search?${params.toString()}`);
+      for (const card of response.data) {
+        const printed = card.printed_name ?? card.card_faces?.[0]?.printed_name;
+        if (printed) result.push({ printed, name: card.name });
+      }
+    } catch (error) {
+      // Kein Treffer ist bei Scryfall ein 404
+      if (isTemporaryScryfallError(error)) throw error;
+    }
+  }
+  return result;
+}
