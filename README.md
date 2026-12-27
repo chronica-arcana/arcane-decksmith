@@ -53,7 +53,7 @@ Der Quellcode des Workers liegt in `worker/ai-worker.js` (eine Datei, direkt in 
 Einrichtung Schritt für Schritt: [docs/MIGRATION-SUPABASE.md](docs/MIGRATION-SUPABASE.md).
 
 - Authentication: E-Mail/Passwort. Die App hat **keine Selbstregistrierung und kein „Passwort vergessen“**; Konten und Passwörter verwaltet der Administrator im Supabase Dashboard (*Authentication → Users*). Zusätzlich sollte dort die Registrierung deaktiviert sein (*Sign In / Providers → „Allow new users to sign up“ aus*).
-- Datenbank: `supabase/migrations/*.sql` im SQL Editor ausführen. Tabellen: `profiles`, `collection_cards`, `decks`, `market_listings`. Zugriff nur über Row Level Security, Eingaben werden per CHECK-Constraints geprüft (Ersatz für die früheren Firestore-Regeln).
+- Datenbank: `supabase/migrations/*.sql` im SQL Editor ausführen. Tabellen: `profiles`, `collection_cards`, `decks`, `market_listings`, `deck_simulations` (gespeicherte Simulationsstände). Zugriff nur über Row Level Security, Eingaben werden per CHECK-Constraints geprüft (Ersatz für die früheren Firestore-Regeln).
 - **URL-Import (Moxfield, Archidekt, Deckstats)** läuft über den Cloudflare Worker (nächster Abschnitt). Moxfield blockiert automatisierte Abrufe gelegentlich; dann hilft der CSV/TXT-Export aus Moxfield.
 
 ### URL-Import über Cloudflare Worker

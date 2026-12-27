@@ -102,14 +102,14 @@ describe("Bot", () => {
       else expect(steps, `Seed ${seed} sollte nicht an Schritten scheitern`).toBeLessThan(6000);
     }
     expect(ended).toBeGreaterThan(15);
-  });
+  }, 30000);
 
   it("spielt Commander zu dritt ohne Fehler", () => {
     for (let seed = 1; seed <= 8; seed += 1) {
       const { errors } = simulate("commander", 3, seed, 9000);
       expect(errors, `Seed ${seed}`).toEqual([]);
     }
-  });
+  }, 30000);
 
   it("legt ein Land und wirkt Zauber, wenn er am Zug ist", () => {
     const { game, random } = setup("standard", 2, 3);

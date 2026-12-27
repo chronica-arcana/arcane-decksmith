@@ -4,8 +4,8 @@ import { download } from "../../importExport";
 import { showToast } from "../../toast";
 import { EXPORT_FILES, exportDiff, type ExportFormat, type ExportInput } from "../exportDiff";
 
-/** Beim Verlassen der Simulation: Änderungen exportieren, verwerfen oder weiter simulieren. */
-export default function ExportDialog({ input, onDiscard, onContinue }: { input: ExportInput; onDiscard: () => void; onContinue: () => void }) {
+/** Beim Verlassen der Simulation: Änderungen speichern, exportieren, verwerfen oder weiter simulieren. */
+export default function ExportDialog({ input, onSave, onDiscard, onContinue }: { input: ExportInput; onSave: () => void; onDiscard: () => void; onContinue: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useDialogA11y(ref, onContinue);
   const [format, setFormat] = useState<ExportFormat>("text");
@@ -46,6 +46,7 @@ export default function ExportDialog({ input, onDiscard, onContinue }: { input: 
           >
             Herunterladen
           </button>
+          <button type="button" className="secondary" onClick={onSave}>Stand speichern …</button>
           <span />
           <button type="button" className="secondary" onClick={onContinue}>Weiter simulieren</button>
           <button type="button" className={exported ? "secondary" : "danger ghost"} onClick={onDiscard}>{exported ? "Simulation beenden" : "Verwerfen"}</button>

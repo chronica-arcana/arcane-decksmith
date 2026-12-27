@@ -100,7 +100,7 @@ describe("Bedienung am Handy", () => {
   const open = async (touch: boolean) => {
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: touch && query.includes("coarse"), addEventListener: () => undefined, removeEventListener: () => undefined }));
     const { SynergyView } = await import("./ui/SynergyWindow");
-    render(<SynergyView deck={deck} collection={collection} />);
+    render(<SynergyView uid="u" deck={deck} collection={collection} />);
   };
   const button = (name: string | RegExp) => screen.getByRole("button", { name });
   const click = (name: string | RegExp) => fireEvent.click(button(name));
