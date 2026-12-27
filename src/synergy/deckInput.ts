@@ -19,6 +19,7 @@ export function toSynergyCard(card: CardRecord, extra: Partial<SynergyCard> = {}
     oracleText: card.oracleText ?? "",
     manaCost: card.manaCost ?? "",
     cmc: card.manaValue ?? 0,
+    ...(/^\d+$/.test(card.power ?? "") ? { power: Number(card.power) } : {}),
     colorIdentity: card.colorIdentity ?? [],
     ...(prices.length > 0 ? { price: Math.min(...prices) } : {}),
     imageUrl: card.imageUris?.normal ?? card.imageUris?.large ?? card.imageUris?.small ?? card.imageUri,
@@ -35,7 +36,12 @@ function knownCards(deck: DeckRecord, pool: CardRecord[]): Map<string, CardRecor
   const known = new Map<string, CardRecord>();
   for (const card of deck.sourceCards ?? []) known.set(card.id, card);
   // Sammlung gewinnt (aktuellere Preise), außer ihr fehlt der Regeltext
-  for (const card of pool) if (card.oracleText !== undefined || !known.has(card.id)) known.set(card.id, card);
+  for (const card of pool) {
+    const before = known.get(card.id);
+    if (card.oracleText === undefined && before) continue;
+    // Ältere Einträge kennen die Stärke noch nicht: nachgeladenen Wert behalten
+    known.set(card.id, card.power === undefined && before?.power !== undefined ? { ...card, power: before.power } : card);
+  }
   return known;
 }
 
@@ -47,6 +53,15 @@ export function missingCardIds(deck: DeckRecord, pool: CardRecord[]): string[] {
       const card = known.get(id);
       return !card || (card.oracleText === undefined && !card.isBasicLand);
     });
+}
+
+/** Kreaturen, deren Stärke lokal fehlt (vor deren Einführung gespeichert). Nur für den Synergie-Score nötig. */
+export function missingPowerIds(deck: DeckRecord, pool: CardRecord[]): string[] {
+  const known = knownCards(deck, pool);
+  return [...new Set([...deck.commanderIds, ...deck.cards.map(card => card.id)])].filter(id => {
+    const card = known.get(id);
+    return card?.power === undefined && /\bCreature\b/.test(card?.typeLine ?? "");
+  });
 }
 
 export function ownedNames(collection: CardRecord[]): Set<string> {

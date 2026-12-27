@@ -27,7 +27,7 @@ export const KNOWN_COMBOS: KnownCombo[] = [
   ...pairs("Basalt Monolith", ["Rings of Brighthearth", "Power Artifact", "Forsaken Monument"], "Unendlich farbloses Mana"),
   ...pairs("Food Chain", ["Eternal Scourge", "Misthollow Griffin", "Squee, the Immortal"], "Unendlich Mana für Kreaturen"),
   ...pairs("Worldgorger Dragon", ["Animate Dead", "Necromancy", "Dance of the Dead"], "Unendlich Mana"),
-  ...pairs("Helm of Obedience", ["Rest in Peace", "Leyline of the Void"], "Mühlt eine ganze Bibliothek"),
+  ...pairs("Helm of Obedience", ["Rest in Peace", "Leyline of the Void"], "Millt eine ganze Bibliothek"),
   ...pairs("Mindcrank", ["Bloodchief Ascension", "Duskmantle Guildmage"], "Unendlich Millen und Lebensverlust"),
   ...pairs("Chain of Smog", ["Witherbloom Apprentice", "Professor Onyx"], "Unendlicher Lebensentzug"),
   ...pairs("Niv-Mizzet, Parun", ["Curiosity", "Ophidian Eye", "Tandem Lookout"], "Unendlich Schaden (bis die Bibliothek leer ist)"),
@@ -37,7 +37,7 @@ export const KNOWN_COMBOS: KnownCombo[] = [
   { cards: ["Mikaeus, the Unhallowed", "Triskelion"], result: "Unendlich Schaden" },
   { cards: ["Heliod, Sun-Crowned", "Walking Ballista"], result: "Unendlich Schaden" },
   { cards: ["Devoted Druid", "Vizier of Remedies"], result: "Unendlich grünes Mana" },
-  { cards: ["Painter's Servant", "Grindstone"], result: "Mühlt eine ganze Bibliothek" },
+  { cards: ["Painter's Servant", "Grindstone"], result: "Millt eine ganze Bibliothek" },
   { cards: ["Archangel of Thune", "Spike Feeder"], result: "Unendlich Leben und Marker" },
   { cards: ["Scurry Oak", "Rosie Cotton of South Lane"], result: "Unendlich viele Spielsteine" },
   { cards: ["Chatterfang, Squirrel General", "Pitiless Plunderer"], result: "Unendlich viele Tode und Schätze" },
@@ -48,8 +48,8 @@ export const KNOWN_COMBOS: KnownCombo[] = [
   { cards: ["Aggravated Assault", "Savage Ventmaw"], result: "Unendlich viele Kampfphasen" },
   { cards: ["Gravecrawler", "Phyrexian Altar"], result: "Unendlich viele Tode", note: "braucht einen weiteren Zombie" },
   { cards: ["Karmic Guide", "Reveillark"], result: "Unendlich viele Tode", needsTag: "sac_outlet" },
-  { cards: ["The Gitrog Monster", "Dakmor Salvage"], result: "Zieht und mühlt die ganze Bibliothek", needsTag: "discard_outlet" },
+  { cards: ["The Gitrog Monster", "Dakmor Salvage"], result: "Zieht und millt die ganze Bibliothek", needsTag: "discard_outlet" },
   { cards: ["Sword of the Meek", "Thopter Foundry", "Ashnod's Altar"], result: "Unendlich Leben und farbloses Mana" },
   { cards: ["Sword of the Meek", "Thopter Foundry", "Krark-Clan Ironworks"], result: "Unendlich Leben und farbloses Mana" },
-  { cards: ["Underworld Breach", "Brain Freeze", "Lion's Eye Diamond"], result: "Mühlt alle Bibliotheken" }
+  { cards: ["Underworld Breach", "Brain Freeze", "Lion's Eye Diamond"], result: "Millt alle Bibliotheken" }
 ];

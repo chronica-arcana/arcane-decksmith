@@ -172,6 +172,7 @@ export function compactSourceCards(
     colorIdentity: card.colorIdentity,
     typeLine: card.typeLine,
     oracleText: card.oracleText,
+    power: card.power,
     imageUri: card.imageUri ?? card.imageUris?.normal,
     imageUris: card.imageUris?.normal ? { normal: card.imageUris.normal } : undefined,
     legalities: card.legalities

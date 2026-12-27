@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { evaluateBracket } from "./bracket";
-import { canAddCopy, synergyCardsFromDeck } from "./deckInput";
+import { canAddCopy, missingPowerIds, synergyCardsFromDeck } from "./deckInput";
 import { exportDiff } from "./exportDiff";
-import { buildSynergyGraph, connectivityOf, LOOP_WEIGHT } from "./graph";
+import { buildSynergyGraph, LOOP_WEIGHT } from "./graph";
 import { drawHand } from "./hand";
-import { scoreColor, scoreGraph } from "./score";
+import { connectivityOf, scoreColor, scoreGraph } from "./score";
 import { applyChanges, diffChanges, INITIAL_SIM, simReducer } from "./simulation";
 import { tagsOf } from "./tags";
 import type { SynergyCard } from "./types";
@@ -132,22 +132,54 @@ describe("Graph", () => {
 });
 
 describe("Score", () => {
-  it("steigt mit Vernetzung, sinkt mit toten Karten und Konflikten, bleibt in 0–100", () => {
-    const tight = scoreGraph(buildSynergyGraph([altar, artist, fodder])).score;
-    const dead = scoreGraph(buildSynergyGraph([altar, artist, fodder, vanilla])).score;
-    const conflict = scoreGraph(buildSynergyGraph([altar, artist, fodder, rip])).score;
-    expect(tight).toBeGreaterThan(80);
-    expect(dead).toBeLessThan(tight);
-    expect(conflict).toBeLessThan(dead);
-    expect(scoreGraph(buildSynergyGraph([vanilla])).score).toBe(0);
-    expect(scoreGraph(buildSynergyGraph([])).score).toBe(0);
+  const score = (cards: SynergyCard[]) => scoreGraph(buildSynergyGraph(cards));
+  const many = (count: number, base: SynergyCard) => Array.from({ length: count }, (_, i) => ({ ...base, id: `${base.id} ${i}`, name: `${base.name} ${i}` }));
+  // Ohne Eigennamen im Text, damit die Kopien ihren Text auf sich selbst beziehen
+  const outlet = card("Altar", "Artifact", "Sacrifice a creature: Scry 1.");
+  const payoff = card("Priester", "Creature — Cleric", "Whenever a creature you control dies, scry 1.");
+  const body = card("Futter", "Creature — Rat", "When this creature dies, scry 1.");
+  const plan = [...many(8, outlet), ...many(8, payoff), ...many(8, body)];
+
+  it("erkennt den Deckplan mit Auslösern und Belohnungen und sinkt mit Karten ohne Beitrag und Konflikten", () => {
+    const tight = score(plan);
+    expect(tight.plan[0]).toMatchObject({ label: "Opfern und Sterben", payoffs: 16, balance: 1 });
+    expect(tight.score).toBeGreaterThan(70);
+    const dead = score([...plan, ...many(6, vanilla)]);
+    expect(dead.outside).toHaveLength(6);
+    expect(dead.score).toBeLessThan(tight.score);
+    expect(score([...plan, rip]).score).toBeLessThan(tight.score);
   });
 
-  it("erreicht 100 nur bei dichtem, vollständig verkettetem Deck", () => {
-    const outlets = Array.from({ length: 4 }, (_, i) => ({ ...altar, id: `o${i}`, name: `Altar ${i}` }));
-    const payoffs = Array.from({ length: 4 }, (_, i) => ({ ...artist, id: `p${i}`, name: `Artist ${i}`, oracleText: "Whenever a creature dies, you gain 1 life." }));
-    const bodies = Array.from({ length: 4 }, (_, i) => ({ ...fodder, id: `f${i}`, name: `Futter ${i}`, oracleText: "When this creature dies, draw a card." }));
-    expect(scoreGraph(buildSynergyGraph([...outlets, ...payoffs, ...bodies])).score).toBe(100);
+  it("bleibt bei leeren Decks und ohne gemeinsamen Plan bei 0", () => {
+    expect(score([]).score).toBe(0);
+    expect(score([vanilla])).toMatchObject({ score: 0, plan: [] });
+    expect(score([vanilla]).hint).toContain("Kein klarer Deckplan");
+  });
+
+  it("wertet Grundversorgung bis zum Richtwert neutral, darüber hinaus als Karten ohne Beitrag", () => {
+    const swamps = card("Swamp", "Basic Land — Swamp", "", { count: 76 });
+    const exile = card("Verbannung", "Instant", "Exile target creature.");
+    const before = score([...plan, swamps]);
+    const some = [...plan, { ...swamps, count: 66 }, ...many(10, exile)];
+    expect(score(some).score).toBe(before.score);
+    expect(connectivityOf(buildSynergyGraph(some)).get("verbannung 0")).toBe("neutral");
+    const tooMany = score([...plan, { ...swamps, count: 46 }, ...many(30, exile)]);
+    expect(tooMany.supply[0]).toMatchObject({ count: 30, target: 14 });
+    expect(tooMany.outside).toHaveLength(16);
+    expect(tooMany.score).toBeLessThan(before.score);
+  });
+
+  it("lässt eine einzelne Belohnung nicht als vollen Plan gelten", () => {
+    const whisperer = card("Flüsterer", "Creature — Elf", "Whenever you cast a creature spell, scry 1.");
+    const thin = score([whisperer, ...many(20, vanilla)]);
+    expect(thin.plan[0].balance).toBeLessThan(0.25);
+    expect(thin.hint).toContain("kommt nur 1 Belohnung.");
+    expect(thin.score).toBeLessThan(score(plan).score - 15);
+  });
+
+  it("zählt reine Stammesdecks hoch, auch ohne zweites Thema", () => {
+    const lord = card("Lord", "Creature — Zombie", "Other Zombies you control have menace.");
+    expect(score([...many(6, lord), ...many(14, card("Schlurfer", "Creature — Zombie"))]).score).toBeGreaterThan(70);
   });
 
   it("Farbskala: rot, orange/gelb, grün", () => {
@@ -250,6 +282,14 @@ describe("Deck-Übernahme und Starthand", () => {
     expect(cards[0]).toMatchObject({ name: "Boss", isCommander: true, isOwned: true });
     expect(cards[1]).toMatchObject({ name: "Rat", count: 3, isOwned: false });
     expect(canAddCopy(cards, cards[1], "commander")).toBe(false);
+  });
+
+  it("ergänzt die nachgeladene Stärke bei älteren Sammlungseinträgen", () => {
+    expect(missingPowerIds(deck, [])).toEqual(["c", "a1", "a2"]);
+    const pool = [record("a1", "Rat", { power: "4" }), record("c", "Boss", { power: "*" }), record("a1", "Rat"), record("a2", "Rat")];
+    expect(missingPowerIds(deck, pool)).toEqual(["a2"]);
+    const cards = synergyCardsFromDeck(deck, pool, new Set());
+    expect(cards.map(item => item.power)).toEqual([undefined, 4]);
   });
 
   it("zieht 7 Karten ohne Kommandant und nie mehr Exemplare als vorhanden", () => {

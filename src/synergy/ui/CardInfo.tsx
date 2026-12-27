@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { useDialogA11y } from "../../components/useDialogA11y";
-import { edgesOf, type Connectivity } from "../graph";
+import { edgesOf } from "../graph";
+import type { Connectivity } from "../score";
 import type { SynergyGraph, SynergyNode } from "../types";
 import { ROLE_COLORS, ROLE_LABELS } from "../view";
 import type { MenuItem } from "./ContextMenu";
@@ -8,7 +9,8 @@ import type { MenuItem } from "./ContextMenu";
 const EUR = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
 const CONNECTIVITY_TEXT: Partial<Record<Connectivity, string>> = {
   isolated: "Isoliert: keine Synergie mit dem restlichen Deck",
-  weak: "Nur lose angebunden"
+  weak: "Nur lose angebunden",
+  neutral: "Grundversorgung: zählt weder für noch gegen den Score"
 };
 
 function Header({ node, connectivity }: { node: SynergyNode; connectivity: Connectivity }) {
@@ -21,7 +23,7 @@ function Header({ node, connectivity }: { node: SynergyNode; connectivity: Conne
         {!node.isOwned && " · nicht im Besitz"}
         {node.isSimulated && " · simuliert"}
       </p>
-      {CONNECTIVITY_TEXT[connectivity] && <p className="synergy-warning">{CONNECTIVITY_TEXT[connectivity]}</p>}
+      {CONNECTIVITY_TEXT[connectivity] && <p className={connectivity === "neutral" ? "synergy-note" : "synergy-warning"}>{CONNECTIVITY_TEXT[connectivity]}</p>}
     </>
   );
 }

@@ -1,6 +1,7 @@
 import { KNOWN_COMBOS } from "./combos";
-import { CONFLICT_RULES, DECK_LIMITS, SYNERGY_RULES, type TagRule } from "./rules";
-import { deckTribes, roleOfTags, tagsOf } from "./tags";
+import { eventsOf, feeds, triggersOn } from "./events";
+import { CONFLICT_RULES, DECK_LIMITS, EVENT_RULES, FODDER_RULE, SYNERGY_RULES, TRIBE_WEIGHT, type TagRule } from "./rules";
+import { deckTribes, normalizedText, roleOfTags, tagsOf } from "./tags";
 import type { ComboHit, EdgeKind, EdgeReason, SynergyCard, SynergyEdge, SynergyGraph, SynergyNode } from "./types";
 
 /** Gewicht einer Endlosschleife; liegt über jeder Summe normaler Synergien. */
@@ -41,8 +42,25 @@ function applyRule(rule: TagRule, kind: EdgeKind, nodes: SynergyNode[], edges: E
         ruleId: rule.id,
         kind,
         weight: rule.weight,
+        from: a.id,
         text: rule.text.replace("{a}", a.name).replace("{b}", b.name)
       });
+    }
+  }
+}
+
+/** Sterben, Opfern, Verlassen: verbindet Verursacher nur mit Fähigkeiten, die dadurch wirklich auslösen. */
+function applyEvents(nodes: SynergyNode[], edges: EdgeCollector) {
+  const events = nodes.map(node => ({ node, ...eventsOf(node, normalizedText(node)) }));
+  const outlets = events.map(({ node, causes }) => ({ node, list: causes.filter(cause => cause.source === "outlet") })).filter(item => item.list.length > 0);
+  const payoffs = events.filter(item => item.triggers.length > 0);
+  const add = (a: SynergyNode, b: SynergyNode, rule: { id: string; weight: number; text: string }) =>
+    edges.add(a.id, b.id, { ruleId: rule.id, kind: "synergy", weight: rule.weight, from: a.id, text: rule.text.replace("{a}", a.name).replace("{b}", b.name) });
+  for (const { node, causes } of events) {
+    for (const cause of causes) {
+      for (const payoff of payoffs) if (payoff.triggers.some(trigger => triggersOn(cause, trigger))) add(node, payoff.node, EVENT_RULES[cause.source]);
+      if (cause.source !== "fodder" && !(cause.source === "self" && cause.token)) continue;
+      for (const outlet of outlets) if (outlet.list.some(item => feeds(cause, item))) add(node, outlet.node, FODDER_RULE);
     }
   }
 }
@@ -66,7 +84,8 @@ function applyTribes(nodes: SynergyNode[], edges: EdgeCollector) {
         edges.add(member.id, payoff.id, {
           ruleId: `tribe:${tribe}`,
           kind: "synergy",
-          weight: 1.25,
+          weight: TRIBE_WEIGHT,
+          from: member.id,
           text: `${payoff.name} unterstützt den Kreaturentyp ${tribe[0].toUpperCase()}${tribe.slice(1)} (${member.name})`
         });
       }
@@ -157,6 +176,7 @@ export function buildSynergyGraph(cards: SynergyCard[]): SynergyGraph {
   const edges = new EdgeCollector();
   const combos = findCombos(active, edges);
   for (const rule of SYNERGY_RULES) applyRule(rule, "synergy", active, edges);
+  applyEvents(active, edges);
   applyTribes(active, edges);
   for (const rule of CONFLICT_RULES) applyRule(rule, "conflict", active, edges);
   applyDeckConflicts(nodes, edges);
@@ -168,23 +188,4 @@ export function edgesOf(graph: SynergyGraph, id: string): SynergyEdge[] {
   return graph.edges
     .filter(edge => edge.source === id || edge.target === id)
     .sort((a, b) => b.weight - a.weight);
-}
-
-export type Connectivity = "isolated" | "weak" | "connected" | "basic";
-
-/** „Dead Node“: keine positive Verbindung; „weak“: nur eine einzige oder insgesamt sehr lose. */
-export function connectivityOf(graph: SynergyGraph): Map<string, Connectivity> {
-  const stats = new Map(graph.nodes.map(node => [node.id, { partners: 0, weight: 0 }]));
-  for (const edge of graph.edges) {
-    if (edge.kind === "conflict") continue;
-    for (const id of [edge.source, edge.target]) {
-      const entry = stats.get(id)!;
-      entry.partners += 1;
-      entry.weight += edge.weight;
-    }
-  }
-  return new Map(graph.nodes.map(node => {
-    const { partners, weight } = stats.get(node.id)!;
-    return [node.id, node.isBasicLand ? "basic" : partners === 0 ? "isolated" : partners === 1 && weight < 1.5 ? "weak" : "connected"];
-  }));
 }

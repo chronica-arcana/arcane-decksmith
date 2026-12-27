@@ -38,6 +38,17 @@ const fetchedCards = new Map<string, CardRecord>();
 /** Bereits nachgeladene Regeltexte dieser Sitzung. */
 export const cachedCards = () => [...fetchedCards.values()];
 
+/** Lädt einzelne Karten nach; leer, wenn Scryfall nicht erreichbar ist. */
+export async function fetchCardsById(ids: string[]): Promise<CardRecord[]> {
+  const missing = ids.filter(id => !fetchedCards.has(id));
+  try {
+    for (const card of await getCards(missing)) fetchedCards.set(card.id, card);
+  } catch {
+    // Ohne Netz bleibt es bei dem, was schon da ist
+  }
+  return ids.flatMap(id => fetchedCards.get(id) ?? []);
+}
+
 /** Lädt Regeltexte, die weder Deck noch Sammlung enthalten. `false`, wenn Karten fehlen blieben. */
 export async function fetchMissingCards(deck: DeckRecord, pool: CardRecord[]): Promise<boolean> {
   const missing = missingCardIds(deck, [...cachedCards(), ...pool]);

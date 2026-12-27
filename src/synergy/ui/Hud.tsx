@@ -35,14 +35,36 @@ export function ScoreDisplay({ breakdown, baseline }: { breakdown: ScoreBreakdow
         {delta !== 0 && <em className={delta > 0 ? "up" : "down"}>{delta > 0 ? `+${delta}` : `−${-delta}`}</em>}
       </span>
       <div className="synergy-popover" role="tooltip">
-        <h3>So setzt sich der Score zusammen</h3>
+        <h3>{breakdown.plan.length > 0 ? "Erkannter Deckplan" : "Kein klarer Deckplan erkannt"}</h3>
+        {breakdown.plan.length > 0 && (
+          <ul>
+            {breakdown.plan.map(theme => (
+              <li key={theme.id}>
+                <b>{theme.label}</b>: {theme.cards.length} Karten
+                <small>{theme.sources} Auslöser, {theme.payoffs} Belohnungen</small>
+              </li>
+            ))}
+          </ul>
+        )}
+        {breakdown.hint && breakdown.plan.length > 0 && <p className="synergy-warning">{breakdown.hint}</p>}
+        <h4>So setzt sich der Score zusammen</h4>
         <dl>
-          <dt>Vernetzte Karten ({percent(breakdown.connected)})</dt><dd>+{(breakdown.connected * SCORE_WEIGHTS.connected).toFixed(1)}</dd>
-          <dt>Dichte der Verbindungen ({percent(breakdown.density)})</dt><dd>+{(breakdown.density * SCORE_WEIGHTS.density).toFixed(1)}</dd>
-          <dt>In geschlossenen Ketten ({percent(breakdown.chains)})</dt><dd>+{(breakdown.chains * SCORE_WEIGHTS.chains).toFixed(1)}</dd>
-          <dt>Isolierte Karten ({breakdown.isolatedCount})</dt><dd>−{breakdown.isolatedPenalty.toFixed(1)}</dd>
+          <dt>Stärke des Deckplans ({percent(breakdown.strength)})</dt><dd>+{(breakdown.strength * SCORE_WEIGHTS.plan).toFixed(1)}</dd>
+          <dt>Eingebundene Karten ({percent(breakdown.embedded)})</dt><dd>+{(breakdown.embedded * SCORE_WEIGHTS.embedded).toFixed(1)}</dd>
+          <dt>Auslöser und Belohnungen im Gleichgewicht ({percent(breakdown.interplay)})</dt><dd>+{(breakdown.interplay * SCORE_WEIGHTS.interplay).toFixed(1)}</dd>
           <dt>Konflikte</dt><dd>−{breakdown.conflictPenalty.toFixed(1)}</dd>
         </dl>
+        <h4>Grundversorgung (Richtwert)</h4>
+        <dl>
+          {breakdown.supply.flatMap(group => [<dt key={`${group.id}-l`}>{group.label}</dt>, <dd key={group.id}>{group.count} ({group.target})</dd>])}
+        </dl>
+        {breakdown.outside.length > 0 && (
+          <>
+            <h4>Ohne Beitrag zum Plan ({breakdown.outside.length})</h4>
+            <p><small>{breakdown.outside.join(", ")}</small></p>
+          </>
+        )}
+        <p className="synergy-note">Der Score misst, wie viele Karten am selben Plan arbeiten, nicht die Spielstärke. Ein offizielles Commander-Precon liegt meist zwischen 35 und 70. Grundversorgung ohne Synergie zählt bis zum Richtwert weder dafür noch dagegen.</p>
       </div>
     </div>
   );
