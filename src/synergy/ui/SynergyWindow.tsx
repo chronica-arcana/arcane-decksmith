@@ -9,7 +9,7 @@ import { buildSynergyGraph, connectivityOf } from "../graph";
 import { drawHand } from "../hand";
 import { scoreGraph } from "../score";
 import { restoreSim, toSavedChanges, type SavedSim } from "../savedSims";
-import { applyChanges, diffChanges, hasChanges, INITIAL_SIM, simReducer, type SimChanges } from "../simulation";
+import { applyChanges, diffChanges, hasChanges, INITIAL_SIM, NO_CHANGES, simReducer, type SimChanges } from "../simulation";
 import type { SynergyCard } from "../types";
 import { useCompletePool, useGameChangers } from "../useDeckBracket";
 import { activeFilters, clearFilters, computeDisplay, FILTERS, INITIAL_VIEW, keyCardIds, ROLE_COLORS, ROLE_LABELS, selectFilter, type GraphFilter, type ViewState } from "../view";
@@ -99,7 +99,7 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
   const connectivity = useMemo(() => connectivityOf(graph), [graph]);
   const keyCards = useMemo(() => keyCardIds(graph), [graph]);
   const diff = useMemo(() => diffChanges(base, sim.present), [base, sim.present]);
-  const changed = sim.active && hasChanges(diff);
+  const changed = sim.active && (hasChanges(diff) || sim.present.commanders !== undefined);
   const unsaved = changed && saved?.changes !== sim.present;
 
   // Verweise auf inzwischen entfernte Karten ignorieren
@@ -157,7 +157,7 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
   };
   const loadSim = (stored: SavedSim) => {
     const { changes, skipped } = restoreSim(stored, base, owned, deck.format);
-    const applied = changes.added.length > 0 || Object.keys(changes.removed).length > 0;
+    const applied = changes.added.length > 0 || Object.keys(changes.removed).length > 0 || changes.commanders !== undefined;
     if (applied) {
       setSelected(null);
       setView(clearFilters);
@@ -180,7 +180,7 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
         ] satisfies MenuItem[])
       : ([{ type: "heading", label: "Simulation" }] satisfies MenuItem[])),
     { type: "action", label: changed ? "Stand speichern oder laden …" : "Gespeicherte Stände …", run: () => setSimsOpen("stay") },
-    { type: "action", label: "Export laden …", run: () => setImporting(true) },
+    { type: "action", label: "Deckliste importieren …", run: () => setImporting(true) },
     { type: "heading", label: "Ansicht" },
     { type: "action", label: "Ansicht zurücksetzen", run: () => resetView() },
     { type: "action", label: "Basis-Länder einblenden", checked: view.showBasics, run: () => patch({ showBasics: !view.showBasics }) },
@@ -263,7 +263,7 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
       {!touch && (
         <div className="synergy-side-buttons">
           <button type="button" onClick={() => setSimsOpen("stay")}>{changed ? "Stand speichern" : "Gespeicherte Stände"}</button>
-          {!changed && <button type="button" onClick={() => setImporting(true)}>Export laden</button>}
+          <button type="button" onClick={() => setImporting(true)}>Deckliste importieren</button>
         </div>
       )}
 
@@ -336,6 +336,7 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
           base={base}
           pool={pool}
           owned={owned}
+          changes={sim.active ? sim.present : NO_CHANGES}
           replaces={changed}
           onImport={plan => { setSelected(null); setView(clearFilters); dispatch({ type: "import", changes: plan.changes }); }}
           onClose={() => setImporting(false)}

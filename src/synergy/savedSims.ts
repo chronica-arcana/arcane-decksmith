@@ -10,6 +10,7 @@ interface SavedChanges {
   added: SynergyCard[];
   removed: Array<{ name: string; count: number }>;
   swaps: SimDiff["swaps"];
+  commanders?: string[];
   /** Synergie-Score beim Speichern, zum Vergleichen in der Liste. */
   score?: number;
 }
@@ -24,13 +25,15 @@ export const MAX_SIM_NAME = 80;
 
 export function toSavedChanges(base: SynergyCard[], changes: SimChanges, score: number): SavedChanges {
   const diff = diffChanges(base, changes);
-  return { added: changes.added, removed: diff.removed.map(({ name, count }) => ({ name, count })), swaps: diff.swaps, score };
+  return { added: changes.added, removed: diff.removed.map(({ name, count }) => ({ name, count })), swaps: diff.swaps, score, ...(changes.commanders ? { commanders: changes.commanders } : {}) };
 }
 
 /** Wendet einen Stand auf das heutige Deck an; was nicht mehr passt, steht in `skipped`. */
 export function restoreSim(sim: SavedSim, base: SynergyCard[], owned: Set<string>, format: DeckRecord["format"]): ImportPlan {
   const cards = new Map(sim.data.added.map(card => [card.id, { ...card, isOwned: owned.has(card.id) }]));
-  return planImport({ deckName: null, ...sim.data }, base, id => cards.get(id), format);
+  const plan = planImport({ deckName: null, ...sim.data }, base, id => cards.get(id), format);
+  const { commanders } = sim.data;
+  return commanders ? { ...plan, changes: { ...plan.changes, commanders } } : plan;
 }
 
 /** Name für einen Stand ohne eigenen Namen: Datum und Uhrzeit, bei Gleichstand durchnummeriert. */

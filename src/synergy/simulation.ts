@@ -9,6 +9,8 @@ export interface SimChanges {
   removed: Record<string, number>;
   /** Zugeordnete Tauschpaare: Karten-ID alt → neu. */
   swaps: Array<{ from: string; to: string }>;
+  /** Kommandanten (Karten-IDs) laut importierter Deckliste; fehlt, wenn die des Decks gelten. */
+  commanders?: string[];
 }
 
 export interface SimState {
@@ -93,6 +95,7 @@ export function simReducer(state: SimState, action: SimAction): SimState {
       const next = addCard(removeCard(state.present, action.id), { ...action.card, isCommander: action.commander === true });
       const paired = !wasAdded || origin !== action.id;
       const isAddition = next.added.some(item => item.id === action.card.id);
+      if (action.commander && next.commanders) next.commanders = next.commanders.map(id => (id === action.id ? action.card.id : id));
       return commit(paired && isAddition ? { ...next, swaps: [...next.swaps.filter(swap => swap.from !== origin), { from: origin, to: action.card.id }] } : next);
     }
   }
@@ -107,7 +110,8 @@ export function applyChanges(base: SynergyCard[], changes: SimChanges): SynergyC
     if (existing) existing.count += added.count;
     else result.push({ ...added });
   }
-  return result;
+  const { commanders } = changes;
+  return commanders ? result.map(card => ({ ...card, isCommander: commanders.includes(card.id) })) : result;
 }
 
 export interface SimDiff {

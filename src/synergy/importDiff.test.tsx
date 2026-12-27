@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CardRecord } from "../types";
 import { exportDiff, type ExportFormat } from "./exportDiff";
 import { parseDiff, planImport } from "./importDiff";
-import { applyChanges, diffChanges, INITIAL_SIM, simReducer, type SimAction } from "./simulation";
+import { applyChanges, diffChanges, INITIAL_SIM, NO_CHANGES, simReducer, type SimAction } from "./simulation";
 import type { SynergyCard } from "./types";
 import ImportDialog from "./ui/ImportDialog";
 
@@ -74,13 +74,13 @@ describe("Export wieder einlesen", () => {
   });
 });
 
-describe("Dialog „Export laden“", () => {
+describe("Dialog „Deckliste importieren“ mit einem Export", () => {
   const record = (name: string) => ({ id: name, name, oracleText: "", typeLine: "Artifact", colorIdentity: [], count: 1 }) as unknown as CardRecord;
   const setup = (pool: CardRecord[] = []) => {
     const onImport = vi.fn();
     const onClose = vi.fn();
-    render(<ImportDialog deck={{ name: "Mein Deck", format: "commander" }} base={base} pool={pool} owned={new Set()} replaces={false} onImport={onImport} onClose={onClose} />);
-    const paste = (text: string) => fireEvent.change(screen.getByLabelText("Exportierter Änderungsbericht"), { target: { value: text } });
+    render(<ImportDialog deck={{ name: "Mein Deck", format: "commander" }} base={base} pool={pool} owned={new Set()} changes={NO_CHANGES} replaces={false} onImport={onImport} onClose={onClose} />);
+    const paste = (text: string) => fireEvent.change(screen.getByLabelText("Deckliste oder Export"), { target: { value: text } });
     return { onImport, onClose, paste, load: () => fireEvent.click(screen.getByRole("button", { name: "Laden" })) };
   };
 
