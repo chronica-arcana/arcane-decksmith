@@ -154,6 +154,10 @@ const sleep = (ms: number) =>
   new Promise(resolve => setTimeout(resolve, ms));
 
 const SCRYFALL_MAX_ATTEMPTS = 5;
+/** Ohne Zeitlimit würde eine Anfrage, auf die nie eine Antwort kommt, endlos laden. */
+const SCRYFALL_TIMEOUT = 20_000;
+/** Nach so vielen Zeitüberschreitungen wird abgebrochen, sonst dauerte es bis zur Meldung zu lange. */
+const SCRYFALL_MAX_TIMEOUTS = 2;
 
 function retryAfterMs(response: Response, attempt: number): number {
   const retryAfter = response.headers.get("Retry-After");
@@ -190,6 +194,7 @@ async function getJson<T>(url: string): Promise<T> {
   }
 
   let lastNetworkError: unknown = null;
+  let timeouts = 0;
 
   for (let attempt = 0; attempt < SCRYFALL_MAX_ATTEMPTS; attempt += 1) {
     const wait = Math.max(0, 120 - (Date.now() - lastRequest));
@@ -197,16 +202,22 @@ async function getJson<T>(url: string): Promise<T> {
     lastRequest = Date.now();
 
     let res: Response;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), SCRYFALL_TIMEOUT);
 
     try {
       res = await fetch(url, {
         headers: {
           Accept: "application/json;q=0.9,*/*;q=0.8"
-        }
+        },
+        signal: controller.signal
       });
+      // Auch das Lesen der Antwort kann hängen bleiben oder abbrechen
+      if (res.ok) return await res.json() as T;
     } catch (cause) {
       lastNetworkError = cause;
-      if (attempt < SCRYFALL_MAX_ATTEMPTS - 1) {
+      if (controller.signal.aborted) timeouts += 1;
+      if (attempt < SCRYFALL_MAX_ATTEMPTS - 1 && timeouts < SCRYFALL_MAX_TIMEOUTS) {
         await sleep(Math.min(6_000, 350 * (2 ** attempt)));
         continue;
       }
@@ -216,9 +227,9 @@ async function getJson<T>(url: string): Promise<T> {
       throw temporaryScryfallError(
         "Scryfall konnte nach mehreren Versuchen nicht erreicht werden."
       );
+    } finally {
+      clearTimeout(timer);
     }
-
-    if (res.ok) return res.json() as Promise<T>;
 
     if (isRetryableStatus(res.status) && attempt < SCRYFALL_MAX_ATTEMPTS - 1) {
       await sleep(retryAfterMs(res, attempt));
@@ -646,8 +657,59 @@ export async function searchCards(
   return result.data;
 }
 
-/** Alle Karten (Druckversionen) eines Sets, nach Sammlernummer sortiert. */
-export async function getSetCards(setCode: string): Promise<ScryfallCard[]> {
+export interface SetCardsProgress {
+  /** Bisher geladene Karten, nach Sammlernummer sortiert. */
+  cards: ScryfallCard[];
+  /** Anzahl Karten des ganzen Sets. */
+  total: number;
+}
+
+interface SetCardsLoad extends SetCardsProgress {
+  nextUrl?: string;
+  running?: Promise<ScryfallCard[]>;
+  listeners: Set<(progress: SetCardsProgress) => void>;
+}
+
+/** Angefangene Sets: Ein neuer Versuch macht dort weiter, wo der letzte aufgehört hat. */
+const setCardsLoads = new Map<string, SetCardsLoad>();
+
+async function loadSetCards(code: string, load: SetCardsLoad): Promise<ScryfallCard[]> {
+  try {
+    while (load.nextUrl) {
+      const result: SearchResponse = await getJson<SearchResponse>(load.nextUrl);
+
+      result.data.forEach(card => rawCardCache.set(card.id, card));
+      load.cards = [...load.cards, ...result.data].sort((a, b) =>
+        a.collector_number.localeCompare(b.collector_number, undefined, { numeric: true })
+      );
+      load.total = Math.max(result.total_cards ?? 0, load.cards.length);
+      load.nextUrl = result.has_more ? result.next_page : undefined;
+      load.listeners.forEach(listener => listener({ cards: load.cards, total: load.total }));
+    }
+  } catch (error) {
+    load.running = undefined;
+    // Scryfall antwortet bei einer Suche ohne Treffer mit 404.
+    if (error instanceof Error && /Scryfall-Fehler 404/.test(error.message) && load.cards.length === 0) {
+      setCardsLoads.delete(code);
+      return [];
+    }
+
+    throw error;
+  }
+
+  setCardsCache.set(code, load.cards);
+  setCardsLoads.delete(code);
+  return load.cards;
+}
+
+/**
+ * Alle Karten (Druckversionen) eines Sets, nach Sammlernummer sortiert.
+ * Große Sets haben Dutzende Seiten; `onProgress` meldet den Stand nach jeder Seite.
+ */
+export async function getSetCards(
+  setCode: string,
+  onProgress?: (progress: SetCardsProgress) => void
+): Promise<ScryfallCard[]> {
   const code = setCode.trim().toLowerCase();
 
   if (!/^[a-z0-9]{2,8}$/.test(code)) {
@@ -660,49 +722,32 @@ export async function getSetCards(setCode: string): Promise<ScryfallCard[]> {
     return cached;
   }
 
-  const params = new URLSearchParams({
-    q: `e:${code}`,
-    unique: "prints",
-    order: "set",
-    dir: "asc",
-    include_extras: "true",
-    include_variations: "true"
-  });
+  let load = setCardsLoads.get(code);
 
-  const cards: ScryfallCard[] = [];
-  let nextUrl: string | undefined = `${API}/cards/search?${params.toString()}`;
-
-  try {
-    while (nextUrl) {
-      const result: SearchResponse = await getJson<SearchResponse>(nextUrl);
-
-      cards.push(...result.data);
-
-      nextUrl =
-        result.has_more && result.next_page
-          ? result.next_page
-          : undefined;
-    }
-  } catch (error) {
-    // Scryfall antwortet bei einer Suche ohne Treffer mit 404.
-    if (error instanceof Error && /Scryfall-Fehler 404/.test(error.message) && cards.length === 0) {
-      return [];
-    }
-
-    throw error;
+  if (!load) {
+    const params = new URLSearchParams({
+      q: `e:${code}`,
+      unique: "prints",
+      order: "set",
+      dir: "asc",
+      include_extras: "true",
+      include_variations: "true"
+    });
+    load = { cards: [], total: 0, nextUrl: `${API}/cards/search?${params.toString()}`, listeners: new Set() };
+    setCardsLoads.set(code, load);
   }
 
-  cards.sort((a, b) =>
-    a.collector_number.localeCompare(b.collector_number, undefined, { numeric: true })
-  );
+  if (onProgress) {
+    load.listeners.add(onProgress);
+    if (load.cards.length > 0) onProgress({ cards: load.cards, total: load.total });
+  }
 
-  setCardsCache.set(code, cards);
-
-  cards.forEach(card => {
-    rawCardCache.set(card.id, card);
-  });
-
-  return cards;
+  try {
+    load.running ??= loadSetCards(code, load);
+    return await load.running;
+  } finally {
+    if (onProgress) load.listeners.delete(onProgress);
+  }
 }
 
 export async function getSets(): Promise<ScryfallSet[]> {

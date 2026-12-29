@@ -25,10 +25,15 @@ const RARITY_LABELS: Record<string, string> = {
   bonus: "Bonus"
 };
 
-type LoadState =
-  | { status: "loading" }
-  | { status: "error"; message: string }
-  | { status: "ready"; cards: ScryfallCard[] };
+/** Karten erscheinen schon während des Ladens; `total` ist die Größe des ganzen Sets. */
+type LoadState = {
+  status: "loading" | "error" | "ready";
+  cards: ScryfallCard[];
+  total: number;
+  message?: string;
+};
+
+const START: LoadState = { status: "loading", cards: [], total: 0 };
 
 /** Pop-up mit allen Karten eines Sets; Karten, die man nicht besitzt, sind ausgegraut. */
 export default function SetCardsModal({
@@ -44,7 +49,7 @@ export default function SetCardsModal({
   onClose: () => void;
 }) {
   const dialogRef = useRef<HTMLElement>(null);
-  const [state, setState] = useState<LoadState>({ status: "loading" });
+  const [state, setState] = useState<LoadState>(START);
   const [filter, setFilter] = useState<SetCardFilter>("all");
   const [attempt, setAttempt] = useState(0);
 
@@ -53,16 +58,19 @@ export default function SetCardsModal({
   useEffect(() => {
     let active = true;
 
-    getSetCards(setCode)
+    getSetCards(setCode, ({ cards, total }) => {
+      if (active) setState({ status: "loading", cards, total });
+    })
       .then(cards => {
-        if (active) setState({ status: "ready", cards });
+        if (active) setState({ status: "ready", cards, total: cards.length });
       })
       .catch(error => {
         if (!active) return;
-        setState({
+        setState(current => ({
+          ...current,
           status: "error",
           message: error instanceof Error ? error.message : "Die Karten konnten nicht geladen werden."
-        });
+        }));
       });
 
     return () => {
@@ -71,8 +79,8 @@ export default function SetCardsModal({
   }, [setCode, attempt]);
 
   const rows = useMemo(
-    () => (state.status === "ready" ? buildSetCardRows(state.cards, ownedCards) : []),
-    [state, ownedCards]
+    () => buildSetCardRows(state.cards, ownedCards),
+    [state.cards, ownedCards]
   );
   const stats = useMemo(() => setProgressStats(rows, ownedCards), [rows, ownedCards]);
   const visible = useMemo(() => filterSetCardRows(rows, filter), [rows, filter]);
@@ -104,13 +112,16 @@ export default function SetCardsModal({
                   ` · ${stats.unmatched} Sammlungseintrag${stats.unmatched === 1 ? "" : "e"} ohne Entsprechung in dieser Liste`}
               </p>
             )}
+            {state.status === "loading" && rows.length > 0 && (
+              <p className="muted">{rows.length} von {state.total} Karten geladen…</p>
+            )}
           </div>
           <button className="secondary" type="button" onClick={onClose} aria-label="Fenster schließen">
             ×
           </button>
         </header>
 
-        {state.status === "ready" && rows.length > 0 && (
+        {rows.length > 0 && (
           <div className="set-cards-filters" role="group" aria-label="Anzeige filtern">
             {FILTERS.map(item => (
               <button
@@ -127,16 +138,20 @@ export default function SetCardsModal({
         )}
 
         <div className="set-cards-body">
-          {state.status === "loading" && <div className="loading">Karten des Sets werden geladen…</div>}
+          {state.status === "loading" && rows.length === 0 && <div className="loading">Karten des Sets werden geladen…</div>}
 
           {state.status === "error" && (
             <div className="set-cards-message" role="alert">
-              <strong>Die Karten des Sets konnten nicht geladen werden.</strong>
+              <strong>
+                {rows.length > 0
+                  ? `Nur ${rows.length} von ${state.total} Karten konnten geladen werden.`
+                  : "Die Karten des Sets konnten nicht geladen werden."}
+              </strong>
               <p className="muted">{state.message}</p>
               <button type="button" className="secondary" onClick={() => {
-                  setState({ status: "loading" });
-                  setAttempt(value => value + 1);
-                }}>
+                setState(current => ({ ...current, status: "loading" }));
+                setAttempt(value => value + 1);
+              }}>
                 Erneut versuchen
               </button>
             </div>

@@ -6,7 +6,7 @@ import type { CardRecord } from "../types";
 
 const getSetCards = vi.fn();
 vi.mock("../scryfall", () => ({
-  getSetCards: (code: string) => getSetCards(code),
+  getSetCards: (...args: unknown[]) => getSetCards(...args),
   imageFor: (card: { image_uris?: { normal?: string } }) => card.image_uris?.normal
 }));
 
@@ -40,7 +40,7 @@ describe("SetCardsModal", () => {
     expect(screen.getByText(/Karten des Sets werden geladen/)).toBeTruthy();
     await screen.findByText("Besessene Karte");
 
-    expect(getSetCards).toHaveBeenCalledWith("neo");
+    expect(getSetCards).toHaveBeenCalledWith("neo", expect.any(Function));
     expect(screen.getByText("3×")).toBeTruthy();
     expect(screen.getByText(/1 \/ 3 Karten · 33 %/)).toBeTruthy();
 
@@ -73,6 +73,28 @@ describe("SetCardsModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" }));
     await screen.findByText("Besessene Karte");
     expect(getSetCards).toHaveBeenCalledTimes(2);
+  });
+
+  it("zeigt Karten schon während des Ladens und behält sie bei einem Abbruch", async () => {
+    let fail: (error: Error) => void = () => {};
+    getSetCards.mockImplementationOnce((_code: string, onProgress: (progress: unknown) => void) => {
+      onProgress({ cards: cards.slice(0, 2), total: 3 });
+      return new Promise((_resolve, reject) => { fail = reject; });
+    }).mockResolvedValueOnce(cards);
+    renderModal();
+
+    await screen.findByText("2 von 3 Karten geladen…");
+    expect(screen.queryByText(/Karten des Sets werden geladen/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Fehlend" }));
+    expect(screen.getByText("Fehlende Karte")).toBeTruthy();
+
+    fail(new Error("Scryfall-Fehler 500."));
+    await screen.findByText("Nur 2 von 3 Karten konnten geladen werden.");
+    expect(screen.getByText("Fehlende Karte")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" }));
+    await screen.findByText("Ohne Bild");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("schließt per Schaltfläche", async () => {

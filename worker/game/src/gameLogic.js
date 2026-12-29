@@ -289,7 +289,13 @@ function staticEffects(game, card) {
   // „As long as ~ is in your graveyard and you control a Mountain, creatures you control have haste.“
   for (const id of game.players[card.owner]?.graveyard ?? []) {
     const rule = defOf(game, game.cards[id]).rules?.gyStatic;
-    if (rule && (!rule.cond || (conditionDepth === 0 && evalCondition(game, { controller: card.owner, source: id, targets: [] }, rule.cond)))) result.grants.push(...rule.grants);
+    if (!rule || (rule.cond && conditionDepth > 0)) continue;
+    conditionDepth += 1; // sonst fragen sich solche Karten zweier Spieler endlos gegenseitig ab
+    try {
+      if (!rule.cond || evalCondition(game, { controller: card.owner, source: id, targets: [] }, rule.cond)) result.grants.push(...rule.grants);
+    } finally {
+      conditionDepth -= 1;
+    }
   }
   // Ausrüstung und Auren, die an dieser Kreatur hängen
   for (const userId of game.seats) {
@@ -4742,7 +4748,7 @@ function evalCondition(game, ctx, cond) {
     (cond.kind === "creaturePower" && mine.some(card => defOf(game, card).types.creature && powerOf(game, card) >= cond.n)) ||
     (cond.kind === "commander" && mine.some(card => card.cmd)) ||
     (cond.kind === "playerLostLife" && alive(game).some(id => (cond.who !== "opp" || id !== ctx.controller) && lifeLostThisTurn(game, id) >= cond.n)) ||
-    (cond.kind === "controls" && (validTargets(game, { ...cond.spec, ctrl: "you" }, ctx.controller, { colors: [], id: ctx.source }).filter(id => !(cond.other && id === ctx.source)).length >= cond.n) !== Boolean(cond.negate)) ||
+    (cond.kind === "controls" && (validTargets(game, { ...cond.spec, ctrl: "you" }, ctx.controller, { colors: [], id: ctx.source }, { counting: true }).filter(id => !(cond.other && id === ctx.source)).length >= cond.n) !== Boolean(cond.negate)) ||
     (cond.kind === "attacked" && (game.turn.attackedOpponents?.[ctx.controller]?.length ?? 0) > 0) ||
     (cond.kind === "gainedLife" && controller.lifeGainTurn === game.turn.number && (controller.lifeGained ?? 0) >= cond.n) ||
     (cond.kind === "oppDamaged" && alive(game).some(id => id !== ctx.controller && game.players[id].damagedTurn === game.turn.number)) ||
