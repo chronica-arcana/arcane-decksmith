@@ -1091,6 +1091,23 @@ describe("Zugbeginn, Dauereffekte, Rückblende, weitere Auslöser", () => {
   });
 });
 
+describe("Bedingte Effekte aus dem Friedhof", () => {
+  it("fragen sich bei zwei Spielern nicht endlos gegenseitig ab", () => {
+    const { game } = started();
+    const bears = ["u0", "u1"].map(user => {
+      put(game, user, "Grimmgeist", "graveyard");
+      put(game, user, "Forest", "battlefield");
+      return put(game, user, "Bär", "battlefield");
+    });
+    for (const [index, user] of ["u0", "u1"].entries()) {
+      const seen = view(game, user).players.flatMap(player => player.battlefield).filter(card => bears.includes(card.id));
+      expect(seen).toHaveLength(2);
+      for (const card of seen) expect(card.keywords).toContain("haste");
+      expect(seen.some(card => card.id === bears[index])).toBe(true);
+    }
+  });
+});
+
 describe("Dauertest: das Spiel bleibt nie stehen", () => {
   /** Wählt zufällig eine mögliche Aktion für den Spieler, der gerade etwas tun muss. */
   function pick(game, random) {
