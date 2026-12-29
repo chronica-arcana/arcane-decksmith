@@ -49,7 +49,7 @@ export function isExtraTurn(text: string): boolean {
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-export function evaluateBracket(graph: SynergyGraph, options: { gameChangers?: GameChangerList; cedh?: boolean } = {}): BracketResult {
+export function evaluateBracket(graph: SynergyGraph, options: { gameChangers?: GameChangerList } = {}): BracketResult {
   const list = options.gameChangers ?? BUNDLED_GAME_CHANGERS;
   const nodes = graph.nodes.filter(node => !node.isBasicLand);
   const names = (items: SynergyNode[]) => items.map(node => node.name).sort((a, b) => a.localeCompare(b, "de"));
@@ -64,7 +64,6 @@ export function evaluateBracket(graph: SynergyGraph, options: { gameChangers?: G
 
   const reasons: BracketReason[] = [];
   const add = (bracket: Bracket, text: string, cards: string[]) => reasons.push({ bracket, text, cards });
-  if (options.cedh) add(5, "Im Deck-Editor als cEDH markiert", []);
   if (landDenial.length > 0) add(5, "Massenhafte Landverwehrung ist nur in Bracket 5 erlaubt", names(landDenial));
   if (changers.length > 6) add(5, `${changers.length} Game Changer (Bracket 4 erlaubt 6)`, names(changers));
   else if (changers.length > 3) add(4, `${changers.length} Game Changer (Bracket 3 erlaubt 3)`, names(changers));

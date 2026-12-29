@@ -1,5 +1,6 @@
 import type { CardRecord, DeckRecord } from "../types";
 import type { AppPage } from "../navigation";
+import Icon from "../components/Icon";
 
 const EUR_FORMATTER = new Intl.NumberFormat("de-DE", {
   style: "currency",
@@ -91,9 +92,20 @@ export default function HomePage({
         `${commanderDecks} Commander · ${standardDecks} Standard`
     },
     {
+      key: "marketplace" as const,
+      eyebrow: "MARKTPLATZ",
+      icon: "⇄",
+      title: "Karten tauschen und anbieten",
+      text:
+        "Stöbere in den Angeboten anderer Spieler und biete Karten aus deiner Sammlung an.",
+      cta: "Marktplatz öffnen",
+      meta:
+        "Angebote · Tauschen"
+    },
+    {
       key: "game" as const,
       eyebrow: "SPIELEN",
-      icon: "⚔",
+      icon: <Icon name="swords" size={26} />,
       title: "Online gegeneinander spielen",
       text:
         "Lade Freunde per Einladungscode ein und spiele mit deinen eigenen Decks – Standard oder Commander mit bis zu 4 Spielern.",

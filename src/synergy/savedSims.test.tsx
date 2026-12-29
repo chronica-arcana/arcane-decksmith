@@ -93,8 +93,12 @@ describe("Speichern in der 3D-Ansicht", () => {
     act(() => scene.onMenu(id, 10, 10));
     fireEvent.click(screen.getByRole("menuitem", { name: "Karte entfernen" }));
   };
+  const openSims = () => {
+    click("Menü");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Gespeicherte Stände" }));
+  };
   const saveAs = async (name: string) => {
-    click("Stand speichern");
+    openSims();
     fireEvent.change(screen.getByRole("textbox"), { target: { value: name } });
     await ready("Speichern");
     click("Speichern");
@@ -112,7 +116,7 @@ describe("Speichern in der 3D-Ansicht", () => {
     expect(db.rows).toMatchObject([{ user_id: "u", deck_id: "d", name: "Mehr Vampire" }]);
     click("Simulation beenden");
     expect(screen.queryByRole("dialog")).toBeNull();
-    click("Gespeicherte Stände");
+    openSims();
     fireEvent.click(await screen.findByRole("button", { name: "„Mehr Vampire“ laden" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText("+0 / −1 Karten")).toBeTruthy();
@@ -132,7 +136,7 @@ describe("Speichern in der 3D-Ansicht", () => {
   it("löscht erst nach Bestätigung", async () => {
     start();
     await saveAs("Weg damit");
-    click("Stand speichern");
+    openSims();
     fireEvent.click(await screen.findByRole("button", { name: "„Weg damit“ löschen" }));
     expect(db.rows).toHaveLength(1);
     click("Endgültig löschen");
@@ -141,7 +145,7 @@ describe("Speichern in der 3D-Ansicht", () => {
   });
   it("behält bei einem Fehler Dialog und Änderungen", async () => {
     start();
-    click("Stand speichern");
+    openSims();
     await ready("Speichern");
     db.error = { message: "kaputt" };
     click("Speichern");

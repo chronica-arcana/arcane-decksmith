@@ -33,7 +33,8 @@ export interface SynergyNode extends SynergyCard {
   tags: string[];
 }
 
-export type EdgeKind = "synergy" | "loop" | "conflict";
+/** `mana` gibt es nur zwischen gezogenen Handkarten: Land bezahlt Karte. Es zählt nie zur Bewertung. */
+export type EdgeKind = "synergy" | "loop" | "conflict" | "mana";
 
 export interface EdgeReason {
   ruleId: string;

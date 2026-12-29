@@ -15,7 +15,7 @@ describe("HistoryPanel", () => {
   it("zeigt Bilanz und Einträge", async () => {
     const api = { getHistory: vi.fn().mockResolvedValue([entry("1", true), entry("2", false), entry("3", false, true)]) } as unknown as GameApi;
     render(<HistoryPanel api={api} />);
-    expect(await screen.findByText(/1 Siege, 1 Niederlagen/)).toBeTruthy();
+    expect(await screen.findByText(/1 Sieg, 1 Niederlage$/)).toBeTruthy();
     expect(screen.getAllByText(/Ana \(Elfen\) gegen Bo \(Zombies\)/)).toHaveLength(3);
     expect(screen.getByText("abgebrochen")).toBeTruthy();
   });

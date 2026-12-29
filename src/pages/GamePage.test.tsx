@@ -1,0 +1,107 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { RoomView, ServerMessage } from "../gameClient";
+import type { DeckRecord } from "../types";
+
+const api = vi.hoisted(() => ({ getMyRoom: vi.fn(), getHistory: vi.fn(), checkDeck: vi.fn(), createRoom: vi.fn(), joinRoom: vi.fn(), getRoomInfo: vi.fn(), kickPlayer: vi.fn(), leaveRoom: vi.fn(), leaveRoomOnUnload: vi.fn() }));
+const socket = vi.hoisted(() => ({ send: vi.fn(), message: (() => undefined) as (message: unknown) => void, status: (() => undefined) as (status: unknown) => void }));
+vi.mock("../gameClient", async original => ({
+  ...(await original<typeof import("../gameClient")>()),
+  createGameApi: () => api,
+  connectGame: (options: { onMessage: (message: unknown) => void; onStatus: (status: unknown) => void }) => {
+    socket.message = options.onMessage;
+    socket.status = options.onStatus;
+    return { send: socket.send, close: () => undefined };
+  }
+}));
+vi.mock("../auth", () => ({ getSession: () => Promise.resolve({ accessToken: "t" }) }));
+vi.mock("../db", () => ({ loadDecks: () => Promise.resolve([{ id: "z", name: "Zombies", format: "commander" }, { id: "e", name: "Elfen", format: "commander" }, { id: "s", name: "Sturm", format: "standard" }] as DeckRecord[]) }));
+
+import GamePage from "./GamePage";
+
+const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+const tab = (name: RegExp) => fireEvent.click(screen.getByRole("tab", { name }));
+const pick = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const enabled = (name: string) => waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(false));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.getMyRoom.mockResolvedValue(null);
+  api.getHistory.mockResolvedValue([]);
+  api.checkDeck.mockResolvedValue({ ok: true, errors: [], summary: { totalCards: 100 } });
+  api.createRoom.mockResolvedValue({ code: "ABC123" });
+  api.joinRoom.mockResolvedValue({ code: "XYZ999" });
+});
+afterEach(() => cleanup());
+
+describe("Spielen: Auswahl", () => {
+  it("erstellt einen Raum mit gewählter Spielerzahl", async () => {
+    render(<GamePage uid="u" />);
+    expect((await screen.findByLabelText("Dein Deck")).textContent).toMatch(/Elfen.*Zombies/);
+    click("3");
+    pick("Dein Deck", "e");
+    await enabled("Raum erstellen");
+    click("Raum erstellen");
+    await screen.findByText("Dein Spielraum");
+    expect(api.createRoom).toHaveBeenCalledWith({ format: "commander", deckId: "e", maxPlayers: 3 });
+  });
+  it("braucht gegen den Bot zwei Decks und vergisst die Auswahl beim Wechsel", async () => {
+    render(<GamePage uid="u" />);
+    await screen.findByLabelText("Dein Deck");
+    pick("Dein Deck", "e");
+    await enabled("Raum erstellen");
+    tab(/Gegen Bot/);
+    expect(screen.queryByRole("group", { name: "Spieler" })).toBeNull();
+    const go = screen.getByRole<HTMLButtonElement>("button", { name: "Weiter zum Spielraum" });
+    pick("Deck des Bots", "z");
+    await waitFor(() => expect(screen.getAllByText(/Spielbereit/)).toHaveLength(1));
+    expect(go.disabled).toBe(true);
+    pick("Dein Deck", "e");
+    await enabled("Weiter zum Spielraum");
+    fireEvent.click(go);
+    await waitFor(() => expect(api.createRoom).toHaveBeenCalledWith({ format: "commander", deckId: "e", botDeckId: "z" }));
+  });
+  it("tritt einem Raum bei; volle Räume bieten kein Beitreten an", async () => {
+    api.getRoomInfo.mockResolvedValueOnce({ code: "XYZ999", format: "standard", hostName: "Ana", status: "open", playerCount: 2, maxPlayers: 2 });
+    render(<GamePage uid="u" />);
+    await screen.findByLabelText("Dein Deck");
+    tab(/Raum beitreten/);
+    fireEvent.change(screen.getByLabelText("Einladungscode"), { target: { value: "xyz999" } });
+    click("Raum suchen");
+    expect((await screen.findByRole("alert")).textContent).toBe("Der Raum ist voll.");
+    expect(screen.queryByRole("button", { name: "Beitreten" })).toBeNull();
+    api.getRoomInfo.mockResolvedValueOnce({ code: "XYZ999", format: "standard", hostName: "Ana", status: "open", playerCount: 1, maxPlayers: 2 });
+    click("Raum suchen");
+    await screen.findByLabelText("Dein Deck");
+    pick("Dein Deck", "s");
+    await enabled("Beitreten");
+    click("Beitreten");
+    await waitFor(() => expect(api.joinRoom).toHaveBeenCalledWith({ code: "XYZ999", deckId: "s" }));
+  });
+});
+
+describe("Spielraum", () => {
+  const player = (userId: string, name: string, ready: boolean, isHost = false) => ({ userId, name, seat: 0, ready, online: true, isHost, deck: { id: "d", name: `Deck ${name}`, cardCount: 100 } });
+  const room = (readyBo: boolean): RoomView => ({ code: "ABC123", format: "commander", status: "open", maxPlayers: 4, expiresAt: Date.now(), hostId: "u", you: "u", players: [player("u", "Ana", true, true), player("b", "Bo", readyBo)] });
+  const show = async (readyBo: boolean) => {
+    api.getMyRoom.mockResolvedValue({ code: "ABC123" });
+    render(<GamePage uid="u" />);
+    await screen.findByText("Dein Spielraum");
+    await waitFor(() => socket.status({ state: "open" }));
+    socket.message({ type: "room", room: room(readyBo) } satisfies ServerMessage);
+    await screen.findByText("Bo");
+  };
+  it("zeigt Plätze, startet erst wenn alle bereit sind und kommt ohne Chat aus", async () => {
+    await show(false);
+    expect(screen.getAllByText("Freier Platz")).toHaveLength(2);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Spiel starten" }).disabled).toBe(true);
+    expect(screen.queryByText("Chat")).toBeNull();
+    socket.message({ type: "room", room: room(true) } satisfies ServerMessage);
+    await enabled("Spiel starten");
+    click("Spiel starten");
+    expect(socket.send).toHaveBeenCalledWith({ type: "start" });
+    click("Bo entfernen");
+    expect(api.kickPlayer).toHaveBeenCalledWith("b");
+  });
+});

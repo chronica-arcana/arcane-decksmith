@@ -125,14 +125,19 @@ describe("Bedienung am Handy", () => {
     fireEvent.pointerDown(backdrop);
     fireEvent.click(backdrop, { detail: 1 });
     expect(screen.queryByRole("menu")).toBeNull();
-    click("☰ Menü");
-    expect(screen.getByRole("menuitem", { name: "Deckliste importieren …" })).toBeTruthy();
+    click("Menü");
+    expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["Gespeicherte Stände", "Deckliste importieren", "Ansichtsoptionen"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Ansichtsoptionen" }));
+    expect(screen.getByRole("menuitemcheckbox", { name: "Basis-Länder einblenden" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    click("Filter");
+    expect(screen.getByRole("menuitemcheckbox", { name: "Nur Loops" })).toBeTruthy();
   });
-  it("lässt die Bedienung mit der Maus unverändert", async () => {
+  it("zeigt mit der Maus kein Blatt, aber dieselbe Leiste", async () => {
     await open(false);
-    expect(screen.queryByRole("navigation", { name: "Bedienung" })).toBeNull();
     act(() => scene.onSelect("alpha"));
     expect(screen.queryByRole("region", { name: /Ausgewählt/ })).toBeNull();
-    expect(button("Deckliste importieren")).toBeTruthy();
+    click("Handkarten ziehen");
+    expect(screen.getByRole("region", { name: "Starthand" })).toBeTruthy();
   });
 });

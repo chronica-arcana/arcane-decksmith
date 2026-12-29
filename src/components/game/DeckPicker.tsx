@@ -16,11 +16,13 @@ type CheckState =
  * für das Format. Ungültige Decks werden mit einer genauen Liste der Probleme angezeigt.
  */
 export default function DeckPicker({
+  label,
   decks,
   format,
   api,
   onChange
 }: {
+  label: string;
   decks: DeckRecord[];
   format: RoomFormat;
   api: GameApi;
@@ -58,10 +60,10 @@ export default function DeckPicker({
   };
 
   return (
-    <div className="game-deck-picker">
+    <div className="game-field">
       <label>
-        Deck
-        <select value={deckId} onChange={event => void choose(event.target.value)} aria-label="Deck wählen">
+        <span className="game-field-label">{label}</span>
+        <select value={deckId} onChange={event => void choose(event.target.value)}>
           <option value="">
             {matching.length === 0 ? `Kein ${format === "commander" ? "Commander" : "Standard"}-Deck vorhanden` : "Deck wählen …"}
           </option>
@@ -78,14 +80,12 @@ export default function DeckPicker({
       {state.status === "error" && <div className="error" role="alert">{state.message}</div>}
 
       {state.status === "done" && state.check.ok && (
-        <div className="notice" role="status">
-          Das Deck ist spielbereit ({state.check.summary.totalCards} Karten).
-        </div>
+        <p className="game-deck-ok" role="status">✓ Spielbereit ({state.check.summary.totalCards} Karten)</p>
       )}
 
       {state.status === "done" && !state.check.ok && (
         <div className="error" role="alert">
-          <strong>Mit diesem Deck kannst du den Raum nicht betreten:</strong>
+          <strong>Mit diesem Deck kannst du nicht spielen:</strong>
           <ul>
             {state.check.errors.map((issue, index) => (
               <li key={`${issue.code}-${index}`}>{issue.message}</li>

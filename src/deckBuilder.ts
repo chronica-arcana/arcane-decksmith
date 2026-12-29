@@ -45,6 +45,8 @@ export type DeckStrategy =
 
 export interface DeckTuning {
   strategy?: DeckStrategy;
+  /** Optionale zweite Strategie, die mit der ersten kombiniert wird. */
+  secondStrategy?: DeckStrategy;
   lands?: number;
   ramp?: number;
   draw?: number;
@@ -97,6 +99,7 @@ export interface DeckBuildIntelligence {
 
 export interface DeckProfile {
   strategy: DeckStrategy;
+  secondStrategy?: DeckStrategy;
   lands: number;
   ramp: number;
   draw: number;
@@ -1008,12 +1011,13 @@ function cardScore(
     0
   );
 
-  score += strategyScore(
-    card,
-    profile.strategy,
-    role,
-    profile.aggressionWeight
-  );
+  // Bei zwei Strategien zählt die besser passende voll und die andere halb:
+  // Karten, die beiden dienen, liegen damit vorn.
+  const strategyScores = [profile.strategy, profile.secondStrategy]
+    .filter((strategy): strategy is DeckStrategy => strategy !== undefined)
+    .map(strategy => strategyScore(card, strategy, role, profile.aggressionWeight))
+    .sort((a, b) => b - a);
+  score += strategyScores[0] + (strategyScores[1] ?? 0) / 2;
 
   score +=
     commanderSynergyScore(
@@ -1113,7 +1117,36 @@ function roleStep(format: Format) {
     : 1;
 }
 
+/** Zielwerte des Decks. Zwei Strategien werden kombiniert, indem ihre Zielwerte gemittelt werden. */
 export function deckProfileFor(
+  format: Format,
+  targetManaValue: number,
+  tuning: DeckTuning = {}
+): DeckProfile {
+  const first = singleStrategyProfile(format, targetManaValue, tuning);
+  const { secondStrategy } = tuning;
+  if (!secondStrategy || secondStrategy === first.strategy) return first;
+
+  const second = singleStrategyProfile(format, targetManaValue, { ...tuning, strategy: secondStrategy });
+  const mean = (key: "lands" | "ramp" | "draw" | "interaction" | "boardwipes" | "protection" | "recursion" | "tutors" | "synergy" | "finishers") =>
+    Math.round((first[key] + second[key]) / 2);
+  return {
+    ...first,
+    secondStrategy,
+    lands: mean("lands"),
+    ramp: mean("ramp"),
+    draw: mean("draw"),
+    interaction: mean("interaction"),
+    boardwipes: mean("boardwipes"),
+    protection: mean("protection"),
+    recursion: mean("recursion"),
+    tutors: mean("tutors"),
+    synergy: mean("synergy"),
+    finishers: mean("finishers")
+  };
+}
+
+function singleStrategyProfile(
   format: Format,
   targetManaValue: number,
   tuning: DeckTuning = {}
@@ -2301,8 +2334,8 @@ export function buildDeck(
     notes =
       options.format ===
       "commander"
-        ? `Commander-Deck vollständig aus der vorhandenen Sammlung optimiert (${mainDeckCount} Karten im Hauptdeck plus ${commanders.length || 1} Commander). Strategie: ${profile.strategy}. Ziel-Länder: ${profile.lands}, Ziel-MV: ${profile.targetManaValue.toFixed(1)}.`
-        : `Standard-Deck vollständig aus der vorhandenen Sammlung optimiert. Strategie: ${profile.strategy}. Ziel-Länder: ${profile.lands}, Ziel-MV: ${profile.targetManaValue.toFixed(1)}.`;
+        ? `Commander-Deck vollständig aus der vorhandenen Sammlung optimiert (${mainDeckCount} Karten im Hauptdeck plus ${commanders.length || 1} Commander). Strategie: ${[profile.strategy, profile.secondStrategy].filter(Boolean).join(" + ")}. Ziel-Länder: ${profile.lands}, Ziel-MV: ${profile.targetManaValue.toFixed(1)}.`
+        : `Standard-Deck vollständig aus der vorhandenen Sammlung optimiert. Strategie: ${[profile.strategy, profile.secondStrategy].filter(Boolean).join(" + ")}. Ziel-Länder: ${profile.lands}, Ziel-MV: ${profile.targetManaValue.toFixed(1)}.`;
   } else if (
     options.format ===
       "standard" &&

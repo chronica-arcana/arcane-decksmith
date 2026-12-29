@@ -24,28 +24,29 @@ export default function HistoryPanel({ api }: { api: GameApi }) {
 
   const played = entries.filter(entry => !entry.aborted);
   const wins = played.filter(entry => entry.won).length;
+  const losses = played.length - wins;
+
+  if (entries.length === 0) return <p className="muted">Noch keine Spiele gespielt.</p>;
 
   return (
-    <div className="panel">
-      <h3>Deine letzten Spiele</h3>
-      {entries.length === 0 ? (
-        <p className="muted">Noch keine Spiele. Erstelle einen Raum und lade jemanden ein.</p>
-      ) : (
-        <>
-          <p className="muted">
-            Bilanz der letzten {played.length} Spiele: {wins} Siege, {played.length - wins} Niederlagen.
-          </p>
-          <ul aria-label="Spielverlauf">
-            {entries.map(entry => (
-              <li key={entry.id}>
-                {new Date(entry.endedAt).toLocaleString("de-DE")} · {FORMATS[entry.format]} · {entry.turns} Züge ·{" "}
-                <strong>{entry.aborted ? "abgebrochen" : entry.won ? "Sieg" : "Niederlage"}</strong> ·{" "}
-                {entry.players.map(player => `${player.name} (${player.deckName})`).join(" gegen ")}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </div>
+    <details className="panel game-history">
+      <summary>
+        <strong>Letzte Spiele</strong>
+        <span className="muted">{wins} {wins === 1 ? "Sieg" : "Siege"}, {losses} {losses === 1 ? "Niederlage" : "Niederlagen"}</span>
+      </summary>
+      <ul aria-label="Spielverlauf">
+        {entries.map(entry => (
+          <li key={entry.id}>
+            <span className={`game-result${entry.aborted ? "" : entry.won ? " won" : " lost"}`}>{entry.aborted ? "abgebrochen" : entry.won ? "Sieg" : "Niederlage"}</span>
+            <div>
+              {entry.players.map(player => `${player.name} (${player.deckName})`).join(" gegen ")}
+              <small className="muted">
+                {new Date(entry.endedAt).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })} · {FORMATS[entry.format]} · {entry.turns} Züge
+              </small>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }

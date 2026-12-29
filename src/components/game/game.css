@@ -1,0 +1,60 @@
+/* Spielen: Lobby und Spielraum. Abstände kommen allein aus den Rastern. */
+.game-page { display: grid; gap: 18px; max-width: 760px; margin-inline: auto; }
+.game-page h2, .game-page p { margin: 0; }
+.game-page .notice, .game-page .error { margin: 0; }
+
+.game-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.game-modes button { display: grid; gap: 3px; padding: 14px 10px; border: 1px solid var(--border); border-radius: 13px; background: rgba(12, 21, 36, 0.92); color: var(--text-soft); text-align: center; }
+.game-modes strong { color: var(--text); }
+.game-modes span { font-size: 0.8rem; }
+.game-modes button:hover { border-color: rgba(214, 173, 88, 0.5); }
+.game-modes button[aria-selected="true"] { border-color: var(--gold); background: rgba(214, 173, 88, 0.12); }
+.game-modes button[aria-selected="true"] strong { color: var(--gold-bright); }
+
+.game-form, .game-room { display: grid; gap: 18px; }
+.game-field { display: grid; gap: 7px; min-width: 0; }
+.game-field label, .panel .game-field label { margin: 0; }
+.game-field-label { color: var(--text-soft); font-size: 0.86rem; font-weight: 600; }
+.game-field .segmented { justify-self: start; }
+.panel .game-field select, .panel .game-field input { min-height: 46px; margin-top: 0; }
+.game-field label > .game-field-label { display: block; margin-bottom: 7px; }
+.game-code-input { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+.game-code-input input { font-size: 1.15rem; letter-spacing: 0.12em; }
+.game-code-input input::placeholder { letter-spacing: normal; font-size: 1rem; }
+.game-deck-ok { color: #7ddf9d; font-size: 0.88rem; }
+.game-main-action { min-height: 50px; font-size: 1.02rem; }
+
+.game-history summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; cursor: pointer; }
+.game-history ul { display: grid; gap: 10px; margin: 16px 0 0; padding: 0; list-style: none; }
+.game-history li { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; font-size: 0.9rem; }
+.game-history small { display: block; margin-top: 2px; }
+.game-result { color: var(--muted); font-weight: 700; }
+.game-result.won { color: #7ddf9d; }
+.game-result.lost { color: #ff9c9c; }
+
+.game-room-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.game-room-code { display: flex; align-items: center; gap: 14px; margin-top: 4px; }
+.game-room-code strong { color: var(--gold-bright); font-size: 1.9rem; letter-spacing: 0.14em; user-select: all; }
+.game-pill { flex: none; padding: 5px 11px; border-radius: 999px; background: rgba(148, 163, 184, 0.14); color: var(--text-soft); font-size: 0.8rem; font-weight: 600; }
+.game-pill.ok { background: rgba(74, 222, 128, 0.14); color: #7ddf9d; }
+
+.game-seats { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; }
+.game-seats li { display: flex; align-items: center; gap: 12px; min-height: 62px; box-sizing: border-box; padding: 10px 13px; border: 1px solid var(--border); border-radius: 12px; background: rgba(5, 12, 23, 0.6); }
+.game-seats li.ready { border-color: rgba(74, 222, 128, 0.35); }
+.game-seats li.free { justify-content: center; border-style: dashed; background: none; color: var(--muted); }
+.game-seat-who { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.game-seat-who small { margin-left: 8px; color: var(--gold-bright); }
+.game-seat-who > span { display: block; margin-top: 2px; font-size: 0.86rem; }
+.game-kick { width: 40px; height: 40px; padding: 0; font-size: 1.2rem; }
+.game-room-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; }
+.game-room-actions button { min-height: 48px; }
+
+@media (max-width: 480px) {
+  .game-modes { gap: 8px; }
+  .game-modes button { padding: 12px 6px; }
+  .game-modes strong { font-size: 0.88rem; }
+  .game-modes span { font-size: 0.72rem; }
+  .game-room-code strong { font-size: 1.6rem; }
+  .game-room-actions { grid-auto-flow: row; }
+  .game-room-actions .secondary:first-child { order: 3; }
+}

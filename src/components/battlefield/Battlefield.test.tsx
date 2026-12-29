@@ -55,17 +55,11 @@ describe("Spielraum", () => {
     expect(slots.map(slot => [slot.classList.contains("sm"), slot.querySelector(".gc")?.classList.contains("sm")])).toEqual([[true, true], [true, true]]);
   });
 
-  it("ist ein Vollbild-Raum mit Knopf zum Verlassen, Chat und Verlauf nur auf Wunsch in der Seitenleiste", () => {
-    const onSend = vi.fn();
-    const { onLeave } = setup(view(), { chat: { lines: [{ id: 1, text: "Ana: hi" }], onSend, connected: true } });
+  it("ist ein Vollbild-Raum mit Knopf zum Verlassen; der Verlauf erscheint nur auf Wunsch, einen Chat gibt es nicht", () => {
+    const { onLeave } = setup(view());
     expect(screen.getByRole("region", { name: "Spieltisch" })).toBeTruthy();
     expect(screen.queryByLabelText("Seitenleiste")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Chat" }));
-    const drawer = screen.getByLabelText("Seitenleiste");
-    expect(within(drawer).getByText("Ana: hi")).toBeTruthy();
-    fireEvent.change(within(drawer).getByLabelText("Chat-Nachricht"), { target: { value: "Hallo" } });
-    fireEvent.click(within(drawer).getByRole("button", { name: "Senden" }));
-    expect(onSend).toHaveBeenCalledWith("Hallo");
+    expect(screen.queryByRole("button", { name: "Chat" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Verlauf" }));
     expect(within(screen.getByLabelText("Seitenleiste")).getByLabelText("Spielverlauf")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "← Raum verlassen" }));

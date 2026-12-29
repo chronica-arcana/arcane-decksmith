@@ -10,7 +10,7 @@ import CardPreview from "./CardPreview";
 import CardView from "./CardView";
 import CenterZone from "./CenterZone";
 import CoinFlip from "./CoinFlip";
-import ChatDrawer, { type ChatApi } from "./ChatDrawer";
+import LogDrawer from "./LogDrawer";
 import ChoiceDialog from "./ChoiceDialog";
 import ContextMenu, { type MenuItem } from "./ContextMenu";
 import FxLayer from "./FxLayer";
@@ -50,7 +50,6 @@ export default function Battlefield({
   send,
   onRematch,
   onLeave,
-  chat,
   notice
 }: {
   game: GameView;
@@ -59,7 +58,6 @@ export default function Battlefield({
   onRematch: () => void;
   /** Raum verlassen (Bestätigung übernimmt der Aufrufer). */
   onLeave: () => void;
-  chat?: ChatApi;
   notice?: string;
 }) {
   const me = game.players.find(player => player.userId === game.you);
@@ -76,7 +74,7 @@ export default function Battlefield({
   const setBlocks = (update: (current: Record<string, string[]>) => Record<string, string[]>) =>
     setBlockState(current => ({ turn: game.turn.number, map: update(current.turn === game.turn.number ? current.map : {}) }));
   const [castX, setCastX] = useState<{ id: string; name: string; value: number; ability?: number; alt?: number } | null>(null);
-  const [drawer, setDrawer] = useState<"chat" | "log" | null>(null);
+  const [logOpen, setLogOpen] = useState(false);
   const [lifeOpen, setLifeOpen] = useState(false);
   const [dropKey, setDropKey] = useState<string | null>(null);
   const [targeting, setTargeting] = useState<Targeting | null>(null);
@@ -658,22 +656,13 @@ export default function Battlefield({
         <button type="button" className="secondary leave" onClick={onLeave}>← Raum verlassen</button>
         <span className="room-title">{game.format === "commander" ? "Commander" : "Standard"}</span>
         <div className="room-tools">
-          {chat && <button type="button" className="secondary" aria-pressed={drawer === "chat"} onClick={() => setDrawer(drawer === "chat" ? null : "chat")}>Chat</button>}
-          <button type="button" className="secondary" aria-pressed={drawer === "log"} onClick={() => setDrawer(drawer === "log" ? null : "log")}>Verlauf</button>
+          <button type="button" className="secondary" aria-pressed={logOpen} onClick={() => setLogOpen(open => !open)}>Verlauf</button>
           <button type="button" className="secondary menu-btn" aria-label="Weitere Aktionen" onClick={gameMenu}>⋯</button>
         </div>
       </header>
       {children}
       {notice && <div className="room-notice" role="alert">{notice}</div>}
-      {drawer && (
-        <ChatDrawer
-          chat={chat ?? { lines: [], onSend: () => undefined, connected: false }}
-          log={game.log}
-          tab={drawer === "chat" && chat ? "chat" : "log"}
-          onTab={setDrawer}
-          onClose={() => setDrawer(null)}
-        />
-      )}
+      {logOpen && <LogDrawer log={game.log} onClose={() => setLogOpen(false)} />}
       <CardPreview card={previewCard} />
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
     </div>,

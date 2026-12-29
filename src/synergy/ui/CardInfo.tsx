@@ -10,7 +10,7 @@ const EUR = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" 
 const CONNECTIVITY_TEXT: Partial<Record<Connectivity, string>> = {
   isolated: "Isoliert: keine Synergie mit dem restlichen Deck",
   weak: "Nur lose angebunden",
-  neutral: "Grundversorgung: zählt weder für noch gegen den Score"
+  neutral: "Grundversorgung: zählt weder für noch gegen die Kompatibilität"
 };
 
 function Header({ node, connectivity }: { node: SynergyNode; connectivity: Connectivity }) {
@@ -76,6 +76,7 @@ export function CardDetails({ graph, node, connectivity, onSelect, onClose }: { 
   const groups = [
     { title: "Loops", items: edges.filter(edge => edge.kind === "loop") },
     { title: "Synergien", items: edges.filter(edge => edge.kind === "synergy") },
+    { title: "Mana für die Hand", items: edges.filter(edge => edge.kind === "mana") },
     { title: "Konflikte", items: edges.filter(edge => edge.kind === "conflict") }
   ];
   return (

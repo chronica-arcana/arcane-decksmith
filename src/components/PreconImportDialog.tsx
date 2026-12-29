@@ -192,7 +192,7 @@ export default function PreconImportDialog({
       >
         <div className="external-import-head">
           <div>
-            <h2 id="precon-import-title">Precon-Deck zur Sammlung hinzufügen</h2>
+            <h2 id="precon-import-title">Precon-Deck hinzufügen</h2>
             <p className="muted">
               Wähle ein vorkonstruiertes Deck. Alle Karten werden mit ihrer exakten Druckversion (Set, Nummer, Foil) aus MTGJSON übernommen und vor dem Speichern angezeigt.
             </p>

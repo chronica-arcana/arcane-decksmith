@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildDeck, commanderCandidates, deckStats } from "./deckBuilder";
+import { buildDeck, commanderCandidates, deckProfileFor, deckStats } from "./deckBuilder";
 import type { CardRecord } from "./types";
 
 const c=(id:string,name:string,typeLine:string,oracleText:string,count=4):CardRecord=>({
@@ -84,5 +84,22 @@ describe("deck builder",()=>{
   it("berechnet Mana Value",()=>{
     const d={cards:[c("a","A","Creature","")].map(x=>({...x,count:2,role:"Creature",reason:"x",available:2})),sideboard:[],commanderIds:[],format:"standard" as const,id:"x",name:"x",createdAt:1,updatedAt:1,colors:[]};
     expect(deckStats(d).averageManaValue).toBe(2);
+  });
+  it("kombiniert zwei Strategien zu gemittelten Zielwerten; eine allein bleibt unverändert",()=>{
+    const profile=(strategy:"reanimator"|"typal",secondStrategy?:"reanimator"|"typal")=>deckProfileFor("commander",3,{strategy,secondStrategy});
+    const [a,b,both]=[profile("reanimator"),profile("typal"),profile("reanimator","typal")];
+    expect(profile("reanimator","reanimator")).toEqual(a);
+    for(const key of ["lands","ramp","draw","recursion","synergy"] as const) expect(both[key]).toBe(Math.round((a[key]+b[key])/2));
+    expect([both.strategy,both.secondStrategy]).toEqual(["reanimator","typal"]);
+  });
+  it("baut mit zwei Strategien ein Deck, das Karten für beide enthält",()=>{
+    const land=c("land","Wastes","Basic Land — Wastes","",40);
+    const fill=Array.from({length:30},(_,i)=>c(`f${i}`,`M Karte ${String(i).padStart(2,"0")}`,"Creature — Test","Vigilance",4));
+    const aggro=c("z1","Z Angriff","Creature — Test","Haste. Trample. This creature attacks each combat if able.",4);
+    const control=c("z2","Z Konter","Instant","Counter target spell.",4);
+    const deck=buildDeck([land,...fill,aggro,control],{name:"x",format:"standard" as const,colors:[],targetManaValue:2,tuning:{strategy:"aggressive",secondStrategy:"control"}});
+    const names=deck.cards.map(card=>card.name);
+    expect(names).toEqual(expect.arrayContaining(["Z Angriff","Z Konter"]));
+    expect(deckStats(deck).total).toBe(60);
   });
 });

@@ -15,9 +15,7 @@ import {
 
 const FORMAT_LABELS = { standard: "Standard", commander: "Commander" } as const;
 
-type LogLine = { id: number; text: string };
-
-/** Raumansicht: Einladungscode, Spielerliste, „bereit“, Start (Gastgeber), Entfernen, Chat. */
+/** Raumansicht: Einladungscode, Spielerliste, „bereit“, Start (Gastgeber), Entfernen. */
 export default function GameRoomPanel({
   code,
   baseUrl,
@@ -33,18 +31,13 @@ export default function GameRoomPanel({
   const [status, setStatus] = useState<ConnectionStatus>({ state: "connecting" });
   const [room, setRoom] = useState<RoomView | null>(null);
   const [game, setGame] = useState<GameView | null>(null);
-  const [log, setLog] = useState<LogLine[]>([]);
-  const [chat, setChat] = useState("");
   const [error, setError] = useState("");
   const [actionNotice, setActionNotice] = useState("");
   const noticeTimer = useRef<number | undefined>(undefined);
   const [copied, setCopied] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const connection = useRef<GameConnection | null>(null);
-  const lineId = useRef(0);
   const finished = useRef(false);
-
-  const addLog = (text: string) => setLog(current => [...current.slice(-49), { id: (lineId.current += 1), text }]);
 
   useEffect(() => {
     const url = gameSocketUrl(baseUrl, code);
@@ -54,10 +47,12 @@ export default function GameRoomPanel({
     }
     finished.current = false;
     let reconnect: number | undefined;
+    let replaced = false; // Spätes „geschlossen“ einer abgelösten Verbindung darf den neuen Stand nicht überschreiben
     connection.current = connectGame({
       url,
       getToken: async () => (await getSession())?.accessToken ?? null,
       onStatus: next => {
+        if (replaced) return;
         setStatus(next);
         if (next.state === "closed" && !finished.current) {
           finished.current = true;
@@ -69,11 +64,8 @@ export default function GameRoomPanel({
       onMessage: message => {
         if (message.type === "room") setRoom(message.room);
         if (message.type === "game") setGame(message.game);
-        if (message.type === "chat") addLog(`${message.from}: ${message.text}`);
-        if (message.type === "system") addLog(message.text);
         if (message.type === "error") {
-          addLog(`Hinweis: ${message.message}`);
-          // Abgelehnte Aktionen (z. B. ein ungültiger Block) sofort sichtbar machen, nicht nur im Verlauf
+          // Abgelehnte Aktionen (z. B. ein ungültiger Block) sofort sichtbar machen
           setActionNotice(message.message);
           window.clearTimeout(noticeTimer.current);
           noticeTimer.current = window.setTimeout(() => setActionNotice(""), 6000);
@@ -85,6 +77,7 @@ export default function GameRoomPanel({
       }
     });
     return () => {
+      replaced = true;
       finished.current = true;
       window.clearTimeout(reconnect);
       connection.current?.close();
@@ -173,138 +166,92 @@ export default function GameRoomPanel({
         send={sendAction}
         onRematch={() => connection.current?.send({ type: "rematch" })}
         onLeave={leave}
-        chat={{ lines: log, onSend: text => connection.current?.send({ type: "chat", text }), connected }}
         notice={error || (status.state !== "open" ? "Verbindung unterbrochen – verbinde neu …" : actionNotice)}
       />
     );
   }
 
+  const freeSeats = room && open ? room.maxPlayers - room.players.length : 0;
+  const waiting = !room || !open || !isHost || everyoneReady
+    ? ""
+    : room.players.length < 2
+      ? "Lade mindestens eine Person mit dem Code ein."
+      : "Sobald alle bereit sind, kannst du starten.";
+
   return (
-    <section>
-      <div className="pagehead">
-        <div>
-          <h2>Dein Spielraum</h2>
-          <p className="muted">
-            Teile den Einladungscode mit deinen Mitspielern. Sie brauchen ein Konto und ein gültiges Deck.
-          </p>
-        </div>
-      </div>
+    <section className="game-page">
+      <h2>Dein Spielraum</h2>
 
-      <div className="panel">
-        <div className="game-room-code">
-          <span className="muted">Einladungscode</span>
-          <strong aria-label="Einladungscode">{code}</strong>
-          <button type="button" className="secondary" onClick={() => void copyCode()}>
-            {copied ? "Kopiert" : "Kopieren"}
-          </button>
-        </div>
-        {room && (
-          <p className="muted">
-            {FORMAT_LABELS[room.format]} · {room.players.length} von {room.maxPlayers} Plätzen ·{" "}
-            {open ? "wartet auf den Start" : "Spiel gestartet"} · gültig bis {new Date(room.expiresAt).toLocaleString("de-DE")}
-          </p>
-        )}
-        <p className="muted" role="status">
-          {status.state === "open" ? "Verbunden" : status.state === "connecting" ? "Verbinde …" : status.detail}
-        </p>
-        {status.state === "closed" && (
-          <button type="button" className="secondary" onClick={() => onLeft()}>
-            Zurück zur Lobby
-          </button>
-        )}
-      </div>
-
-      {room && (
-        <div className="panel">
-          <h3>Spieler</h3>
-          <ul className="game-player-list">
-            {room.players.map(player => (
-              <li key={player.userId}>
-                <strong>{player.name}</strong>
-                {player.isHost && <span className="muted"> · Gastgeber</span>}
-                {player.bot && <span className="muted"> · Bot</span>}
-                {player.userId === room.you && <span className="muted"> · du</span>}
-                <span className="muted">
-                  {" "}
-                  · Deck: {player.deck.name} ({player.deck.cardCount} Karten) · {player.online ? "online" : "offline"} ·{" "}
-                </span>
-                <span>{player.ready ? "bereit" : "nicht bereit"}</span>
-                {isHost && open && player.userId !== room.you && (
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() => void run(() => api.kickPlayer(player.userId))}
-                    aria-label={`${player.name} entfernen`}
-                  >
-                    Entfernen
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-
-          {open && me && (
-            <div className="row">
-              <button
-                type="button"
-                className={me.ready ? "secondary" : "primary"}
-                disabled={!connected}
-                onClick={() => connection.current?.send({ type: "ready", ready: !me.ready })}
-              >
-                {me.ready ? "Nicht mehr bereit" : "Bereit"}
-              </button>
-              {isHost && (
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={!connected || !everyoneReady}
-                  title={everyoneReady ? undefined : "Es braucht mindestens 2 Spieler, und alle müssen bereit sein."}
-                  onClick={() => connection.current?.send({ type: "start" })}
-                >
-                  Spiel starten
-                </button>
-              )}
+      <div className="panel game-room">
+        <div className="game-room-head">
+          <div>
+            <span className="game-field-label">Einladungscode</span>
+            <div className="game-room-code">
+              <strong aria-label="Einladungscode">{code}</strong>
+              <button type="button" className="secondary" onClick={() => void copyCode()}>{copied ? "Kopiert" : "Kopieren"}</button>
             </div>
-          )}
-
-          {open && isHost && !everyoneReady && (
-            <p className="muted">Zum Starten brauchst du mindestens 2 Spieler, und alle müssen „bereit“ sein.</p>
-          )}
-          {!open && <div className="notice" role="status">Das Spiel wird vorbereitet …</div>}
+          </div>
+          <span className={`game-pill${connected ? " ok" : ""}`} role="status">
+            {connected ? "Verbunden" : status.state === "connecting" ? "Verbinde …" : status.detail}
+          </span>
         </div>
-      )}
 
-      <div className="panel">
-        <h3>Chat</h3>
-        <form
-          className="row"
-          onSubmit={event => {
-            event.preventDefault();
-            if (!chat.trim()) return;
-            connection.current?.send({ type: "chat", text: chat });
-            setChat("");
-          }}
-        >
-          <input value={chat} onChange={event => setChat(event.target.value)} placeholder="Nachricht" aria-label="Chat-Nachricht" />
-          <button type="submit" className="secondary" disabled={!connected}>
-            Senden
-          </button>
-        </form>
-        {log.length > 0 && (
-          <ul>
-            {log.map(line => (
-              <li key={line.id}>{line.text}</li>
-            ))}
-          </ul>
+        {room && (
+          <>
+            <p className="muted">
+              {FORMAT_LABELS[room.format]} · {room.players.length} von {room.maxPlayers} Spielern · Code gültig bis{" "}
+              {new Date(room.expiresAt).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}
+            </p>
+            <ul className="game-seats" aria-label="Spieler">
+              {room.players.map(player => (
+                <li key={player.userId} className={player.ready ? "ready" : ""}>
+                  <div className="game-seat-who">
+                    <strong>{player.name}</strong>
+                    <small>
+                      {[player.userId === room.you && "du", player.isHost && "Gastgeber", player.bot && "Bot", !player.online && !player.bot && "offline"].filter(Boolean).join(" · ")}
+                    </small>
+                    <span className="muted">{player.deck.name}</span>
+                  </div>
+                  <span className={`game-pill${player.ready ? " ok" : ""}`}>{player.ready ? "Bereit" : "Nicht bereit"}</span>
+                  {isHost && open && player.userId !== room.you && (
+                    <button type="button" className="secondary game-kick" onClick={() => void run(() => api.kickPlayer(player.userId))} aria-label={`${player.name} entfernen`} title="Entfernen">×</button>
+                  )}
+                </li>
+              ))}
+              {Array.from({ length: freeSeats }, (_, index) => <li key={`frei-${index}`} className="free">Freier Platz</li>)}
+            </ul>
+          </>
         )}
-      </div>
 
-      {error && <div className="error" role="alert">{error}</div>}
+        {(error || actionNotice) && <div className="error" role="alert">{error || actionNotice}</div>}
+        {room && !open && <div className="notice" role="status">Das Spiel wird vorbereitet …</div>}
+        {waiting && <p className="muted">{waiting}</p>}
 
-      <div className="row">
-        <button type="button" className="secondary" onClick={leave}>
-          {isHost ? "Raum schließen" : "Raum verlassen"}
-        </button>
+        <div className="game-room-actions">
+          <button type="button" className="secondary" onClick={status.state === "closed" ? () => onLeft() : leave}>
+            {status.state === "closed" ? "Zurück zur Auswahl" : isHost ? "Raum schließen" : "Raum verlassen"}
+          </button>
+          {open && me && (
+            <button
+              type="button"
+              className={me.ready ? "secondary" : "primary"}
+              disabled={!connected}
+              onClick={() => connection.current?.send({ type: "ready", ready: !me.ready })}
+            >
+              {me.ready ? "Nicht mehr bereit" : "Bereit"}
+            </button>
+          )}
+          {open && isHost && (
+            <button
+              type="button"
+              className="primary"
+              disabled={!connected || !everyoneReady}
+              onClick={() => connection.current?.send({ type: "start" })}
+            >
+              Spiel starten
+            </button>
+          )}
+        </div>
       </div>
     </section>
   );

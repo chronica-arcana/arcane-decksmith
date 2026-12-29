@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import Icon from "../../components/Icon";
 import ToastHost from "../../components/ToastHost";
 import { loadCollection, loadDeck } from "../../db";
 import type { CardRecord, DeckRecord } from "../../types";
@@ -6,7 +7,7 @@ import { evaluateBracket } from "../bracket";
 import { subscribeDeck } from "../channel";
 import { canAddCopy, ownedNames, synergyCardsFromDeck } from "../deckInput";
 import { buildSynergyGraph } from "../graph";
-import { drawHand } from "../hand";
+import { drawHand, manaLinks } from "../hand";
 import { connectivityOf, scoreGraph } from "../score";
 import { restoreSim, toSavedChanges, type SavedSim } from "../savedSims";
 import { applyChanges, diffChanges, hasChanges, INITIAL_SIM, NO_CHANGES, simReducer, type SimChanges } from "../simulation";
@@ -57,10 +58,10 @@ export default function SynergyWindow({ uid, deckId }: { uid: string; deckId: st
   }, [uid, deckId]);
 
   useEffect(() => {
-    document.title = deck ? `${deck.name} · 3D-Synergien` : "3D-Synergien · Arcane Decksmith";
+    document.title = deck ? `${deck.name} · 3D-Ansicht` : "3D-Ansicht · Arcane Decksmith";
   }, [deck]);
 
-  if (error) return <div className="synergy-window"><div className="synergy-message" role="alert"><h2>Synergie-Ansicht</h2><p>{error}</p></div></div>;
+  if (error) return <div className="synergy-window"><div className="synergy-message" role="alert"><h2>3D-Ansicht</h2><p>{error}</p></div></div>;
   if (!deck || !collection) return <div className="synergy-window"><div className="synergy-message"><p>Deck wird geladen…</p></div></div>;
   return <SynergyView uid={uid} deck={deck} collection={collection} />;
 }
@@ -70,7 +71,7 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
   const [view, setView] = useState<ViewState>(INITIAL_VIEW);
   const [selected, setSelected] = useState<string | null>(null);
   const [hovered, setHovered] = useState<{ id: string; x: number; y: number } | null>(null);
-  const [menu, setMenu] = useState<{ id: string | null; x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ id: string | null; list?: "view" | "filter"; x: number; y: number } | null>(null);
   const [details, setDetails] = useState<string | null>(null);
   const [picker, setPicker] = useState<{ replace: string | null } | null>(null);
   const [exporting, setExporting] = useState<"stay" | "leave" | null>(null);
@@ -92,8 +93,8 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
 
   const evaluate = useCallback((list: SynergyCard[]) => {
     const graph = buildSynergyGraph(list);
-    return { graph, score: scoreGraph(graph), bracket: deck.format === "commander" ? evaluateBracket(graph, { gameChangers, cedh: deck.cedh }) : null };
-  }, [deck.cedh, deck.format, gameChangers]);
+    return { graph, score: scoreGraph(graph), bracket: deck.format === "commander" ? evaluateBracket(graph, { gameChangers }) : null };
+  }, [deck.format, gameChangers]);
   const original = useMemo(() => evaluate(base), [evaluate, base]);
   const current = useMemo(() => (cards === base ? original : evaluate(cards)), [cards, base, original, evaluate]);
   // Testspiele gibt es nur für Commander: Mulligan-Regeln und Vergleichswerte gelten nur dort
@@ -115,11 +116,14 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
 
   // Verweise auf inzwischen entfernte Karten ignorieren
   const known = useCallback((id: string | null | undefined) => (id && nodesById.has(id) ? id : null), [nodesById]);
+  // Nur bei gezogenen Handkarten kommen die Linien von Ländern zu bezahlbaren Karten dazu; bewertet wird immer `graph`
+  const { hand } = view;
+  const shownGraph = useMemo(() => (hand ? { ...graph, edges: [...graph.edges, ...manaLinks(hand, graph.nodes)] } : graph), [graph, hand]);
   const highlightId = known(hovered?.id) ?? known(selected);
   const input = useMemo(() => {
     const active: ViewState = { ...view, focusId: known(view.focusId), highlightId, hand: view.hand?.filter(id => nodesById.has(id)) ?? null };
-    return { graph, view: active, display: computeDisplay(graph, active, connectivity), connectivity, keyCards };
-  }, [graph, view, highlightId, connectivity, keyCards, known, nodesById]);
+    return { graph: shownGraph, view: active, display: computeDisplay(shownGraph, active, connectivity), connectivity, keyCards };
+  }, [shownGraph, view, highlightId, connectivity, keyCards, known, nodesById]);
 
   const patch = (next: Partial<ViewState>) => setView(currentView => ({ ...currentView, ...next }));
   const showFilter = (filter: GraphFilter) => { setSelected(null); setView(currentView => selectFilter(currentView, filter)); };
@@ -178,31 +182,35 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
     return { applied, skipped };
   };
 
-  const shortcut = (keys: string) => (touch ? "" : ` (${keys})`);
   const drawStartingHand = () => { setSelected(null); patch({ hand: drawHand(cards), focusId: null }); };
-  const canvasItems: MenuItem[] = [
-    ...(sim.active
-      ? ([
-          { type: "heading", label: "Simulation" },
-          { type: "action", label: "Karte hinzufügen …", run: () => setPicker({ replace: null }) },
-          { type: "action", label: `Rückgängig${shortcut("Strg+Z")}`, disabled: sim.past.length === 0, run: () => dispatch({ type: "undo" }) },
-          { type: "action", label: `Wiederholen${shortcut("Strg+Y")}`, disabled: sim.future.length === 0, run: () => dispatch({ type: "redo" }) },
-          { type: "action", label: "Änderungen exportieren …", disabled: !changed, run: () => setExporting("stay") }
-        ] satisfies MenuItem[])
-      : ([{ type: "heading", label: "Simulation" }] satisfies MenuItem[])),
-    { type: "action", label: changed ? "Stand speichern oder laden …" : "Gespeicherte Stände …", run: () => setSimsOpen("stay") },
-    { type: "action", label: "Deckliste importieren …", run: () => setImporting(true) },
-    { type: "heading", label: "Ansicht" },
-    { type: "action", label: "Ansicht zurücksetzen", run: () => resetView() },
-    { type: "action", label: "Basis-Länder einblenden", checked: view.showBasics, run: () => patch({ showBasics: !view.showBasics }) },
-    { type: "action", label: "Nach Rolle einfärben", checked: view.colorByRole, run: () => patch({ colorByRole: !view.colorByRole }) },
-    { type: "heading", label: "Filter" },
-    ...FILTERS.map(([filter, label]): MenuItem => ({ type: "action", label, checked: view.filter === filter, run: () => showFilter(filter) })),
-    resetFilters,
-    { type: "heading", label: "Hand-Simulation" },
-    { type: "action", label: "7 Karten ziehen (Starthand)", disabled: cards.length === 0, run: drawStartingHand },
-    { type: "action", label: "Hand zurücksetzen", disabled: !view.hand, run: () => patch({ hand: null }) }
-  ];
+  /** Öffnet eine Liste unter dem angeklickten Knopf (am Handy als Blatt am unteren Rand). */
+  const openList = (button: HTMLElement, list?: "view" | "filter") => {
+    const box = button.getBoundingClientRect();
+    setMenu({ id: null, list, x: box.left, y: box.bottom + 6 });
+  };
+  const lists: Record<"main" | "view" | "filter", { title: string; items: MenuItem[] }> = {
+    main: {
+      title: deck.name,
+      items: [
+        { type: "action", label: "Gespeicherte Stände", run: () => setSimsOpen("stay") },
+        { type: "action", label: "Deckliste importieren", run: () => setImporting(true) },
+        { type: "action", label: "Ansichtsoptionen", run: () => { if (menu) setMenu({ ...menu, list: "view" }); } }
+      ]
+    },
+    view: {
+      title: "Ansichtsoptionen",
+      items: [
+        { type: "action", label: "Ansicht zurücksetzen", run: () => resetView() },
+        { type: "action", label: "Basis-Länder einblenden", checked: view.showBasics, run: () => patch({ showBasics: !view.showBasics }) },
+        { type: "action", label: "Nach Rolle einfärben", checked: view.colorByRole, run: () => patch({ colorByRole: !view.colorByRole }) }
+      ]
+    },
+    filter: {
+      title: "Filter",
+      items: [...FILTERS.map(([filter, label]): MenuItem => ({ type: "action", label, checked: view.filter === filter, run: () => showFilter(filter) })), resetFilters]
+    }
+  };
+  const openedList = lists[menu?.list ?? "main"];
 
   const menuNode = known(menu?.id);
   type ActionItem = Extract<MenuItem, { type: "action" }>;
@@ -235,7 +243,8 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
   const detailNode = details ? nodesById.get(details) : undefined;
   const commanderColors = deck.format === "commander" ? [...new Set(cards.filter(card => card.isCommander).flatMap(card => card.colorIdentity))] : null;
   const handCounts = view.hand?.reduce((counts, id) => counts.set(id, (counts.get(id) ?? 0) + 1), new Map<string, number>());
-  const handEdges = view.hand ? graph.edges.filter(edge => input.display.edges.get(edge.id) !== "hidden") : [];
+  const handLands = view.hand?.filter(id => nodesById.get(id)?.typeLine.split(" // ")[0].includes("Land")).length ?? 0;
+  const handEdges = view.hand ? shownGraph.edges.filter(edge => input.display.edges.get(edge.id) !== "hidden") : [];
 
   return (
     <div className={`synergy-window${sim.active ? " simulating" : ""}${touch ? " touch" : ""}`} onPointerMove={event => { pointer.current = { x: event.clientX, y: event.clientY }; }}>
@@ -254,28 +263,21 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
         <h1>{deck.name}</h1>
       </header>
 
-      {sim.active && <div className="synergy-banner" role="status">SIMULATIONSMODUS<small>{diff.added.length + diff.removed.length === 0 ? (touch ? "Karte antippen zum Ersetzen oder Entfernen" : "Rechtsklick: Karten hinzufügen, entfernen, tauschen") : `+${diff.added.reduce((sum, item) => sum + item.count, 0)} / −${diff.removed.reduce((sum, item) => sum + item.count, 0)} Karten`}</small></div>}
+      {sim.active && <div className="synergy-banner" role="status">SIMULATIONSMODUS<small>{diff.added.length + diff.removed.length === 0 ? (touch ? "Karte antippen zum Ersetzen oder Entfernen" : "Rechtsklick auf eine Karte: ersetzen oder entfernen") : `+${diff.added.reduce((sum, item) => sum + item.count, 0)} / −${diff.removed.reduce((sum, item) => sum + item.count, 0)} Karten`}</small></div>}
 
-      {touch ? (
-        <nav className="synergy-toolbar" aria-label="Bedienung">
-          <button type="button" aria-haspopup="menu" onClick={() => setMenu({ id: null, x: 0, y: 0 })}>☰ Menü</button>
-          {!sim.active && <button type="button" disabled={cards.length === 0} onClick={() => (view.hand ? patch({ hand: null }) : drawStartingHand())}>{view.hand ? "Hand ablegen" : "Hand ziehen"}</button>}
-          {sim.active && (
-            <>
-              <button type="button" className="add" onClick={() => setPicker({ replace: null })}>＋ Karte</button>
-              <button type="button" aria-label="Rückgängig" disabled={sim.past.length === 0} onClick={() => dispatch({ type: "undo" })}>↶</button>
-              <button type="button" aria-label="Wiederholen" disabled={sim.future.length === 0} onClick={() => dispatch({ type: "redo" })}>↷</button>
-            </>
-          )}
-          <button type="button" className="sim" aria-pressed={sim.active} onClick={() => (sim.active ? leaveSimulation() : dispatch({ type: "start" }))}>{sim.active ? "Beenden" : "Simulationsmodus"}</button>
-        </nav>
-      ) : <button type="button" className="synergy-sim-button" aria-pressed={sim.active} onClick={() => (sim.active ? leaveSimulation() : dispatch({ type: "start" }))}>
-        {sim.active ? "Simulation beenden" : "Simulationsmodus"}
-      </button>}
-      {!touch && (
-        <div className="synergy-side-buttons">
-          <button type="button" onClick={() => setSimsOpen("stay")}>{changed ? "Stand speichern" : "Gespeicherte Stände"}</button>
-          <button type="button" onClick={() => setImporting(true)}>Deckliste importieren</button>
+      <nav className="synergy-toolbar" aria-label="Bedienung">
+        <button type="button" className="icon-only" aria-haspopup="menu" aria-label="Menü" title="Menü" onClick={event => openList(event.currentTarget)}><Icon name="menu" /></button>
+        <button type="button" className={`icon-only${view.filter === "all" ? "" : " filtered"}`} aria-haspopup="menu" aria-label="Filter" title="Filter" onClick={event => openList(event.currentTarget, "filter")}><Icon name="filter" /></button>
+        <button type="button" disabled={cards.length === 0} onClick={() => (hand ? patch({ hand: null }) : drawStartingHand())}>{hand ? "Hand ablegen" : "Handkarten ziehen"}</button>
+        <button type="button" className="sim" aria-pressed={sim.active} aria-label={sim.active ? "Simulation beenden" : "Simulationsmodus"} onClick={() => (sim.active ? leaveSimulation() : dispatch({ type: "start" }))}>
+          {touch ? (sim.active ? "Beenden" : "Simulation") : sim.active ? "Simulation beenden" : "Simulationsmodus"}
+        </button>
+      </nav>
+      {sim.active && (
+        <div className="synergy-sim-tools" role="toolbar" aria-label="Simulation">
+          <button type="button" className="add" aria-label="Karte hinzufügen" title="Karte hinzufügen" onClick={() => setPicker({ replace: null })}>{touch ? "＋" : "＋ Karte"}</button>
+          <button type="button" aria-label="Rückgängig" title="Rückgängig (Strg+Z)" disabled={sim.past.length === 0} onClick={() => dispatch({ type: "undo" })}>↶</button>
+          <button type="button" aria-label="Wiederholen" title="Wiederholen (Strg+Y)" disabled={sim.future.length === 0} onClick={() => dispatch({ type: "redo" })}>↷</button>
         </div>
       )}
 
@@ -294,7 +296,7 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
 
       {handCounts && !sheetId && (
         <section className="synergy-hand" aria-label="Starthand">
-          <b>Starthand · {handEdges.length} {handEdges.length === 1 ? "Verbindung" : "Verbindungen"}</b>
+          <b>Starthand · {handLands} {handLands === 1 ? "Land" : "Länder"} · {handEdges.length} {handEdges.length === 1 ? "Verbindung" : "Verbindungen"}</b>
           <span>{[...handCounts].map(([id, count]) => `${count > 1 ? `${count}× ` : ""}${nodesById.get(id)?.name ?? id}`).join(" · ")}</span>
         </section>
       )}
@@ -302,10 +304,10 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
       {cards.length === 0 && <div className="synergy-message"><p>Dieses Deck enthält noch keine Karten.</p></div>}
       {incomplete && <p className="synergy-incomplete" role="status">Zu einigen Karten fehlt der Regeltext; ihre Verbindungen sind unvollständig.</p>}
 
-      {tooltipNode && <CardTooltip graph={graph} node={tooltipNode} connectivity={connectivity.get(tooltipNode.id)!} x={hovered!.x} y={hovered!.y} />}
-      {sheetId && <CardSheet key={sheetId} graph={graph} node={nodesById.get(sheetId)!} connectivity={connectivity.get(sheetId)!} actions={[...lookItems(sheetId), ...simItems(sheetId)]} onClose={() => setSelected(null)} />}
-      {detailNode && <CardDetails key={detailNode.id} graph={graph} node={detailNode} connectivity={connectivity.get(detailNode.id)!} onSelect={id => { setDetails(id); setSelected(id); canvas.current?.focusCard(id); }} onClose={() => setDetails(null)} />}
-      {menu && <ContextMenu x={menu.x} y={menu.y} title={menuNode ? nodesById.get(menuNode)!.name : deck.name} items={menuNode ? nodeItems : canvasItems} sheet={touch} onClose={() => setMenu(null)} />}
+      {tooltipNode && <CardTooltip graph={shownGraph} node={tooltipNode} connectivity={connectivity.get(tooltipNode.id)!} x={hovered!.x} y={hovered!.y} />}
+      {sheetId && <CardSheet key={sheetId} graph={shownGraph} node={nodesById.get(sheetId)!} connectivity={connectivity.get(sheetId)!} actions={[...lookItems(sheetId), ...simItems(sheetId)]} onClose={() => setSelected(null)} />}
+      {detailNode && <CardDetails key={detailNode.id} graph={shownGraph} node={detailNode} connectivity={connectivity.get(detailNode.id)!} onSelect={id => { setDetails(id); setSelected(id); canvas.current?.focusCard(id); }} onClose={() => setDetails(null)} />}
+      {menu && <ContextMenu key={menu.list ?? "main"} x={menu.x} y={menu.y} title={menuNode ? nodesById.get(menuNode)!.name : openedList.title} items={menuNode ? nodeItems : openedList.items} sheet={touch} onClose={() => setMenu(null)} />}
       {picker && (
         <CardPicker
           title={picker.replace ? `„${nodesById.get(picker.replace)?.name ?? ""}“ ersetzen` : "Karte hinzufügen"}
@@ -339,6 +341,7 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
           }}
           onLoad={loadSim}
           onDeleted={name => setSaved(last => (last?.name === name ? null : last))}
+          onExport={changed ? () => { setExporting(simsOpen); setSimsOpen(null); } : undefined}
           onClose={() => setSimsOpen(null)}
         />
       )}
