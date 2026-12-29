@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { subscribeAuth, login, logout, authMessage, type AppUser } from "./auth";
 import { supabaseConfigured } from "./supabase";
 import {
@@ -93,12 +93,14 @@ import type {
   Format
 } from "./types";
 import "./styles.css";
+import "./ui.css";
 import AppHeader from "./components/AppHeader";
 import AppFooter from "./components/AppFooter";
 import HomePage from "./pages/HomePage";
 import CollectionPage from "./pages/CollectionPage";
 import DeckLibrary from "./components/DeckLibrary";
 import DeckBoard from "./components/DeckBoard";
+import ManualCardPicker from "./components/ManualCardPicker";
 import CardDetailsModal from "./components/CardDetailsModal";
 // Selten genutzte, große Teile erst bei Bedarf laden (Code-Splitting).
 const CardScanner = lazy(() => import("./components/CardScanner"));
@@ -106,17 +108,26 @@ const ExternalImportDialog = lazy(() => import("./components/ExternalImportDialo
 const PreconImportDialog = lazy(() => import("./components/PreconImportDialog"));
 const Markdown = lazy(() => import("./components/Markdown"));
 const GamePage = lazy(() => import("./pages/GamePage"));
+const BinderWindow = lazy(() => import("./components/BinderWindow"));
 const SynergyWindow = lazy(() => import("./synergy/ui/SynergyWindow"));
-import { openSynergyWindow, synergyDeckIdFromHash, useAppNavigation } from "./navigation";
+import { BINDER_HASH, openBinderWindow, openSynergyWindow, synergyDeckIdFromHash, useAppNavigation } from "./navigation";
 import { BRACKET_LABELS } from "./synergy/bracket";
 import { useDeckBracket } from "./synergy/useDeckBracket";
 import { answerDeckRequests, publishDeck } from "./synergy/channel";
 
-function showSynergies(deckId: string) {
-  if (!openSynergyWindow(deckId)) {
+function reportBlockedWindow(opened: boolean) {
+  if (!opened) {
     showToast("Der Browser hat das neue Fenster blockiert. Bitte Pop-ups für diese Seite erlauben.", "error");
   }
 }
+
+/** Deckkarte, die nicht (mehr) in der Sammlung ist: im Deckbau trotzdem anzeigen und entfernen können. */
+const missingCard = (item: DeckCard): CardRecord => ({
+  id: item.id, name: item.name, typeLine: item.typeLine, manaValue: item.manaValue,
+  set: "", collectorNumber: "", lang: "", foil: false, count: 0, addedAt: 0, updatedAt: 0, colors: [], colorIdentity: []
+});
+
+const showSynergies = (deckId: string) => reportBlockedWindow(openSynergyWindow(deckId));
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -387,7 +398,14 @@ function App() {
     return <Auth />;
   }
 
-  // Eigenes Fenster neben dem Deckbau (siehe openSynergyWindow)
+  // Eigene Fenster (siehe openBinderWindow und openSynergyWindow)
+  if (window.location.hash === BINDER_HASH) {
+    return (
+      <Suspense fallback={<div className="splash">Sammelordner wird geladen…</div>}>
+        <BinderWindow uid={auth.user.uid} />
+      </Suspense>
+    );
+  }
   const synergyDeckId = synergyDeckIdFromHash(window.location.hash);
   if (synergyDeckId) {
     return (
@@ -521,7 +539,7 @@ function Main({
   const [busy, setBusy] = useState(true);
   const [loadError, setLoadError] = useState("");
 
-  // Marketplace: eigene Angebote und Anzeigename. Werden getrennt vom Kern geladen,
+  // Marktplatz: eigene Angebote und Anzeigename. Werden getrennt vom Kern geladen,
   // damit ein Fehler dort (z. B. Regeln noch nicht veröffentlicht) die App nicht blockiert.
   const [myListings, setMyListings] = useState<MarketListing[]>([]);
   const [displayName, setDisplayName] = useState("");
@@ -631,7 +649,7 @@ function Main({
         setMarketError("");
       })
       .catch(error => {
-        console.warn("Marketplace-Daten konnten nicht geladen werden:", error);
+        console.warn("Marktplatz-Daten konnten nicht geladen werden:", error);
         if (!cancelled) setMarketError(errorMessage(error));
       });
 
@@ -677,7 +695,7 @@ function Main({
       }
     } catch (error) {
       showToast(
-        `Das Marketplace-Angebot für „${listing.name}“ konnte nicht angepasst werden: ${errorMessage(error)}`,
+        `Das Marktplatz-Angebot für „${listing.name}“ konnte nicht angepasst werden: ${errorMessage(error)}`,
         "error"
       );
     }
@@ -712,7 +730,7 @@ function Main({
       ).length;
       showToast(
         offeredCards > 0
-          ? `${offeredCards} Karte(n) im Marketplace angeboten.`
+          ? `${offeredCards} Karte(n) im Marktplatz angeboten.`
           : "Angebot(e) entfernt.",
         "success"
       );
@@ -903,6 +921,7 @@ function Main({
                 decks={decks}
                 onChange={persistCard}
                 onDelete={delCard}
+                onOpenBinder={() => reportBlockedWindow(openBinderWindow())}
                 onImportCards={async importedCards => {
                   await addCardsToCollection(importedCards);
                   showToast(
@@ -920,10 +939,6 @@ function Main({
     await persistCards(next);
     showToast(`${next.length} Druckversion(en) gespeichert.`, "success");
   }}
-  onAddCards={async incoming => {
-    await addCardsToCollection(incoming);
-  }}
-  onSaveDeck={persistDeck}
   onAdd={async (
     c,
     finish
@@ -1068,6 +1083,7 @@ function Main({
                     onCloseDeck={() => navigate("decks")}
                     onDelete={delDeck}
                     onSave={persistDeck}
+                    onAddCards={async incoming => { await addCardsToCollection(incoming); }}
                   />
                 )}
       </main>
@@ -1081,20 +1097,12 @@ function Main({
 function Search({
   cards,
   onAdd,
-  onAddCards,
-  onSaveDeck,
   onBulkApply
 }: {
   cards: CardRecord[];
   onAdd: (
     c: ScryfallCard,
     finish: CardFinish
-  ) => Promise<void>;
-  onAddCards: (
-    c: CardRecord[]
-  ) => Promise<void>;
-  onSaveDeck: (
-    deck: DeckRecord
   ) => Promise<void>;
   onBulkApply: (
     c: CardRecord[]
@@ -1252,8 +1260,6 @@ function Search({
       cards={cards}
       onBulkApply={onBulkApply}
       onAdd={onAdd}
-      onAddCards={onAddCards}
-      onSaveDeck={onSaveDeck}
     />
 
     {busy
@@ -1303,9 +1309,7 @@ function isSmartphoneOrTablet(): boolean {
 function SearchCollectionTools({
   cards,
   onBulkApply,
-  onAdd,
-  onAddCards,
-  onSaveDeck
+  onAdd
 }: {
   cards: CardRecord[];
   onBulkApply: (
@@ -1315,15 +1319,7 @@ function SearchCollectionTools({
     c: ScryfallCard,
     finish: CardFinish
   ) => Promise<void>;
-  onAddCards: (
-    c: CardRecord[]
-  ) => Promise<void>;
-  onSaveDeck: (
-    deck: DeckRecord
-  ) => Promise<void>;
 }) {
-  const [preconOpen, setPreconOpen] =
-    useState(false);
   const [scannerOpen, setScannerOpen] =
     useState(false);
   const [scannerAvailable] =
@@ -1649,20 +1645,13 @@ function SearchCollectionTools({
         >
           Bulk hinzufügen
         </button>
-        <button
-          className="secondary"
-          type="button"
-          onClick={() => setPreconOpen(true)}
-        >
-          Precon-Deck hinzufügen
-        </button>
         {scannerAvailable && (
           <button
             className="secondary"
             type="button"
             onClick={() => setScannerOpen(true)}
           >
-            Karte scannen
+            Karten scannen
           </button>
         )}
       </div>
@@ -1831,23 +1820,6 @@ function SearchCollectionTools({
             open={scannerOpen}
             onClose={() => setScannerOpen(false)}
             onAdd={onAdd}
-          />
-        </Suspense>
-      )}
-
-      {preconOpen && (
-        <Suspense fallback={<div className="loading">Precon-Auswahl wird geladen…</div>}>
-          <PreconImportDialog
-            collection={cards}
-            onClose={() => setPreconOpen(false)}
-            onSaveDeck={onSaveDeck}
-            onAddCards={async incoming => {
-              await onAddCards(incoming);
-              showToast(
-                `${incoming.reduce((sum, card) => sum + card.count, 0)} Karte(n) aus dem Precon-Deck hinzugefügt.`,
-                "success"
-              );
-            }}
           />
         </Suspense>
       )}
@@ -2345,56 +2317,6 @@ function optionalEuroLimit(
     : undefined;
 }
 
-function PurchaseBudgetControls({
-  maxCardPrice,
-  maxDeckPrice,
-  onMaxCardPriceChange,
-  onMaxDeckPriceChange
-}: {
-  maxCardPrice: string;
-  maxDeckPrice: string;
-  onMaxCardPriceChange: (value: string) => void;
-  onMaxDeckPriceChange: (value: string) => void;
-}) {
-  return (
-    <div className="purchase-budget-controls">
-      <div className="purchase-budget-copy">
-        <strong>Budget für Kaufvorschläge</strong>
-        <small>
-          Leer lassen = kein Limit. Bei aktivem Limit werden nur Vorschläge mit verifiziertem Scryfall-EUR-Preis berücksichtigt.
-        </small>
-      </div>
-
-      <label>
-        Max. pro Karte (€)
-        <input
-          type="number"
-          min="0"
-          step="0.01"
-          inputMode="decimal"
-          placeholder="Unbegrenzt"
-          value={maxCardPrice}
-          onChange={event => onMaxCardPriceChange(event.target.value)}
-        />
-      </label>
-
-      <label>
-        Max. gesamt pro Deck (€)
-        <input
-          type="number"
-          min="0"
-          step="0.01"
-          inputMode="decimal"
-          placeholder="Unbegrenzt"
-          value={maxDeckPrice}
-          onChange={event => onMaxDeckPriceChange(event.target.value)}
-        />
-      </label>
-    </div>
-  );
-}
-
-
 type BuilderStepId =
   | "name"
   | "format"
@@ -2584,7 +2506,8 @@ function Builder({
   const [name, setName] = useState("Neues Deck");
   const [result, setResult] = useState<DeckRecord | null>(null);
   const [buildBusy, setBuildBusy] = useState(false);
-  const [strategy, setStrategy] = useState<DeckStrategy>("midrange");
+  const [strategies, setStrategies] = useState<DeckStrategy[]>(["midrange"]);
+  const [strategy, secondStrategy] = strategies as [DeckStrategy, DeckStrategy?];
   const [wizardIndex, setWizardIndex] = useState(0);
   const [showResultTuning, setShowResultTuning] = useState(false);
   const [selectedCard, setSelectedCard] = useState<CardRecord | null>(null);
@@ -2634,6 +2557,7 @@ function Builder({
   const tuning = useMemo<DeckTuning>(
     () => ({
       strategy,
+      secondStrategy,
       lands: landsTune,
       ramp: rampTune,
       draw: drawTune,
@@ -2648,6 +2572,7 @@ function Builder({
     }),
     [
       strategy,
+      secondStrategy,
       landsTune,
       rampTune,
       drawTune,
@@ -2719,7 +2644,8 @@ function Builder({
 
   const currentStep = wizardSteps[Math.min(wizardIndex, wizardSteps.length - 1)];
   const strategyOptions = strategyOptionsFor(format);
-  const selectedStrategy = strategyOptionFor(format, strategy);
+  const selectedStrategies = strategies.map(id => strategyOptionFor(format, id));
+  const strategyLabel = selectedStrategies.map(option => option.label).join(" + ");
   const suggestedStrategy = useMemo(
     () => recommendStrategy(format, tuning, strategy),
     [format, tuning, strategy]
@@ -2736,10 +2662,10 @@ function Builder({
   }, [secondCommanderId, secondCommanderOptions]);
 
   useEffect(() => {
-    if (!strategyOptions.some(option => option.id === strategy)) {
-      setStrategy(format === "commander" ? "midrange" : "balanced");
+    if (!strategies.every(id => strategyOptions.some(option => option.id === id))) {
+      setStrategies([format === "commander" ? "midrange" : "balanced"]);
     }
-  }, [format, strategy, strategyOptions]);
+  }, [format, strategies, strategyOptions]);
 
   const resetDeckSelection = () => {
     setResult(null);
@@ -2755,9 +2681,9 @@ function Builder({
     if (next === "standard") {
       setCommanderId("");
       setSecondCommanderId("");
-      setStrategy("balanced");
+      setStrategies(["balanced"]);
     } else {
-      setStrategy("midrange");
+      setStrategies(["midrange"]);
     }
   };
 
@@ -2788,7 +2714,7 @@ function Builder({
 
     const effectiveTuning: DeckTuning = {
       ...tuning,
-      strategy: strategyOverride ?? strategy
+      ...(strategyOverride ? { strategy: strategyOverride, secondStrategy: undefined } : {})
     };
 
     const baseOptions = {
@@ -2872,6 +2798,15 @@ function Builder({
 
   const previousStep = () => {
     setWizardIndex(index => Math.max(0, index - 1));
+  };
+
+  /** Höchstens zwei Strategien, mindestens eine. */
+  const toggleStrategy = (id: DeckStrategy) => {
+    setStrategies(current =>
+      current.includes(id)
+        ? current.length > 1 ? current.filter(item => item !== id) : current
+        : current.length < 2 ? [...current, id] : current
+    );
   };
 
   const renderTuningPanel = () => (
@@ -2975,55 +2910,9 @@ function Builder({
     </div>
   );
 
-  const renderBuilderToolbar = (showWizardNavigation: boolean) => (
-    <div className="build-mode-toolbar automatic-builder-toolbar">
-      <button className="secondary" type="button" onClick={onChangeBuildMode}>
-        ← Bauart wechseln
-      </button>
-
-      <div className="automatic-builder-toolbar-copy">
-        <strong>Automatischer Deckbau</strong>
-        <span>Der Optimierer stellt ein Deck aus deiner Sammlung zusammen.</span>
-      </div>
-
-      {showWizardNavigation && (
-        <div className="builder-wizard-nav builder-wizard-nav-top">
-          <button
-            className="secondary"
-            type="button"
-            onClick={previousStep}
-            disabled={wizardIndex === 0 || buildBusy}
-          >
-            ← Zurück
-          </button>
-
-          {wizardIndex < wizardSteps.length - 1 ? (
-            <button
-              className="primary"
-              type="button"
-              onClick={nextStep}
-              disabled={!canContinue || buildBusy}
-            >
-              Weiter →
-            </button>
-          ) : (
-            <button
-              className="primary"
-              type="button"
-              onClick={() => void build()}
-              disabled={builderDisabled || !canContinue}
-            >
-              {buildBusy ? "Deck wird datenbasiert erstellt…" : "Deck erstellen"}
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  );
-
   if (result) {
     const stats = deckStats(result);
-    const strategyChanged = suggestedStrategy !== strategy;
+    const strategyChanged = !strategies.includes(suggestedStrategy);
 
     return (
       <section className="automatic-builder-result">
@@ -3041,7 +2930,7 @@ function Builder({
             <span><strong>{stats.total}</strong> Karten</span>
             <span><strong>{stats.lands}</strong> Länder</span>
             <span><strong>{stats.averageManaValue}</strong> Ø MV</span>
-            <span><strong>{selectedStrategy.label}</strong> Strategie</span>
+            <span><strong>{strategyLabel}</strong> {strategies.length > 1 ? "Strategien" : "Strategie"}</span>
             <span><strong>{lockedCards.length}</strong> fixiert</span>
             <span><strong>{excludedCardIds.length}</strong> ausgeschlossen</span>
           </div>
@@ -3088,14 +2977,14 @@ function Builder({
                   <strong>Strategie prüfen</strong>
                   <p>
                     Mit der aktuellen Feinabstimmung wirkt das Profil inzwischen eher wie
-                    {" "}<b>{suggestedStrategyOption.label}</b> als wie {selectedStrategy.label}.
+                    {" "}<b>{suggestedStrategyOption.label}</b> als wie {strategyLabel}.
                     Das ist eine Empfehlung, keine automatische Änderung.
                   </p>
                   <button
                     className="secondary"
                     type="button"
                     onClick={() => {
-                      setStrategy(suggestedStrategy);
+                      setStrategies([suggestedStrategy]);
                       void build(suggestedStrategy);
                     }}
                     disabled={buildBusy}
@@ -3107,7 +2996,7 @@ function Builder({
                 <>
                   <strong>Strategie passt weiterhin</strong>
                   <p>
-                    Die aktuelle Feinabstimmung ist weiterhin mit {selectedStrategy.label} vereinbar.
+                    Die aktuelle Feinabstimmung ist weiterhin mit {strategyLabel} vereinbar.
                   </p>
                 </>
               )}
@@ -3184,9 +3073,11 @@ function Builder({
 
   return (
     <section className="automatic-builder-wizard">
-      {renderBuilderToolbar(true)}
-      <div className="pagehead">
-        <div>
+      <div className="pagehead deck-detail-pagehead">
+        <button className="secondary" type="button" onClick={onChangeBuildMode}>
+          ← Bauart wechseln
+        </button>
+        <div className="deck-detail-title">
           <h2>Deck automatisch bauen</h2>
           <p className="muted">
             Der Builder führt dich Schritt für Schritt durch die wichtigsten Entscheidungen und erstellt das Deck erst am Ende.
@@ -3340,13 +3231,18 @@ function Builder({
 
         {currentStep?.id === "strategy" && (
           <div className="builder-step-content">
-            <div className="strategy-choice-grid">
+            <p className="muted">
+              Wähle eine Strategie oder kombiniere zwei. Der Builder mischt dann die Zielwerte und bevorzugt Karten, die zu beiden passen.
+            </p>
+            <div className="strategy-choice-grid" role="group" aria-label="Strategien">
               {strategyOptions.map(option => (
                 <button
                   type="button"
                   key={option.id}
-                  className={strategy === option.id ? "strategy-choice active" : "strategy-choice"}
-                  onClick={() => setStrategy(option.id)}
+                  className={strategies.includes(option.id) ? "strategy-choice active" : "strategy-choice"}
+                  aria-pressed={strategies.includes(option.id)}
+                  disabled={strategies.length >= 2 && !strategies.includes(option.id)}
+                  onClick={() => toggleStrategy(option.id)}
                 >
                   <strong>{option.label}</strong>
                 </button>
@@ -3354,8 +3250,12 @@ function Builder({
             </div>
 
             <div className="builder-choice-explanation strategy-description">
-              <strong>{selectedStrategy.label}</strong>
-              <p>{selectedStrategy.description}</p>
+              {selectedStrategies.map(option => (
+                <div key={option.id}>
+                  <strong>{option.label}</strong>
+                  <p>{option.description}</p>
+                </div>
+              ))}
             </div>
           </div>
         )}
@@ -3420,6 +3320,21 @@ function Builder({
             {renderTuningPanel()}
           </div>
         )}
+
+        <div className="builder-wizard-nav">
+          <button className="secondary" type="button" onClick={previousStep} disabled={wizardIndex === 0 || buildBusy}>
+            ← Zurück
+          </button>
+          {wizardIndex < wizardSteps.length - 1 ? (
+            <button className="primary" type="button" onClick={nextStep} disabled={!canContinue || buildBusy}>
+              Weiter →
+            </button>
+          ) : (
+            <button className="primary" type="button" onClick={() => void build()} disabled={builderDisabled || !canContinue}>
+              {buildBusy ? "Deck wird datenbasiert erstellt…" : "Deck erstellen"}
+            </button>
+          )}
+        </div>
 
         {pool.length === 0 && (
           <div className="notice">
@@ -3540,7 +3455,8 @@ function Decks({
   onOpenDeck,
   onCloseDeck,
   onDelete,
-  onSave
+  onSave,
+  onAddCards
 }: {
   decks: DeckRecord[];
   pool: CardRecord[];
@@ -3549,6 +3465,7 @@ function Decks({
   onCloseDeck: () => void;
   onDelete: (id: string) => Promise<void>;
   onSave: (d: DeckRecord) => Promise<void>;
+  onAddCards: (cards: CardRecord[]) => Promise<void>;
 }) {
   const [editing, setEditing] = useState<DeckRecord | null>(null);
   const [analysisByDeckId, setAnalysisByDeckId] = useState<Record<string, string>>({});
@@ -3557,6 +3474,7 @@ function Decks({
   const [maxSuggestionCardPrice, setMaxSuggestionCardPrice] = useState("");
   const [maxSuggestionDeckPrice, setMaxSuggestionDeckPrice] = useState("");
   const [importDeckOpen, setImportDeckOpen] = useState(false);
+  const [preconOpen, setPreconOpen] = useState(false);
 
   const purchaseBudget: PurchaseSuggestionBudget = {
     maxPricePerCardEur: optionalEuroLimit(maxSuggestionCardPrice),
@@ -3628,7 +3546,8 @@ function Decks({
           decks={decks}
           pool={pool}
           onOpenDeck={onOpenDeck}
-          onImportDeck={() => setImportDeckOpen(true)}
+          onAddOwnDeck={() => setImportDeckOpen(true)}
+          onAddPrecon={() => setPreconOpen(true)}
         />
         {importDeckOpen && (
           <Suspense fallback={<div className="loading">Import wird geladen…</div>}>
@@ -3637,6 +3556,22 @@ function Decks({
               pool={pool}
               onClose={() => setImportDeckOpen(false)}
               onImportDeck={onSave}
+            />
+          </Suspense>
+        )}
+        {preconOpen && (
+          <Suspense fallback={<div className="loading">Precon-Auswahl wird geladen…</div>}>
+            <PreconImportDialog
+              collection={pool}
+              onClose={() => setPreconOpen(false)}
+              onSaveDeck={onSave}
+              onAddCards={async incoming => {
+                await onAddCards(incoming);
+                showToast(
+                  `${incoming.reduce((sum, card) => sum + card.count, 0)} Karte(n) aus dem Precon-Deck hinzugefügt.`,
+                  "success"
+                );
+              }}
             />
           </Suspense>
         )}
@@ -3690,139 +3625,95 @@ function Decks({
           </p>
         </div>
 
-        <div className="row deck-detail-actions">
-          <button
-            className="secondary"
-            type="button"
-            onClick={() => void analyzeSavedDeck(selectedDeck)}
-            disabled={Boolean(aiBusyDeckId) || selectedDeck.cards.length === 0}
-            title={
-              selectedDeck.cards.length === 0
-                ? "Für ein leeres Deck ist keine Analyse sinnvoll."
-                : undefined
-            }
-          >
-            {aiBusyDeckId === selectedDeck.id ? "KI analysiert…" : "KI analysieren"}
-          </button>
-
-          <button className="primary" type="button" onClick={() => setEditing(selectedDeck)}>
-            Bearbeiten
-          </button>
-
-          <button className="secondary" type="button" onClick={() => showSynergies(selectedDeck.id)}>
-            3D-Synergien
-          </button>
-
-          <button
-            className="secondary"
-            type="button"
-            onClick={() => {
-              const now = Date.now();
-              void onSave({
-                ...selectedDeck,
-                id: crypto.randomUUID(),
-                name: `${selectedDeck.name} – Kopie`,
-                createdAt: now,
-                updatedAt: now
-              });
-            }}
-          >
-            Duplizieren
-          </button>
-
-          <button
-            className="secondary"
-            type="button"
-            onClick={() => download(`${selectedDeck.name}.txt`, deckText(selectedDeck, selectedDeckPool))}
-          >
-            Export
-          </button>
-
-          <button
-            className="danger ghost"
-            type="button"
-            onClick={() => {
-              if (window.confirm(`Deck „${selectedDeck.name}“ wirklich löschen?`)) {
-                void onDelete(selectedDeck.id).then(onCloseDeck);
-              }
-            }}
-          >
-            Löschen
-          </button>
-        </div>
       </div>
 
-      <div className="deck-detail-summary panel">
-        <div className="stats deck-detail-stats">
-          <div>
-            <strong>{totalCards}</strong>
-            <span>Karten gesamt</span>
-          </div>
-          <div>
-            <strong>{stats.lands}</strong>
-            <span>Länder</span>
-          </div>
-          <div>
-            <strong>{stats.nonland}</strong>
-            <span>Nichtländer</span>
-          </div>
-          <div>
-            <strong>{stats.averageManaValue}</strong>
-            <span>Ø Mana Value</span>
-          </div>
-          {typeof selectedDeck.score === "number" && (
-            <div>
-              <strong>{selectedDeck.score}/100</strong>
-              <span>Deck-Score</span>
-            </div>
-          )}
-          {bracketEstimate && (
-            <div title={[...bracketEstimate.reasons.map(reason => reason.text), bracketEstimate.note].join("\n")}>
-              <strong>{bracketEstimate.bracket}</strong>
-              <span>Commander-Bracket · {BRACKET_LABELS[bracketEstimate.bracket]}</span>
-            </div>
-          )}
-          <div className="budget-stat">
-            <label>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                inputMode="decimal"
-                placeholder="Unbegrenzt"
-                value={maxSuggestionCardPrice}
-                onChange={event => setMaxSuggestionCardPrice(event.target.value)}
-                aria-label="Maximalpreis pro Karte"
-              />
-              <span>Max. pro Karte (€)</span>
-            </label>
-          </div>
-          <div className="budget-stat">
-            <label>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                inputMode="decimal"
-                placeholder="Unbegrenzt"
-                value={maxSuggestionDeckPrice}
-                onChange={event => setMaxSuggestionDeckPrice(event.target.value)}
-                aria-label="Maximalpreis gesamt pro Deck"
-              />
-              <span>Max. gesamt pro Deck (€)</span>
-            </label>
-          </div>
-        </div>
+      <div className="deck-actions" role="group" aria-label="Deck-Aktionen">
+        <button className="primary" type="button" onClick={() => setEditing(selectedDeck)}>Bearbeiten</button>
+        <button
+          className="secondary"
+          type="button"
+          onClick={() => {
+            const now = Date.now();
+            void onSave({
+              ...selectedDeck,
+              id: crypto.randomUUID(),
+              name: `${selectedDeck.name} – Kopie`,
+              createdAt: now,
+              updatedAt: now
+            });
+          }}
+        >
+          Duplizieren
+        </button>
+        <button
+          className="secondary"
+          type="button"
+          onClick={() => void analyzeSavedDeck(selectedDeck)}
+          disabled={Boolean(aiBusyDeckId) || selectedDeck.cards.length === 0}
+          title={selectedDeck.cards.length === 0 ? "Für ein leeres Deck ist keine Analyse sinnvoll." : undefined}
+        >
+          {aiBusyDeckId === selectedDeck.id ? "Analysiert…" : "Analyse"}
+        </button>
+        <button className="secondary" type="button" onClick={() => showSynergies(selectedDeck.id)}>3D-Ansicht</button>
+        <button
+          className="secondary"
+          type="button"
+          onClick={() => download(`${selectedDeck.name}.txt`, deckText(selectedDeck, selectedDeckPool))}
+        >
+          Export
+        </button>
+        <button
+          className="danger"
+          type="button"
+          onClick={() => {
+            if (window.confirm(`Deck „${selectedDeck.name}“ wirklich löschen?`)) {
+              void onDelete(selectedDeck.id).then(onCloseDeck);
+            }
+          }}
+        >
+          Löschen
+        </button>
+      </div>
 
-        {typeof selectedDeck.score === "number" && (
-          <div className="deck-score-explanation muted" style={{ fontSize: "0.78rem", lineHeight: 1.45 }}>
-            <strong>Deck-Score:</strong> 0–100 Punkte. Bewertet, wie gut das Deck das
-            gewählte Zielprofil erfüllt: Vollständigkeit 35 %, Länderabdeckung 20 %,
-            Rollenabdeckung 30 % und Nähe zur Ziel-Manakurve 15 %. 100 bedeutet,
-            dass das Zielprofil vollständig erfüllt ist – nicht eine garantierte
-            Gewinnchance.
-          </div>
-        )}
+      <div className="deck-facts" aria-label="Deck-Statistiken">
+        <div>
+          <strong>{totalCards}</strong>
+          <span>Karten gesamt</span>
+        </div>
+        <div title={bracketEstimate ? [...bracketEstimate.reasons.map(reason => reason.text), bracketEstimate.note].join("\n") : undefined}>
+          <strong>{bracketEstimate?.bracket ?? "–"}</strong>
+          <span>Bracket{bracketEstimate && ` · ${BRACKET_LABELS[bracketEstimate.bracket]}`}</span>
+        </div>
+        <div>
+          <strong>{stats.averageManaValue}</strong>
+          <span>Mana Value</span>
+        </div>
+        <label title="Preisgrenze je Karte für die Kaufvorschläge der Analyse">
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            inputMode="decimal"
+            placeholder="∞"
+            value={maxSuggestionCardPrice}
+            onChange={event => setMaxSuggestionCardPrice(event.target.value)}
+            aria-label="Maximalpreis pro Karte"
+          />
+          <span>Budget je Karte (€)</span>
+        </label>
+        <label title="Preisgrenze aller Kaufvorschläge der Analyse zusammen">
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            inputMode="decimal"
+            placeholder="∞"
+            value={maxSuggestionDeckPrice}
+            onChange={event => setMaxSuggestionDeckPrice(event.target.value)}
+            aria-label="Maximalpreis gesamt pro Deck"
+          />
+          <span>Budget gesamt (€)</span>
+        </label>
       </div>
 
       <DeckBoard deck={selectedDeck} pool={selectedDeckPool} onCardClick={setSelectedCard} />
@@ -3890,18 +3781,6 @@ function DeckEditor({
     useState<string | null>(
       null
     );
-
-  const [manualSearch, setManualSearch] = useState("");
-  const [manualColors, setManualColors] = useState<string[]>([]);
-  const [manualTypes, setManualTypes] = useState<string[]>([]);
-  const [manualSet, setManualSet] = useState("");
-  const [maxSuggestionCardPrice, setMaxSuggestionCardPrice] = useState("");
-  const [maxSuggestionDeckPrice, setMaxSuggestionDeckPrice] = useState("");
-
-  const purchaseBudget: PurchaseSuggestionBudget = {
-    maxPricePerCardEur: optionalEuroLimit(maxSuggestionCardPrice),
-    maxPricePerDeckEur: optionalEuroLimit(maxSuggestionDeckPrice)
-  };
 
   const previewCard =
     previewCardId
@@ -4052,55 +3931,6 @@ function DeckEditor({
       isSourceLegal
     );
 
-  const manualSetOptions = useMemo(
-    () =>
-      Array.from(
-        new Map(
-          legalPool.map(card => [
-            card.set.toLowerCase(),
-            card.setName ? `${card.setName} (${card.set.toUpperCase()})` : card.set.toUpperCase()
-          ])
-        ).entries()
-      ).sort((a, b) => a[1].localeCompare(b[1], "de")),
-    [legalPool]
-  );
-
-  const manualFilteredPool = useMemo(() => {
-    const search = manualSearch.trim().toLowerCase();
-
-    const typeMatches = (card: CardRecord) => {
-      if (manualTypes.length === 0) return true;
-      const typeLine = card.typeLine ?? "";
-      return manualTypes.some(type => new RegExp(`\\b${type}\\b`, "i").test(typeLine));
-    };
-
-    const colorMatches = (card: CardRecord) => {
-      if (manualColors.length === 0) return true;
-      const identity = card.colorIdentity ?? card.colors ?? [];
-      return manualColors.some(color =>
-        color === "C" ? identity.length === 0 : identity.includes(color)
-      );
-    };
-
-    return legalPool.filter(card =>
-      (!search || card.name.toLowerCase().includes(search)) &&
-      typeMatches(card) &&
-      colorMatches(card) &&
-      (!manualSet || card.set.toLowerCase() === manualSet)
-    );
-  }, [legalPool, manualColors, manualSearch, manualSet, manualTypes]);
-
-  const toggleManualFilter = (
-    value: string,
-    setValues: Dispatch<SetStateAction<string[]>>
-  ) => {
-    setValues(current =>
-      current.includes(value)
-        ? current.filter(item => item !== value)
-        : [...current, value]
-    );
-  };
-
   const illegalCards =
     all.filter(
       deckCard => {
@@ -4217,6 +4047,29 @@ function DeckEditor({
     ) ||
     commanderTooLarge;
 
+  const violations = illegalCards.length + copyViolationNames.length + Number(pairInvalid) + Number(commanderTooLarge);
+  const checkSummary = [
+    violations > 0 ? `${violations} ${violations === 1 ? "Regelverstoß" : "Regelverstöße"}` : "Keine Regelverstöße",
+    d.format === "commander" ? `${totalCards}/100 Karten` : `${totalCards} von mindestens 60 Karten`,
+    ...(bracketEstimate && selectedCommanders.length > 0 ? [bracketEstimate.label] : [])
+  ].join(" · ");
+
+  const allowanceFor = (card: CardRecord) => {
+    const inDeck = d.cards.find(item => item.id === card.id)?.count ?? 0;
+    const byName = deckCountByName[card.name.toLowerCase()] ?? 0;
+    const limit = deckCopyLimit(card, d.format);
+    const full = d.format === "commander" && mainDeckCount >= commanderMainTarget;
+    return { inDeck, byName, limit, canAdd: inDeck < card.count && byName < limit && !full };
+  };
+
+  const removeOne = (id: string) => {
+    setD(current => ({
+      ...current,
+      cards: current.cards.map(item => (item.id === id ? { ...item, count: item.count - 1 } : item)).filter(item => item.count > 0)
+    }));
+    setAnalysisText("");
+  };
+
   const canAnalyze =
     d.cards.length >
       0;
@@ -4239,8 +4092,7 @@ function DeckEditor({
       try {
         const text =
           await generateAiDeckExplanation(
-            deckForAnalysis,
-            purchaseBudget
+            deckForAnalysis
           );
 
         setAnalysisText(
@@ -4525,12 +4377,7 @@ function DeckEditor({
           format ===
           "commander"
             ? current.colors
-            : [],
-        cedh:
-          format ===
-          "commander"
-            ? current.cedh
-            : false
+            : []
       }));
 
       setAnalysisText("");
@@ -4561,7 +4408,7 @@ function DeckEditor({
 
         <div className="row">
           <button className="secondary" type="button" onClick={() => showSynergies(d.id)}>
-            3D-Synergien
+            3D-Ansicht
           </button>
 
           <button
@@ -4581,8 +4428,8 @@ function DeckEditor({
             }
           >
             {aiBusy
-              ? "KI analysiert…"
-              : "Deck analysieren"}
+              ? "Analysiert…"
+              : "Analyse"}
           </button>
 
           <button
@@ -4613,26 +4460,8 @@ function DeckEditor({
         </div>
       </div>
 
-      <div className="panel deck-analysis-budget-panel">
-        <PurchaseBudgetControls
-          maxCardPrice={maxSuggestionCardPrice}
-          maxDeckPrice={maxSuggestionDeckPrice}
-          onMaxCardPriceChange={setMaxSuggestionCardPrice}
-          onMaxDeckPriceChange={setMaxSuggestionDeckPrice}
-        />
-      </div>
-
-      <details className="panel manual-settings-panel">
-        <summary className="manual-settings-summary">
-          <span>
-            <strong>Deck-Einstellungen</strong>
-            <small>Name, Format, Commander und Regelchecks</small>
-          </span>
-          <span className="manual-settings-toggle">Ein-/ausklappen</span>
-        </summary>
-
-        <div className="manual-settings-content">
-
+      <div className="panel">
+        <h3>Deck-Einstellungen</h3>
         <div className="two">
           <label>
             Deckname
@@ -4773,25 +4602,13 @@ function DeckEditor({
             </div>
           )}
 
-        {d.format ===
-          "commander" && (
-          <label className="row">
-            <input
-              type="checkbox"
-              checked={Boolean(d.cedh)}
-              onChange={e => {
-                setD(current => ({
-                  ...current,
-                  cedh:
-                    e.target.checked
-                }));
-                setAnalysisText("");
-              }}
-            />
-            Dieses Deck ist gezielt für cEDH gebaut (Bracket 5)
-          </label>
-        )}
+      </div>
 
+      <details className="panel deck-checks">
+        <summary>
+          <strong>Regelchecks und Bracket-Details</strong>
+          <span className={hasBlockingError ? "deck-check-state bad" : "deck-check-state"}>{checkSummary}</span>
+        </summary>
         {d.format === "standard" ? (
           <div className="stats">
             <div>
@@ -4842,8 +4659,6 @@ function DeckEditor({
               </div>
 
               {bracketEstimate && (
-                <details className="commander-check-details">
-                  <summary>Commander-Check & Bracket-Details</summary>
                   <div className="commander-check-details-content">
                     <p className="muted">
                       Die Bracket-Schätzung ist eine automatische Orientierung. Spielabsicht
@@ -4877,7 +4692,6 @@ function DeckEditor({
                       </>
                     )}
                   </div>
-                </details>
               )}
             </div>
           )
@@ -4974,255 +4788,29 @@ function DeckEditor({
             </div>
           </div>
         )}
-        </div>
       </details>
 
-      <section className="panel manual-builder-workspace">
-        <div className="manual-panel-heading manual-builder-workspace-heading">
-          <div>
-            <h3>Manueller Deckbau</h3>
-            <p className="muted">
-              Wähle Karten aus deiner Sammlung. Die Filter kannst du bei Bedarf einblenden; dein aktuelles Deck wird darunter nach Kartentyp gruppiert und gestapelt angezeigt.
-            </p>
-          </div>
-          <span className="muted">
-            {d.format === "commander"
-              ? `${mainDeckCount}/${commanderMainTarget} Hauptdeckkarten`
-              : `${totalCards} Karten`}
-          </span>
-        </div>
-
-        {d.format === "commander" && selectedCommanders.length === 0 ? (
-          <p className="muted">Wähle zuerst oben in den Deck-Einstellungen einen Commander.</p>
-        ) : (
-          <>
-            <details className="manual-filter-details">
-              <summary className="manual-filter-summary">
-                <span>
-                  <strong>Filter</strong>
-                  <small>
-                    {manualFilteredPool.length} von {legalPool.length} legalen Karten
-                    {(manualSearch || manualColors.length > 0 || manualTypes.length > 0 || manualSet)
-                      ? " · Filter aktiv"
-                      : ""}
-                  </small>
-                </span>
-                <span className="manual-filter-summary-toggle">Ein-/ausklappen</span>
-              </summary>
-
-              <div className="manual-filter-panel manual-filter-panel-full">
-                <label className="manual-filter-search">
-                  <span>Suche</span>
-                  <input
-                    value={manualSearch}
-                    placeholder="Kartenname…"
-                    onChange={e => setManualSearch(e.target.value)}
-                  />
-                </label>
-
-                <fieldset className="manual-filter-group">
-                  <legend>Farbe</legend>
-                  <div className="manual-filter-checks">
-                    {[
-                      ["W", "Weiß"],
-                      ["U", "Blau"],
-                      ["B", "Schwarz"],
-                      ["R", "Rot"],
-                      ["G", "Grün"],
-                      ["C", "Farblos"]
-                    ].map(([value, label]) => (
-                      <label key={value}>
-                        <input
-                          type="checkbox"
-                          checked={manualColors.includes(value)}
-                          onChange={() => toggleManualFilter(value, setManualColors)}
-                        />
-                        {label}
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
-
-                <fieldset className="manual-filter-group manual-filter-type-group">
-                  <legend>Kartentyp</legend>
-                  <div className="manual-filter-checks manual-filter-types">
-                    {[
-                      ["Creature", "Kreatur"],
-                      ["Artifact", "Artefakt"],
-                      ["Enchantment", "Verzauberung"],
-                      ["Instant", "Spontanzauber"],
-                      ["Sorcery", "Hexerei"],
-                      ["Planeswalker", "Planeswalker"],
-                      ["Land", "Land"],
-                      ["Battle", "Schlacht"]
-                    ].map(([value, label]) => (
-                      <label key={value}>
-                        <input
-                          type="checkbox"
-                          checked={manualTypes.includes(value)}
-                          onChange={() => toggleManualFilter(value, setManualTypes)}
-                        />
-                        {label}
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
-
-                <label className="manual-filter-set">
-                  <span>Set</span>
-                  <select value={manualSet} onChange={e => setManualSet(e.target.value)}>
-                    <option value="">Alle Sets</option>
-                    {manualSetOptions.map(([code, label]) => (
-                      <option value={code} key={code}>{label}</option>
-                    ))}
-                  </select>
-                </label>
-
-                <div className="manual-filter-footer">
-                  <span className="muted">
-                    {manualFilteredPool.length} von {legalPool.length} legalen Karten
-                  </span>
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() => {
-                      setManualSearch("");
-                      setManualColors([]);
-                      setManualTypes([]);
-                      setManualSet("");
-                    }}
-                    disabled={
-                      !manualSearch &&
-                      manualColors.length === 0 &&
-                      manualTypes.length === 0 &&
-                      !manualSet
-                    }
-                  >
-                    Filter zurücksetzen
-                  </button>
-                </div>
-              </div>
-            </details>
-
-            <div className="manual-builder-columns">
-              <section className="manual-collection-pane" aria-label="Karten aus der Sammlung auswählen">
-                <div className="manual-subpanel-heading">
-                  <div>
-                    <h4>Sammlung</h4>
-                    <p className="muted">Alle legalen Karten deiner Sammlung als Liste. Karte anklicken für Details, mit +1 zum Deck hinzufügen.</p>
-                  </div>
-                  <span>{manualFilteredPool.length} Treffer</span>
-                </div>
-
-                {manualFilteredPool.length > 0 ? (
-                  <div className="add-list manual-collection-list">
-                    {manualFilteredPool.map(card => {
-                      const current = all.find(item => item.id === card.id)?.count ?? 0;
-                      const currentByName = deckCountByName[card.name.toLowerCase()] ?? 0;
-                      const ruleLimit = deckCopyLimit(card, d.format);
-                      const ruleLimitLabel = Number.isFinite(ruleLimit) ? String(ruleLimit) : "beliebig";
-                      const commanderFull = d.format === "commander" && mainDeckCount >= commanderMainTarget;
-
-                      return (
-                        <div className="manual-add-row" key={card.id}>
-                          <button
-                            type="button"
-                            className="manual-card-preview-trigger"
-                            onClick={() => setPreviewCardId(card.id)}
-                            title="Karte anzeigen"
-                          >
-                            <span>
-                              <strong>{card.name}</strong>
-                              <small className="muted">
-                                {card.set ? ` ${card.set.toUpperCase()} ·` : ""} MV {card.manaValue ?? 0} · im Deck {currentByName}/{ruleLimitLabel}
-                              </small>
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={
-                              current >= card.count ||
-                              currentByName >= ruleLimit ||
-                              commanderFull
-                            }
-                            onClick={() => {
-                              add(card);
-                              setAnalysisText("");
-                            }}
-                          >
-                            +1
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="notice">
-                    Für die aktuellen Filter sind keine legalen Karten aus deiner Sammlung verfügbar.
-                  </div>
-                )}
-              </section>
-
-              <section className="manual-deck-board-pane" aria-label="Aktuelles Deck">
-                <div className="manual-subpanel-heading">
-                  <div>
-                    <h4>Aktuelles Deck</h4>
-                    <p className="muted">Nach Kartentyp gruppiert und gestapelt wie in deinen gespeicherten Decks.</p>
-                  </div>
-                  <span>
-                    {d.format === "commander"
-                      ? `${mainDeckCount}/${commanderMainTarget}`
-                      : totalCards}
-                  </span>
-                </div>
-
-                {d.cards.length === 0 && d.commanderIds.length === 0 ? (
-                  <div className="notice">Das Deck ist noch leer.</div>
-                ) : (
-                  <DeckBoard
-                    deck={d}
-                    pool={pool}
-                    onCardClick={card => setPreviewCardId(card.id)}
-                    onIncrement={(deckCard: DeckCard) => {
-                      const source = pool.find(card => card.id === deckCard.id);
-                      if (source) {
-                        add(source);
-                        setAnalysisText("");
-                      }
-                    }}
-                    onDecrement={(deckCard: DeckCard) => {
-                      setD(current => ({
-                        ...current,
-                        cards: current.cards
-                          .map(item =>
-                            item.id === deckCard.id
-                              ? { ...item, count: Math.max(0, item.count - 1) }
-                              : item
-                          )
-                          .filter(item => item.count > 0)
-                      }));
-                      setAnalysisText("");
-                    }}
-                    canIncrement={(deckCard: DeckCard) => {
-                      const source = pool.find(card => card.id === deckCard.id);
-                      if (!source) return false;
-                      const currentByName = deckCountByName[deckCard.name.toLowerCase()] ?? 0;
-                      const ruleLimit = deckCopyLimit(source, d.format);
-                      const commanderFull = d.format === "commander" && mainDeckCount >= commanderMainTarget;
-                      return deckCard.count < source.count && currentByName < ruleLimit && !commanderFull;
-                    }}
-                    noteForCard={(deckCard: DeckCard) => {
-                      if (illegalCards.some(item => item.id === deckCard.id)) return "Nicht erlaubt";
-                      if (copyViolationNames.includes(deckCard.name)) return "Mengenlimit überschritten";
-                      return undefined;
-                    }}
-                  />
-                )}
-              </section>
-            </div>
-          </>
-        )}
-      </section>
+      {d.format === "commander" && selectedCommanders.length === 0 ? (
+        <div className="panel muted">Wähle oben einen Commander, danach erscheinen hier alle erlaubten Karten.</div>
+      ) : (
+        <ManualCardPicker
+          cards={legalPool}
+          allowance={allowanceFor}
+          deckLabel={d.format === "commander" ? `${mainDeckCount}/${commanderMainTarget}` : String(totalCards)}
+          onAdd={card => {
+            add(card);
+            setAnalysisText("");
+          }}
+          onRemove={card => removeOne(card.id)}
+          onOpenCard={card => setPreviewCardId(card.id)}
+          deckCards={d.cards.map(item => legalPool.find(card => card.id === item.id) ?? pool.find(card => card.id === item.id) ?? missingCard(item))}
+          noteFor={card => {
+            if (illegalCards.some(item => item.id === card.id)) return "Nicht erlaubt";
+            if (copyViolationNames.includes(card.name)) return "Mengenlimit überschritten";
+            return undefined;
+          }}
+        />
+      )}
 
       {previewCard && (
         <CardDetailsModal

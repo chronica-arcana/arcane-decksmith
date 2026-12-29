@@ -1,167 +1,115 @@
+import { useEffect, useMemo, useState } from "react";
+import { artCrop, colorShares, sortDecks, timeAgo } from "../deckOverview";
+import { deckBracket } from "../synergy/deckBracket";
+import type { GameChangerList } from "../synergy/bracket";
+import { missingCardIds } from "../synergy/deckInput";
+import { useGameChangers } from "../synergy/useDeckBracket";
 import type { CardRecord, DeckRecord } from "../types";
+import "../decks.css";
 
-type DeckLibraryProps = {
+const COLOR_NAMES: Record<string, string> = { W: "Weiß", U: "Blau", B: "Schwarz", R: "Rot", G: "Grün", C: "Farblos" };
+
+const cardImage = (card: CardRecord | undefined) => card?.imageUri ?? card?.imageUris?.large ?? card?.imageUris?.normal ?? card?.imageUris?.small;
+
+/** Bild des Commanders, sonst der ersten Karte, die kein Land ist. */
+function deckArtwork(deck: DeckRecord, find: (id: string) => CardRecord | undefined): string | undefined {
+  const cards = deck.cards.map(card => find(card.id));
+  const isLand = (card: CardRecord | undefined) => /\bLand\b/i.test(card?.typeLine ?? "");
+  const image = [...deck.commanderIds.map(find), ...cards.filter(card => !isLand(card)), ...cards].map(cardImage).find(Boolean);
+  return image && artCrop(image);
+}
+
+function DeckTile({ deck, pool, poolById, gameChangers, onOpen }: {
+  deck: DeckRecord;
+  pool: CardRecord[];
+  poolById: Map<string, CardRecord>;
+  gameChangers: GameChangerList;
+  onOpen: () => void;
+}) {
+  const { art, shares, commanders } = useMemo(() => {
+    const sources = new Map(deck.sourceCards?.map(card => [card.id, card]));
+    const find = (id: string) => poolById.get(id) ?? sources.get(id);
+    return {
+      art: deckArtwork(deck, find),
+      shares: colorShares(deck, find),
+      commanders: deck.commanderIds.map(id => find(id)?.name).filter(Boolean).join(" + ")
+    };
+  }, [deck, poolById]);
+
+  // Jede Kachel rechnet einzeln nach dem Anzeigen, damit viele Decks die Seite nicht blockieren
+  const [bracket, setBracket] = useState<string | null>(null);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const cards = [...pool, ...(deck.sourceCards ?? [])];
+      // Ohne alle Regeltexte wäre das Bracket zu niedrig: dann nennt es erst die Deckseite, die sie nachlädt
+      const known = deck.format === "commander" && deck.cards.length > 0 && missingCardIds(deck, cards).length === 0;
+      setBracket(known ? deckBracket(deck, cards, gameChangers)?.label ?? null : null);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [deck, pool, gameChangers]);
+  const count = deck.cards.reduce((sum, card) => sum + card.count, 0) + (deck.format === "commander" ? deck.commanderIds.length : 0);
+
+  return (
+    <button type="button" className="deck-tile" onClick={onOpen} aria-label={`${deck.name} öffnen`}>
+      <span className="deck-tile-art" style={art ? { backgroundImage: `url("${art}")` } : undefined} />
+      <span className="deck-tile-facts">{count} Karten • {timeAgo(deck.updatedAt)}</span>
+      <span className="deck-tile-colors" role="img" aria-label={`Farben: ${shares.map(share => COLOR_NAMES[share.color]).join(", ")}`}>
+        {shares.map(({ color, count: weight }) => (
+          <span key={color} className={`deck-tile-color color-${color.toLowerCase()}`} style={{ flexGrow: weight }}>
+            <img src={`https://svgs.scryfall.io/card-symbols/${color}.svg`} alt="" loading="lazy" />
+          </span>
+        ))}
+      </span>
+      <span className="deck-tile-body">
+        <strong>{deck.name}</strong>
+        <span>
+          {deck.format === "commander" ? "Commander" : "Standard"}
+          {bracket && ` – ${bracket}`}
+        </span>
+        <small>{commanders || (deck.format === "commander" ? "Kein Commander gewählt" : " ")}</small>
+      </span>
+    </button>
+  );
+}
+
+export default function DeckLibrary({ decks, pool, onOpenDeck, onAddOwnDeck, onAddPrecon }: {
   decks: DeckRecord[];
   pool: CardRecord[];
   onOpenDeck: (deckId: string) => void;
-  onImportDeck?: () => void;
-};
+  onAddOwnDeck: () => void;
+  onAddPrecon: () => void;
+}) {
+  const sorted = useMemo(() => sortDecks(decks), [decks]);
+  const poolById = useMemo(() => new Map(pool.map(card => [card.id, card])), [pool]);
+  const gameChangers = useGameChangers();
 
-
-function colorSymbolUrl(color: string): string {
-  return `https://svgs.scryfall.io/card-symbols/${encodeURIComponent(color.toUpperCase())}.svg`;
-}
-
-function cardImage(card: CardRecord | undefined): string | undefined {
-  return (
-    card?.imageUri ??
-    card?.imageUris?.large ??
-    card?.imageUris?.normal ??
-    card?.imageUris?.small
-  );
-}
-
-function deckPool(deck: DeckRecord, pool: CardRecord[]): CardRecord[] {
-  if (!deck.sourceCards?.length) return pool;
-  const merged = new Map<string, CardRecord>();
-  for (const card of deck.sourceCards) merged.set(card.id, card);
-  for (const card of pool) merged.set(card.id, card);
-  return [...merged.values()];
-}
-
-function deckArtwork(deck: DeckRecord, pool: CardRecord[]): string | undefined {
-  for (const commanderId of deck.commanderIds) {
-    const image = cardImage(pool.find(card => card.id === commanderId));
-    if (image) return image;
-  }
-
-  for (const deckCard of deck.cards) {
-    const source = pool.find(card => card.id === deckCard.id);
-    if (source && !/\bLand\b/i.test(source.typeLine ?? deckCard.typeLine ?? "")) {
-      const image = cardImage(source);
-      if (image) return image;
-    }
-  }
-
-  return cardImage(pool.find(card => deck.cards.some(deckCard => deckCard.id === card.id)));
-}
-
-function deckCount(deck: DeckRecord): number {
-  return (
-    deck.cards.reduce((sum, card) => sum + card.count, 0) +
-    (deck.format === "commander" ? deck.commanderIds.length : 0)
-  );
-}
-
-function commanderNames(deck: DeckRecord, pool: CardRecord[]): string[] {
-  return deck.commanderIds
-    .map(id => pool.find(card => card.id === id)?.name)
-    .filter((name): name is string => Boolean(name));
-}
-
-function formatLabel(deck: DeckRecord): string {
-  return deck.format === "commander" ? "Commander" : "Standard";
-}
-
-function colorIdentity(deck: DeckRecord): string[] {
-  if (deck.colors.length > 0) {
-    return deck.colors;
-  }
-
-  return deck.format === "commander" ? ["C"] : [];
-}
-
-export default function DeckLibrary({ decks, pool, onOpenDeck, onImportDeck }: DeckLibraryProps) {
   return (
     <section>
-      <div className="pagehead deck-library-pagehead">
+      <div className="pagehead">
         <div>
           <h2>Decks</h2>
           <p className="muted">
             {decks.length === 1 ? "1 gespeichertes Deck" : `${decks.length} gespeicherte Decks`}
           </p>
         </div>
-        {onImportDeck && (
-          <button className="secondary" type="button" onClick={onImportDeck}>
-            Deck importieren
-          </button>
-        )}
+        <div className="row">
+          <button className="secondary" type="button" onClick={onAddOwnDeck}>Eigenes Deck hinzufügen</button>
+          <button className="secondary" type="button" onClick={onAddPrecon}>Precon-Deck hinzufügen</button>
+        </div>
       </div>
 
       {decks.length === 0 ? (
         <div className="panel empty-state">
           <h3>Noch keine Decks gespeichert</h3>
           <p className="muted">
-            Erstelle unter „Deck bauen“ ein automatisches oder manuelles Deck.
+            Erstelle unter „Deck bauen“ ein Deck oder füge hier ein eigenes oder ein Precon-Deck hinzu.
           </p>
         </div>
       ) : (
-        <div className="deck-library-grid">
-          {decks.map(deck => {
-            const effectivePool = deckPool(deck, pool);
-            const art = deckArtwork(deck, effectivePool);
-            const commanders = commanderNames(deck, effectivePool);
-            const colors = colorIdentity(deck);
-            const commanderText = commanders.join(" + ");
-
-            return (
-              <button
-                type="button"
-                className="deck-library-card"
-                key={deck.id}
-                onClick={() => onOpenDeck(deck.id)}
-                aria-label={`${deck.name} öffnen`}
-              >
-                <div
-                  className="deck-library-art"
-                  style={art ? { backgroundImage: `url(${art})` } : undefined}
-                >
-                  <div className="deck-library-art-shade" />
-                  <div className="deck-library-format-pill">{formatLabel(deck)}</div>
-                </div>
-
-                <div className="deck-library-copy">
-                  <div className="deck-library-copy-main">
-                    <div className="deck-library-title-row">
-                      <h3>{deck.name}</h3>
-                      <span>{deckCount(deck)} Karten</span>
-                    </div>
-
-                    <p className="deck-library-subtitle">{commanderText || formatLabel(deck)}</p>
-                  </div>
-
-                  <div className="deck-library-meta">
-                    <span>{formatLabel(deck)}</span>
-                    {typeof deck.score === "number" && <span>Score {deck.score}</span>}
-                    {colors.length > 0 && (
-                      <span
-                        className="deck-library-colors"
-                        aria-label={`Farbidentität: ${colors.join("/")}`}
-                      >
-                        {colors.map(color => (
-                          <img
-                            key={color}
-                            src={colorSymbolUrl(color)}
-                            alt={color}
-                            title={color}
-                            width={20}
-                            height={20}
-                            loading="lazy"
-                            style={{
-                              display: "block",
-                              width: 20,
-                              height: 20,
-                              filter: "drop-shadow(0 1px 1px rgba(0,0,0,.35))"
-                            }}
-                          />
-                        ))}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
+        <div className="deck-tiles">
+          {sorted.map(deck => (
+            <DeckTile key={deck.id} deck={deck} pool={pool} poolById={poolById} gameChangers={gameChangers} onOpen={() => onOpenDeck(deck.id)} />
+          ))}
         </div>
       )}
     </section>

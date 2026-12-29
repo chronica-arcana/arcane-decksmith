@@ -29,7 +29,7 @@ type MarketplacePageProps = {
   collection: CardRecord[];
   myListings: MarketListing[];
   displayName: string;
-  /** Fehlermeldung, falls die eigenen Marketplace-Daten nicht geladen werden konnten. */
+  /** Fehlermeldung, falls die eigenen Marktplatz-Daten nicht geladen werden konnten. */
   loadError: string;
   onRetryLoad: () => void;
   onSaveOffers: (offers: OfferInput[], displayName: string) => Promise<void>;
@@ -107,14 +107,14 @@ function BrowseTab({ uid, collection, refreshToken }: { uid: string; collection:
         if (active) setPage({ key, listings: result.listings, cursor: result.cursor, hasMore: result.hasMore, error: "" });
       })
       .catch(cause => {
-        console.error("Marketplace konnte nicht geladen werden:", cause);
+        console.error("Marktplatz konnte nicht geladen werden:", cause);
         if (active) {
           setPage({
             key,
             listings: [],
             cursor: null,
             hasMore: false,
-            error: cause instanceof Error ? cause.message : "Der Marketplace konnte nicht geladen werden."
+            error: cause instanceof Error ? cause.message : "Der Marktplatz konnte nicht geladen werden."
           });
         }
       });
@@ -199,7 +199,7 @@ function BrowseTab({ uid, collection, refreshToken }: { uid: string; collection:
           <strong>
             {accept
               ? page.hasMore ? "Unter den bisher durchsuchten Angeboten passt keines." : "Kein Angebot passt zu diesen Filtern."
-              : search ? "Keine Angebote zu dieser Suche." : "Noch keine Angebote im Marketplace."}
+              : search ? "Keine Angebote zu dieser Suche." : "Noch keine Angebote im Marktplatz."}
           </strong>
           {accept && page.hasMore ? (
             <button className="secondary" type="button" onClick={() => void loadMore()} disabled={moreBusy}>
@@ -386,7 +386,7 @@ function MineTab({
         </div>
       ) : (
         <>
-          <p className="muted">{myListings.length} Karten · {copies} Exemplare im Marketplace</p>
+          <p className="muted">{myListings.length} Karten · {copies} Exemplare im Marktplatz</p>
           <div className="market-offer-list">
             {myListings.map(listing => (
               <MyOfferRow
@@ -463,7 +463,7 @@ function AddCard({
       ? "Angebot entfernen"
       : listing
         ? unchanged ? "Angeboten ✓" : "Angebot aktualisieren"
-        : "Im Marketplace anbieten";
+        : "Im Marktplatz anbieten";
 
   const submit = async () => {
     setBusy(true);
@@ -686,13 +686,13 @@ export default function MarketplacePage(props: MarketplacePageProps) {
       <section>
         <div className="pagehead">
           <div>
-            <h2>Marketplace</h2>
+            <h2>Marktplatz</h2>
           </div>
         </div>
         <div className="panel" role="status">
-          <strong>Der Marketplace braucht ein Konto.</strong>
+          <strong>Der Marktplatz braucht ein Konto.</strong>
           <p className="muted">
-            Die Anmeldung ist nicht eingerichtet (Supabase-Zugangsdaten fehlen), deshalb ist der Marketplace nicht verfügbar.
+            Die Anmeldung ist nicht eingerichtet (Supabase-Zugangsdaten fehlen), deshalb ist der Marktplatz nicht verfügbar.
           </p>
         </div>
       </section>
@@ -703,7 +703,7 @@ export default function MarketplacePage(props: MarketplacePageProps) {
     <section>
       <div className="pagehead">
         <div>
-          <h2>Marketplace</h2>
+          <h2>Marktplatz</h2>
           <p className="muted">
             Karten, die andere Spieler zum Tausch anbieten. Du siehst Karte, Anzahl, Richtpreis und Anzeigenamen.
           </p>
@@ -715,7 +715,7 @@ export default function MarketplacePage(props: MarketplacePageProps) {
 
       {props.loadError && (
         <div className="panel market-error" role="alert">
-          <strong>Deine Marketplace-Daten konnten nicht geladen werden.</strong>
+          <strong>Deine Marktplatz-Daten konnten nicht geladen werden.</strong>
           <p className="muted">
             {props.loadError} Wurde die Datenbank-Migration ausgeführt
             (Supabase → SQL Editor → supabase/migrations)?
@@ -726,7 +726,7 @@ export default function MarketplacePage(props: MarketplacePageProps) {
         </div>
       )}
 
-      <div className="market-tabs" role="tablist" aria-label="Marketplace">
+      <div className="market-tabs" role="tablist" aria-label="Marktplatz">
         {([
           ["browse", "Angebote anderer Spieler"],
           ["mine", `Meine Angebote (${props.myListings.length})`],

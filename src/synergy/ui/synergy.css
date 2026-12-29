@@ -8,6 +8,14 @@
 .synergy-banner { position: absolute; z-index: 6; top: 0; left: 50%; transform: translateX(-50%); padding: 9px 26px 10px; border-radius: 0 0 14px 14px; background: #d946ef; color: #fff; font-size: 1.25rem; font-weight: 900; letter-spacing: 0.08em; text-align: center; pointer-events: none; }
 .synergy-banner small { display: block; font-size: 0.76rem; font-weight: 600; letter-spacing: 0; }
 
+/* Schmale Fenster: Banner unter Anzeige und Werkzeugleiste statt dahinter */
+@media (max-width: 1500px) {
+  .synergy-window:not(.touch) .synergy-banner { padding: 7px 18px 8px; font-size: 1rem; }
+}
+@media (max-width: 1320px) {
+  .synergy-window:not(.touch) .synergy-banner { top: 72px; border-radius: 12px; }
+}
+
 /* HUD */
 .synergy-hud { position: absolute; z-index: 6; top: 16px; left: 16px; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 32px); pointer-events: none; }
 .synergy-hud h1 { margin: 0 0 0 6px; max-width: 24vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1rem; font-weight: 600; color: var(--text-soft); }
@@ -40,12 +48,18 @@
 .synergy-note { color: var(--muted); font-size: 0.78rem; }
 .synergy-warning { color: #ffb4a8; font-size: 0.8rem; }
 
-.synergy-sim-button { position: absolute; z-index: 6; top: 16px; right: 16px; padding: 12px 20px; border: 1px solid #d946ef; border-radius: 12px; background: rgba(217, 70, 239, 0.16); color: #fbd5ff; font-weight: 700; cursor: pointer; }
-.synergy-sim-button:hover { background: rgba(217, 70, 239, 0.3); }
-.synergy-sim-button[aria-pressed="true"] { background: #a21caf; color: #fff; }
-.synergy-side-buttons { position: absolute; z-index: 6; top: 70px; right: 16px; display: grid; justify-items: end; gap: 8px; }
-.synergy-side-buttons button { padding: 8px 14px; border: 1px solid var(--border); border-radius: 10px; background: rgba(9, 15, 26, 0.7); color: var(--text-soft); cursor: pointer; }
-.synergy-side-buttons button:hover { color: var(--text); background: var(--bg-hover); }
+/* Bedienleiste: oben rechts, am Handy als Leiste am unteren Rand */
+.synergy-toolbar { position: absolute; z-index: 6; top: 16px; right: 16px; display: flex; gap: 8px; }
+.synergy-toolbar button, .synergy-sim-tools button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 46px; min-height: 46px; padding: 0 14px; border: 1px solid var(--border); border-radius: 11px; background: var(--bg-soft); color: var(--text); font-size: 0.92rem; font-weight: 600; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
+.synergy-toolbar button:hover:not(:disabled), .synergy-sim-tools button:hover:not(:disabled) { background: var(--bg-hover); }
+.synergy-toolbar button:disabled, .synergy-sim-tools button:disabled { opacity: 0.4; cursor: default; }
+.synergy-toolbar .icon-only { padding: 0; }
+.synergy-toolbar .filtered { border-color: var(--arcane); color: var(--arcane-bright); }
+.synergy-toolbar .sim { border-color: #d946ef; background: rgba(217, 70, 239, 0.16); color: #fbd5ff; }
+.synergy-toolbar .sim:hover:not(:disabled) { background: rgba(217, 70, 239, 0.3); }
+.synergy-toolbar .sim[aria-pressed="true"] { background: #a21caf; color: #fff; }
+.synergy-sim-tools { position: absolute; z-index: 6; top: 72px; right: 16px; display: flex; gap: 8px; }
+.synergy-sim-tools .add { border-color: #d946ef; }
 .synergy-file { display: block; margin: 10px 0; font-size: 0.86rem; }
 .synergy-dialog > ul { margin: 0; padding-left: 20px; font-size: 0.86rem; }
 
@@ -76,6 +90,7 @@
 .synergy-tooltip ul, .synergy-details ul { margin: 0; padding: 0; list-style: none; }
 .synergy-tooltip li, .synergy-details li { margin: 5px 0; padding-left: 9px; border-left: 3px solid #4ade80; }
 .synergy-window li.edge-loop { border-color: #ffd65c; }
+.synergy-window li.edge-mana { border-color: #7dd3fc; }
 .synergy-window li.edge-conflict { border-left-style: dashed; border-color: #ff5454; }
 .synergy-details { position: absolute; z-index: 12; top: 0; right: 0; bottom: 0; width: min(360px, 100%); padding: 20px; overflow: auto; border-left: 1px solid var(--border); background: var(--bg-panel-solid); box-shadow: var(--shadow-deep); font-size: 0.86rem; outline: none; }
 .synergy-details img { display: block; width: 190px; margin: 0 auto 14px; border-radius: 10px; }
@@ -117,12 +132,11 @@
 /* Bedienung mit dem Finger: Leiste und Blätter am unteren Rand, große Knöpfe */
 .synergy-window.touch { --bar: calc(66px + env(safe-area-inset-bottom)); overscroll-behavior: none; }
 .touch .synergy-canvas { bottom: var(--bar); }
-.synergy-toolbar { position: absolute; z-index: 6; left: 0; right: 0; bottom: 0; display: flex; gap: 8px; padding: 9px max(12px, env(safe-area-inset-right)) calc(9px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); border-top: 1px solid var(--border); background: var(--bg-panel-solid); }
-.synergy-toolbar button { min-width: 46px; min-height: 48px; padding: 0 12px; border: 1px solid var(--border); border-radius: 11px; background: var(--bg-soft); color: var(--text); font-size: 0.92rem; font-weight: 600; white-space: nowrap; touch-action: manipulation; }
-.synergy-toolbar button:disabled { opacity: 0.4; }
-.synergy-toolbar .add { flex: 1; border-color: #d946ef; }
-.synergy-toolbar .sim { margin-left: auto; border-color: #d946ef; background: rgba(217, 70, 239, 0.16); color: #fbd5ff; }
-.synergy-toolbar .sim[aria-pressed="true"] { background: #a21caf; color: #fff; }
+.touch .synergy-toolbar { top: auto; left: 0; right: 0; bottom: 0; padding: 9px max(12px, env(safe-area-inset-right)) calc(9px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); border-top: 1px solid var(--border); background: var(--bg-panel-solid); }
+.touch .synergy-toolbar button { min-height: 48px; }
+.touch .synergy-sim-tools { top: 50%; right: 10px; flex-direction: column; transform: translateY(-50%); }
+.touch .synergy-sim-tools button { min-height: 48px; }
+.touch .synergy-toolbar .sim { margin-left: auto; }
 
 .synergy-sheet { position: absolute; z-index: 7; left: 50%; bottom: calc(var(--bar) + 8px); transform: translateX(-50%); box-sizing: border-box; width: min(520px, calc(100% - 16px)); max-height: 46%; overflow: auto; padding: 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-panel-solid); box-shadow: var(--shadow-deep); font-size: 0.82rem; }
 .synergy-sheet .synergy-close { background: none; }
@@ -174,9 +188,8 @@
   .touch .synergy-hud { gap: 6px; max-width: calc(100% - 20px); }
   .touch .synergy-hud-item { flex: 1; min-width: 0; padding: 6px 8px; }
   .touch .synergy-hud-item em { margin-left: 3px; }
-  .synergy-toolbar button { padding: 0 10px; font-size: 0.86rem; }
-  .synergy-toolbar { gap: 6px; }
-  .synergy-toolbar .add { flex: 1 0 auto; }
+  .touch .synergy-toolbar button { padding: 0 9px; font-size: 0.86rem; }
+  .touch .synergy-toolbar { gap: 6px; }
 }
 @media (max-height: 480px) {
   .touch.simulating .synergy-banner { right: 0; left: auto; transform: none; border-radius: 0 0 0 14px; }

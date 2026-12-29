@@ -28,7 +28,7 @@ export const APP_NAV_ITEMS: Array<{
   { page: "search", label: "Kartensuche" },
   { page: "builder", label: "Deck bauen" },
   { page: "decks", label: "Decks" },
-  { page: "marketplace", label: "Marketplace" },
+  { page: "marketplace", label: "Marktplatz" },
   { page: "game", label: "Spielen" }
 ];
 
@@ -38,7 +38,7 @@ const PAGE_TITLES: Record<AppPage, string> = {
   search: "Kartensuche · Arcane Decksmith",
   builder: "Deck bauen · Arcane Decksmith",
   decks: "Decks · Arcane Decksmith",
-  marketplace: "Marketplace · Arcane Decksmith",
+  marketplace: "Marktplatz · Arcane Decksmith",
   game: "Spielen · Arcane Decksmith"
 };
 
@@ -53,6 +53,15 @@ export function appPageHref(page: AppPage): string {
 
 export function deckHref(deckId: string): string {
   return `#/decks/${encodeURIComponent(deckId)}`;
+}
+
+export const BINDER_HASH = "#/ordner";
+
+/** Öffnet (oder fokussiert) den Sammelordner in einem eigenen Fenster. `false`, wenn der Browser es blockiert. */
+export function openBinderWindow(): boolean {
+  const popup = window.open(`${window.location.pathname}${window.location.search}${BINDER_HASH}`, "arcane-binder", "popup,width=1280,height=900");
+  popup?.focus();
+  return popup !== null;
 }
 
 /** Eigenes Fenster mit der 3D-Synergie-Ansicht eines Decks. */

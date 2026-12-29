@@ -945,11 +945,11 @@ export default function ExternalImportDialog({
         className="external-import-dialog panel"
         role="dialog"
         aria-modal="true"
-        aria-label={mode === "collection" ? "Karten importieren" : "Deck importieren"}
+        aria-label={mode === "collection" ? "Karten importieren" : "Eigenes Deck hinzufügen"}
       >
         <div className="external-import-head">
           <div>
-            <h2>{mode === "collection" ? "Karten importieren" : "Deck importieren"}</h2>
+            <h2>{mode === "collection" ? "Karten importieren" : "Eigenes Deck hinzufügen"}</h2>
             <p className="muted">
               Importiere per öffentlicher Deck-URL, CSV/TXT-Datei oder eingefügter Kartenliste. Vor dem Speichern wird jede Karte aufgelöst und zur Kontrolle angezeigt.
             </p>

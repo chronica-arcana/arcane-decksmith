@@ -12,7 +12,9 @@ import {
   type RoomFormat,
   type RoomInfo
 } from "../gameClient";
+import { sortDecks } from "../deckOverview";
 import type { DeckRecord } from "../types";
+import "../components/game/game.css";
 
 const FORMAT_LABELS: Record<RoomFormat, string> = { standard: "Standard", commander: "Commander" };
 const NO_DECK: DeckPickerResult = { deckId: null, ok: false };
@@ -39,7 +41,7 @@ export default function GamePage({ uid }: { uid: string }) {
     Promise.all([loadDecks(uid), api.getMyRoom()])
       .then(([loadedDecks, room]) => {
         if (!active) return;
-        setDecks(loadedDecks);
+        setDecks(sortDecks(loadedDecks));
         setRoomCode(room?.code ?? null);
       })
       .catch(error => {
@@ -88,6 +90,27 @@ export default function GamePage({ uid }: { uid: string }) {
   );
 }
 
+type Mode = "bot" | "create" | "join";
+const MODES: Array<[Mode, string, string]> = [
+  ["bot", "Gegen Bot", "Allein üben"],
+  ["create", "Raum erstellen", "Freunde einladen"],
+  ["join", "Raum beitreten", "Mit Einladungscode"]
+];
+
+/** Auswahl aus wenigen Möglichkeiten als Knopfreihe. */
+function Choice<T extends string | number>({ label, options, value, onChange }: { label: string; options: Array<[T, string]>; value: T; onChange: (value: T) => void }) {
+  return (
+    <div className="game-field" role="group" aria-label={label}>
+      <span className="game-field-label">{label}</span>
+      <div className="segmented">
+        {options.map(([option, text]) => (
+          <button key={option} type="button" aria-pressed={option === value} onClick={() => onChange(option)}>{text}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function Lobby({
   decks,
   api,
@@ -99,184 +122,157 @@ function Lobby({
   notice: string;
   onEntered: (code: string) => void;
 }) {
-  // Raum erstellen
+  const [mode, setMode] = useState<Mode>("create");
   const [format, setFormat] = useState<RoomFormat>("commander");
   const [maxPlayers, setMaxPlayers] = useState(4);
-  const [createDeck, setCreateDeck] = useState<DeckPickerResult>(NO_DECK);
-  const [useBot, setUseBot] = useState(false);
+  const [deck, setDeck] = useState<DeckPickerResult>(NO_DECK);
   const [botDeck, setBotDeck] = useState<DeckPickerResult>(NO_DECK);
-  const [createError, setCreateError] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  // Raum beitreten
   const [codeInput, setCodeInput] = useState("");
   const [info, setInfo] = useState<RoomInfo | null>(null);
-  const [joinDeck, setJoinDeck] = useState<DeckPickerResult>(NO_DECK);
-  const [joinError, setJoinError] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
 
-  const describe = (error: unknown) => (error instanceof GameApiError ? error.message : "Die Aktion ist fehlgeschlagen.");
+  const withBot = mode === "bot";
+  const choose = (next: Mode) => {
+    if (next === mode) return;
+    setMode(next);
+    setDeck(NO_DECK);
+    setBotDeck(NO_DECK);
+    setInfo(null);
+    setError("");
+  };
 
-  const create = async () => {
-    if (!createDeck.deckId || !createDeck.ok || busy) return;
-    if (useBot && (!botDeck.deckId || !botDeck.ok)) return;
+  const describe = (cause: unknown) => (cause instanceof GameApiError ? cause.message : "Die Aktion ist fehlgeschlagen.");
+
+  /** Betritt den Raum; wer schon in einem anderen ist, landet dort. */
+  const enter = async (request: () => Promise<{ code: string }>) => {
+    if (busy) return;
     setBusy(true);
-    setCreateError("");
+    setError("");
     try {
-      const result = await api.createRoom({
-        format,
-        deckId: createDeck.deckId,
-        ...(format === "commander" && !useBot ? { maxPlayers } : {}),
-        ...(useBot && botDeck.deckId ? { botDeckId: botDeck.deckId } : {})
-      });
-      onEntered(result.code);
-    } catch (error) {
-      if (error instanceof GameApiError && error.code) onEntered(error.code); // schon in einem Raum
-      else setCreateError(describe(error));
+      onEntered((await request()).code);
+    } catch (cause) {
+      if (cause instanceof GameApiError && cause.code) onEntered(cause.code);
+      else setError(describe(cause));
     } finally {
       setBusy(false);
     }
   };
 
+  const create = () => {
+    const { deckId } = deck;
+    if (!deckId || !deck.ok || (withBot && (!botDeck.deckId || !botDeck.ok))) return;
+    void enter(() => api.createRoom({
+      format,
+      deckId,
+      ...(format === "commander" && !withBot ? { maxPlayers } : {}),
+      ...(withBot && botDeck.deckId ? { botDeckId: botDeck.deckId } : {})
+    }));
+  };
+
+  const join = () => {
+    const { deckId } = deck;
+    if (!info || !deckId || !deck.ok) return;
+    void enter(() => api.joinRoom({ code: info.code, deckId }));
+  };
+
   const lookup = async () => {
-    setJoinError("");
+    setError("");
     setInfo(null);
-    setJoinDeck(NO_DECK);
+    setDeck(NO_DECK);
     const code = normalizeRoomCode(codeInput);
     if (!code) {
-      setJoinError("Bitte einen gültigen Einladungscode eingeben (4 bis 12 Buchstaben oder Ziffern).");
+      setError("Bitte einen gültigen Einladungscode eingeben (4 bis 12 Buchstaben oder Ziffern).");
       return;
     }
     setBusy(true);
     try {
       setInfo(await api.getRoomInfo(code));
-    } catch (error) {
-      setJoinError(describe(error));
+    } catch (cause) {
+      setError(describe(cause));
     } finally {
       setBusy(false);
     }
   };
 
-  const join = async () => {
-    if (!info || !joinDeck.deckId || !joinDeck.ok || busy) return;
-    setBusy(true);
-    setJoinError("");
-    try {
-      const result = await api.joinRoom({ code: info.code, deckId: joinDeck.deckId });
-      onEntered(result.code);
-    } catch (error) {
-      if (error instanceof GameApiError && error.code) onEntered(error.code);
-      else setJoinError(describe(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const joinable = info && info.status === "open" && info.playerCount < info.maxPlayers;
+  const joinable = info !== null && info.status === "open" && info.playerCount < info.maxPlayers;
 
   return (
-    <section>
-      <div className="pagehead">
-        <div>
-          <h2>Online spielen</h2>
-          <p className="muted">
-            Spiele mit deinen eigenen Karten gegen andere Spieler. Dein Deck wird beim Betreten geprüft: Du brauchst alle
-            Karten in deiner Sammlung (Basic Lands ausgenommen), und das Deck muss für das Format gültig sein.
-          </p>
-        </div>
+    <section className="game-page">
+      <div>
+        <h2>Spielen</h2>
+        <p className="muted">Spiele online mit deinen eigenen Decks. Alle Karten müssen in deiner Sammlung sein (Standardländer ausgenommen).</p>
       </div>
 
       {notice && <div className="notice" role="status">{notice}</div>}
 
-      <div className="panel">
-        <h3>Raum erstellen</h3>
-        <label>
-          Format
-          <select value={format} onChange={event => setFormat(event.target.value as RoomFormat)} aria-label="Format">
-            <option value="commander">Commander (2 bis 4 Spieler)</option>
-            <option value="standard">Standard (2 Spieler)</option>
-          </select>
-        </label>
-        {format === "commander" && !useBot && (
-          <label>
-            Plätze
-            <select value={maxPlayers} onChange={event => setMaxPlayers(Number(event.target.value))} aria-label="Plätze">
-              {[2, 3, 4].map(n => (
-                <option key={n} value={n}>{n} Spieler</option>
-              ))}
-            </select>
-          </label>
-        )}
-        <DeckPicker decks={decks} format={format} api={api} onChange={setCreateDeck} />
-        <button
-          type="button"
-          className={`bot-toggle${useBot ? " on" : ""}`}
-          role="switch"
-          aria-checked={useBot}
-          onClick={() => setUseBot(value => !value)}
-        >
-          <span className="bot-toggle-text">
-            <strong>Gegen einen Bot spielen</strong>
-            <small>Übe allein: Der Bot spielt mit einem deiner Decks.</small>
-          </span>
-          <span className="bot-toggle-state">{useBot ? "An" : "Aus"}</span>
-        </button>
-        {useBot && (
+      <div className="game-modes" role="tablist" aria-label="Spielart">
+        {MODES.map(([value, label, hint]) => (
+          <button key={value} type="button" role="tab" aria-selected={mode === value} onClick={() => choose(value)}>
+            <strong>{label}</strong>
+            <span>{hint}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="panel game-form">
+        {mode === "join" ? (
           <>
-            <p className="muted">Der Bot spielt ein Deck aus deiner eigenen Sammlung. Wähle, womit er antritt:</p>
-            <DeckPicker decks={decks} format={format} api={api} onChange={setBotDeck} />
+            <form
+              className="game-field"
+              onSubmit={event => {
+                event.preventDefault();
+                void lookup();
+              }}
+            >
+              <label className="game-field-label" htmlFor="game-code">Einladungscode</label>
+              <div className="game-code-input">
+                <input
+                  id="game-code"
+                  value={codeInput}
+                  onChange={event => {
+                    setCodeInput(event.target.value.toUpperCase());
+                    setInfo(null);
+                  }}
+                  maxLength={12}
+                  autoComplete="off"
+                  placeholder="z. B. S7DLYM"
+                />
+                <button type="submit" className={info ? "secondary" : "primary"} disabled={busy || !codeInput.trim()}>Raum suchen</button>
+              </div>
+            </form>
+            {info && (
+              <p className="game-room-found">
+                <strong>{FORMAT_LABELS[info.format]}</strong>-Raum von <strong>{info.hostName}</strong> · {info.playerCount} von {info.maxPlayers} Plätzen belegt
+              </p>
+            )}
+            {info && !joinable && (
+              <div className="error" role="alert">{info.status !== "open" ? "Das Spiel hat bereits begonnen." : "Der Raum ist voll."}</div>
+            )}
+            {info && joinable && <DeckPicker key={info.code} label="Dein Deck" decks={decks} format={info.format} api={api} onChange={setDeck} />}
+          </>
+        ) : (
+          <>
+            <Choice label="Format" options={[["commander", "Commander"], ["standard", "Standard"]]} value={format} onChange={setFormat} />
+            {format === "commander" && !withBot && (
+              <Choice label="Spieler" options={[[2, "2"], [3, "3"], [4, "4"]]} value={maxPlayers} onChange={setMaxPlayers} />
+            )}
+            <DeckPicker key={mode} label="Dein Deck" decks={decks} format={format} api={api} onChange={setDeck} />
+            {withBot && <DeckPicker label="Deck des Bots" decks={decks} format={format} api={api} onChange={setBotDeck} />}
           </>
         )}
-        {createError && <div className="error" role="alert">{createError}</div>}
-        <button type="button" className="primary" disabled={!createDeck.ok || (useBot && !botDeck.ok) || busy} onClick={() => void create()}>
-          Raum erstellen
-        </button>
-        <p className="muted">Der Einladungscode ist 24 Stunden gültig. Du kannst immer nur in einem Raum gleichzeitig sein.</p>
-      </div>
 
-      <div className="panel">
-        <h3>Raum beitreten</h3>
-        <form
-          className="row"
-          onSubmit={event => {
-            event.preventDefault();
-            void lookup();
-          }}
-        >
-          <input
-            value={codeInput}
-            onChange={event => setCodeInput(event.target.value.toUpperCase())}
-            maxLength={12}
-            placeholder="Einladungscode"
-            aria-label="Einladungscode"
-          />
-          <button type="submit" className="secondary" disabled={busy || !codeInput.trim()}>
-            Raum suchen
+        {error && <div className="error" role="alert">{error}</div>}
+
+        {mode === "join" ? (
+          joinable && <button type="button" className="primary game-main-action" disabled={!deck.ok || busy} onClick={join}>Beitreten</button>
+        ) : (
+          <button type="button" className="primary game-main-action" disabled={!deck.ok || (withBot && !botDeck.ok) || busy} onClick={create}>
+            {withBot ? "Weiter zum Spielraum" : "Raum erstellen"}
           </button>
-        </form>
-        {joinError && <div className="error" role="alert">{joinError}</div>}
-
-        {info && (
-          <div>
-            <p>
-              <strong>{FORMAT_LABELS[info.format]}</strong>-Raum von <strong>{info.hostName}</strong> · {info.playerCount} von{" "}
-              {info.maxPlayers} Plätzen belegt
-              {info.status !== "open" && " · Spiel bereits gestartet"}
-            </p>
-            {joinable ? (
-              <>
-                <DeckPicker decks={decks} format={info.format} api={api} onChange={setJoinDeck} />
-                <button type="button" className="primary" disabled={!joinDeck.ok || busy} onClick={() => void join()}>
-                  Beitreten
-                </button>
-              </>
-            ) : (
-              <div className="error" role="alert">
-                {info.status !== "open" ? "Das Spiel hat bereits begonnen." : "Der Raum ist voll."}
-              </div>
-            )}
-          </div>
         )}
       </div>
+
       <HistoryPanel api={api} />
     </section>
   );

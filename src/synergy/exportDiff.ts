@@ -38,7 +38,7 @@ export function exportDiff(input: ExportInput, format: ExportFormat): string {
       ...diff.added.map(item => ["Hinzugefügt", item.count, item.name, "", item.isOwned ? "ja" : "nein"]),
       ...diff.removed.map(item => ["Entfernt", item.count, item.name, "", ""]),
       ...diff.swaps.map(swap => ["Tausch", 1, swap.from, swap.to, ""]),
-      ["Score", "", scoreChange(input.scoreBefore, input.scoreAfter), "", ""],
+      ["Kompatibilität", "", scoreChange(input.scoreBefore, input.scoreAfter), "", ""],
       ...(input.bracketAfter ? [["Bracket", "", bracketChange(input), "", ""]] : [])
     ];
     // BOM, damit Excel Umlaute richtig anzeigt
@@ -52,7 +52,7 @@ export function exportDiff(input: ExportInput, format: ExportFormat): string {
   return [
     markdown ? `# Simulation: ${deckName}` : `Simulation: ${deckName}`,
     "",
-    markdown ? `**Score:** ${scoreChange(input.scoreBefore, input.scoreAfter)}` : `Score: ${scoreChange(input.scoreBefore, input.scoreAfter)}`,
+    markdown ? `**Kompatibilität:** ${scoreChange(input.scoreBefore, input.scoreAfter)}` : `Kompatibilität: ${scoreChange(input.scoreBefore, input.scoreAfter)}`,
     ...(input.bracketAfter ? [markdown ? `\n**Bracket:** ${bracketChange(input)}` : `Bracket: ${bracketChange(input)}`] : []),
     "",
     ...section("Hinzugefügt (+)", diff.added.map(item => bullet("+", `${item.count} ${item.name}${owned(item)}`))),

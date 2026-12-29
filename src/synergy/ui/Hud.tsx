@@ -30,10 +30,10 @@ export function ScoreDisplay({ breakdown, baseline }: { breakdown: ScoreBreakdow
   const value = Math.round(useCountUp(breakdown.score));
   const delta = baseline === null ? 0 : breakdown.score - baseline;
   return (
-    <div className="synergy-hud-item synergy-score" tabIndex={0} aria-label={`Synergie-Score ${breakdown.score} von 100`}>
+    <div className="synergy-hud-item synergy-score" tabIndex={0} aria-label={`Kompatibilität ${breakdown.score} von 100`}>
       <strong style={{ color: scoreColor(value) }}>{value}</strong>
       <span>
-        Synergie-Score
+        Kompatibilität
         {delta !== 0 && <em className={delta > 0 ? "up" : "down"}>{delta > 0 ? `+${delta}` : `−${-delta}`}</em>}
       </span>
       <div className="synergy-popover" role="tooltip">
@@ -49,7 +49,7 @@ export function ScoreDisplay({ breakdown, baseline }: { breakdown: ScoreBreakdow
           </ul>
         )}
         {breakdown.hint && breakdown.plan.length > 0 && <p className="synergy-warning">{breakdown.hint}</p>}
-        <h4>So setzt sich der Score zusammen</h4>
+        <h4>So setzt sich die Kompatibilität zusammen</h4>
         <dl>
           <dt>Stärke des Deckplans ({percent(breakdown.strength)})</dt><dd>+{(breakdown.strength * SCORE_WEIGHTS.plan).toFixed(1)}</dd>
           <dt>Eingebundene Karten ({percent(breakdown.embedded)})</dt><dd>+{(breakdown.embedded * SCORE_WEIGHTS.embedded).toFixed(1)}</dd>
@@ -66,7 +66,7 @@ export function ScoreDisplay({ breakdown, baseline }: { breakdown: ScoreBreakdow
             <p><small>{breakdown.outside.join(", ")}</small></p>
           </>
         )}
-        <p className="synergy-note">Der Score misst, wie viele Karten am selben Plan arbeiten, nicht die Spielstärke. Ein offizielles Commander-Precon liegt meist zwischen 35 und 70. Grundversorgung ohne Synergie zählt bis zum Richtwert weder dafür noch dagegen.</p>
+        <p className="synergy-note">Die Kompatibilität misst, wie viele Karten am selben Plan arbeiten, nicht die Spielstärke. Ein offizielles Commander-Precon liegt meist zwischen 35 und 70. Grundversorgung ohne Synergie zählt bis zum Richtwert weder dafür noch dagegen.</p>
       </div>
     </div>
   );
@@ -117,10 +117,10 @@ export function TempoBadge({ state, baseline }: { state: GoldfishState; baseline
   const weak = result ? weakestPoint(result) : "";
   const value = result ? `${Math.round(result.smooth * 100)} %` : status === "pending" ? "…" : "–";
   return (
-    <div className={`synergy-hud-item synergy-tempo${status === "pending" ? " pending" : ""}`} tabIndex={0} aria-busy={status === "pending"} aria-label={result ? `Läuft rund in ${value} der Testspiele` : "Läuft rund"}>
+    <div className={`synergy-hud-item synergy-tempo${status === "pending" ? " pending" : ""}`} tabIndex={0} aria-busy={status === "pending"} aria-label={result ? `Spielbarkeit: ${value} der Testspiele laufen rund` : "Spielbarkeit"}>
       <strong>{value}</strong>
       <span>
-        Läuft rund
+        Spielbarkeit
         {delta !== 0 && <em className={delta > 0 ? "up" : "down"}>{delta > 0 ? `+${delta}` : `−${-delta}`}</em>}
       </span>
       <div className="synergy-popover" role="tooltip">

@@ -11,7 +11,7 @@ import { buildSynergyGraph } from "./graph";
 export function deckBracket(deck: DeckRecord, pool: CardRecord[], gameChangers: GameChangerList): BracketResult | null {
   if (deck.format !== "commander") return null;
   const graph = buildSynergyGraph(synergyCardsFromDeck(deck, pool, ownedNames(pool)));
-  return evaluateBracket(graph, { gameChangers, cedh: deck.cedh });
+  return evaluateBracket(graph, { gameChangers });
 }
 
 let listRequest: Promise<GameChangerList> | null = null;

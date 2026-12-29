@@ -1,11 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   APP_NAV_ITEMS,
   APP_PAGE_HASHES,
   appLocationFromHash,
   appPageFromHash,
   appPageHref,
-  deckHref, synergyDeckIdFromHash, synergyHref } from "./navigation";
+  BINDER_HASH, deckHref, openBinderWindow, synergyDeckIdFromHash, synergyHref } from "./navigation";
 
 describe("navigation", () => {
   it("maps every app page to its hash", () => {
@@ -17,6 +17,23 @@ describe("navigation", () => {
 
   it("lists the game page in the navigation", () => {
     expect(APP_NAV_ITEMS).toContainEqual({ page: "game", label: "Spielen" });
+  });
+
+  it("nennt den Marktplatz deutsch und behält die Adresse", () => {
+    expect(APP_NAV_ITEMS).toContainEqual({ page: "marketplace", label: "Marktplatz" });
+    expect(appPageHref("marketplace")).toBe("#/marketplace");
+  });
+
+  it("öffnet den Sammelordner in einem eigenen Fenster und meldet blockierte Fenster", () => {
+    const focus = vi.fn();
+    const open = vi.fn((): unknown => ({ focus }));
+    vi.stubGlobal("window", { location: { pathname: "/", search: "" }, open });
+    expect(openBinderWindow()).toBe(true);
+    expect(open).toHaveBeenCalledWith(`/${BINDER_HASH}`, "arcane-binder", expect.any(String));
+    expect(focus).toHaveBeenCalled();
+    open.mockReturnValue(null);
+    expect(openBinderWindow()).toBe(false);
+    vi.unstubAllGlobals();
   });
 
   it("recognizes home aliases", () => {

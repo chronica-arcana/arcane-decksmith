@@ -1,10 +1,16 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import CardDetailsModal from "../components/CardDetailsModal";
+import CardFilterDialog from "../components/CardFilterDialog";
+import { IconButton } from "../components/Icon";
+import Modal from "../components/Modal";
 import {
   TYPE_ORDER,
-  cardMatchesColorFilter,
+  activeFilterCount,
+  cardMatchesFilters,
+  emptyCardFilters,
   primaryTypeGroup,
-  toggleSetValue
+  toggleSetValue,
+  type CardFilterState
 } from "../cardFilters";
 import { getSets, type ScryfallSet } from "../scryfall";
 import { download, toCsv } from "../importExport";
@@ -13,12 +19,10 @@ import type {
   CardFinish,
   CardRecord,
   DeckRecord,
-  GroupBy,
-  ViewMode
+  GroupBy
 } from "../types";
 
 const ExternalImportDialog = lazy(() => import("../components/ExternalImportDialog"));
-const BinderView = lazy(() => import("../components/BinderView"));
 const SetCardsModal = lazy(() => import("../components/SetCardsModal"));
 
 const COLOR_NAMES: Record<string, string> = {
@@ -144,9 +148,9 @@ type CollectionPageProps = {
   onImportCards: (cards: CardRecord[]) => Promise<void>;
   /** Decks des Nutzers: zeigt an, welche Sammlungskarten aktuell in Decks verwendet werden. */
   decks?: DeckRecord[];
+  /** Öffnet den Sammelordner in einem eigenen Fenster. */
+  onOpenBinder: () => void;
 };
-
-const VIEWS: Array<[ViewMode, string]> = [["grid", "Karten"], ["list", "Liste"], ["binder", "Ordner"]];
 
 type DeckUsageFilter = "all" | "used" | "unused";
 
@@ -155,22 +159,20 @@ export default function CollectionPage({
   onChange,
   onDelete,
   onImportCards,
-  decks = []
+  decks = [],
+  onOpenBinder
 }: CollectionPageProps) {
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState<GroupBy>("none");
-  const [view, setView] = useState<ViewMode>("grid");
   const [sort, setSort] = useState("name");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [setCatalog, setSetCatalog] = useState<ScryfallSet[]>([]);
   const [importOpen, setImportOpen] = useState(false);
+  const [panel, setPanel] = useState<"filter" | "progress" | "stats" | null>(null);
   const [openSet, setOpenSet] = useState<{ code: string; name: string } | null>(null);
 
-  const [colorFilters, setColorFilters] = useState<Set<string>>(new Set());
-  const [typeFilters, setTypeFilters] = useState<Set<string>>(new Set());
-  const [setFilters, setSetFilters] = useState<Set<string>>(new Set());
-  const [manaFilters, setManaFilters] = useState<Set<string>>(new Set());
+  const [filters, setFilters] = useState<CardFilterState>(emptyCardFilters);
   const [usageFilter, setUsageFilter] = useState<DeckUsageFilter>("all");
   const usageIndex = useMemo(() => deckUsageIndex(cards, decks), [cards, decks]);
   const usageOf = (card: CardRecord): DeckUsage[] => usageIndex.get(card.id) ?? [];
@@ -195,19 +197,6 @@ export default function CollectionPage({
     () => cards.find(card => card.id === selectedCardId) ?? null,
     [cards, selectedCardId]
   );
-
-  const setOptions = useMemo(() => {
-    const bySet = new Map<string, string>();
-
-    for (const card of cards) {
-      const code = card.set.toLowerCase();
-      bySet.set(code, card.setName ?? card.set.toUpperCase());
-    }
-
-    return [...bySet.entries()].sort((a, b) =>
-      a[1].localeCompare(b[1], "de", { sensitivity: "base" })
-    );
-  }, [cards]);
 
   const setCompletion = useMemo(() => {
     const bySet = new Map<string, Set<string>>();
@@ -241,34 +230,9 @@ export default function CollectionPage({
   }, [cards, setCatalog]);
 
   const filtered = useMemo(() => {
-    const normalizedQuery = query.trim().toLowerCase();
-
     return cards
       .filter(card => {
-        if (
-          normalizedQuery &&
-          !`${card.name} ${card.set} ${card.setName ?? ""} ${card.typeLine ?? ""} ${card.oracleText ?? ""}`
-            .toLowerCase()
-            .includes(normalizedQuery)
-        ) {
-          return false;
-        }
-
-        if (!cardMatchesColorFilter(card, colorFilters)) return false;
-
-        if (typeFilters.size > 0 && !typeFilters.has(primaryTypeGroup(card.typeLine))) {
-          return false;
-        }
-
-        if (setFilters.size > 0 && !setFilters.has(card.set.toLowerCase())) {
-          return false;
-        }
-
-        if (manaFilters.size > 0) {
-          const mv = Math.max(0, Math.floor(Number.isFinite(card.manaValue) ? card.manaValue : 0));
-          const bucket = mv >= 7 ? "7+" : String(mv);
-          if (!manaFilters.has(bucket)) return false;
-        }
+        if (!cardMatchesFilters(card, query, filters)) return false;
 
         if (usageFilter !== "all") {
           const used = (usageIndex.get(card.id)?.length ?? 0) > 0;
@@ -287,7 +251,7 @@ export default function CollectionPage({
                 a.name.localeCompare(b.name)
               : a.name.localeCompare(b.name)
       );
-  }, [cards, colorFilters, manaFilters, query, setFilters, sort, typeFilters, usageFilter, usageIndex]);
+  }, [cards, filters, query, sort, usageFilter, usageIndex]);
 
   const total = cards.reduce((sum, card) => sum + card.count, 0);
   const visibleTotal = filtered.reduce((sum, card) => sum + card.count, 0);
@@ -299,7 +263,6 @@ export default function CollectionPage({
       card => !/(?:^|\s)Land(?:\s|$|—)/i.test(card.typeLine ?? "")
     );
     const nonlandPhysicalTotal = nonlandCards.reduce((sum, card) => sum + card.count, 0);
-    const averageCopies = uniqueTotal > 0 ? physicalTotal / uniqueTotal : 0;
     const weightedManaValue = nonlandCards.reduce(
       (sum, card) =>
         sum + (Number.isFinite(card.manaValue) ? card.manaValue : 0) * card.count,
@@ -407,7 +370,6 @@ export default function CollectionPage({
     return {
       physicalTotal,
       uniqueTotal,
-      averageCopies,
       averageManaValue,
       collectionValue,
       unpricedCopies,
@@ -440,26 +402,14 @@ export default function CollectionPage({
     return Object.entries(grouped).sort(([a], [b]) => compareGroupNames(a, b, group));
   }, [filtered, group]);
 
-  const activeFilterCount =
-    colorFilters.size + typeFilters.size + setFilters.size + manaFilters.size + (usageFilter === "all" ? 0 : 1);
+  const filterCount = activeFilterCount(filters) + (usageFilter === "all" ? 0 : 1) + (query.trim() ? 1 : 0);
+  const resultLabel = `${filtered.length} Kartenarten · ${visibleTotal} Exemplare`;
 
   const resetFilters = () => {
-    setColorFilters(new Set());
-    setTypeFilters(new Set());
-    setSetFilters(new Set());
-    setManaFilters(new Set());
+    setFilters(emptyCardFilters());
     setUsageFilter("all");
+    setQuery("");
   };
-
-  const viewSwitch = (
-    <div className={`collection-view-switch${view === "binder" ? " alone" : ""}`} role="group" aria-label="Ansicht">
-      {VIEWS.map(([value, label]) => (
-        <button key={value} className="secondary" type="button" aria-pressed={view === value} onClick={() => setView(value)}>
-          {label}
-        </button>
-      ))}
-    </div>
-  );
 
   return (
     <section className="collection-page">
@@ -477,7 +427,7 @@ export default function CollectionPage({
             type="button"
             onClick={() => setImportOpen(true)}
           >
-            Importieren
+            Import
           </button>
           <button
             className="secondary"
@@ -486,7 +436,7 @@ export default function CollectionPage({
               download("collection.csv", toCsv(cards), "text/csv;charset=utf-8")
             }
           >
-            CSV export
+            Export
           </button>
         </div>
       </div>
@@ -499,10 +449,6 @@ export default function CollectionPage({
         <div>
           <strong>{collectionStats.uniqueTotal}</strong>
           <span>Unterschiedlich</span>
-        </div>
-        <div>
-          <strong>{collectionStats.averageCopies.toFixed(2)}</strong>
-          <span>Ø Exemplare</span>
         </div>
         <div>
           <strong>{collectionStats.averageManaValue.toFixed(2)}</strong>
@@ -526,9 +472,193 @@ export default function CollectionPage({
         </div>
       </div>
 
-      <details className="panel collection-stat-details">
-        <summary className="collection-stats-toggle">Sammlungs-Statistiken im Detail</summary>
+      <div className="icon-toolbar" role="toolbar" aria-label="Sammlung">
+        <IconButton icon="filter" label="Suche und Filter" badge={filterCount} onClick={() => setPanel("filter")} />
+        <IconButton icon="progress" label="Set-Fortschritt" onClick={() => setPanel("progress")} />
+        <IconButton icon="stats" label="Statistiken" onClick={() => setPanel("stats")} />
+        <IconButton icon="binder" label="Sammelordner in neuem Fenster öffnen" onClick={onOpenBinder} />
+        <span className="muted icon-toolbar-note">{resultLabel}</span>
+        {filterCount > 0 && <button type="button" className="linkbtn" onClick={resetFilters}>Filter zurücksetzen</button>}
+      </div>
 
+      {filtered.length === 0 ? (
+        <div className="panel collection-empty-state">
+          <strong>Keine Karten für diese Filter gefunden.</strong>
+          <span className="muted">Passe Suche oder Filter an.</span>
+        </div>
+      ) : (
+        groups.map(([name, list]) => (
+          <div key={name} className="collection-group">
+            {group !== "none" && <h3 className="group-title">{name}</h3>}
+
+            <div className="card-grid">
+              {list.map(card => (
+                <article
+                  className="collection-card collection-card-clickable"
+                  key={card.id}
+                  tabIndex={0}
+                  role="button"
+                  aria-label={`${card.name} anzeigen`}
+                  onClick={() => setSelectedCardId(card.id)}
+                  onKeyDown={event => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      setSelectedCardId(card.id);
+                    }
+                  }}
+                >
+                  <div
+                    className="select"
+                    onClick={event => event.stopPropagation()}
+                    onKeyDown={event => event.stopPropagation()}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selected.has(card.id)}
+                      onChange={() =>
+                        setSelected(current => toggleSetValue(current, card.id))
+                      }
+                      aria-label={`${card.name} auswählen`}
+                    />
+                  </div>
+
+                  <div className="collection-card-count">{card.count}×</div>
+
+                  {card.imageUri ? (
+                    <img src={card.imageUri} alt={card.name} loading="lazy" />
+                  ) : (
+                    <div className="collection-card-image-placeholder">Kein Bild</div>
+                  )}
+
+                  <div className="card-body">
+                    <h3>{card.name}</h3>
+                    <div className="meta">
+                      {card.setName ?? card.set.toUpperCase()} · #{card.collectorNumber} · MV {card.manaValue}
+                    </div>
+                    <p>{card.typeLine}</p>
+                    {usageOf(card).length > 0 && (
+                      <div
+                        className="collection-deck-usage"
+                        title={usageOf(card).map(describeUsage).join("\n")}
+                        aria-label={`In Decks: ${usageOf(card).map(describeUsage).join("; ")}`}
+                      >
+                        <span className="collection-deck-usage-label">
+                          {usageOf(card).length === 1 ? "In Deck:" : `In ${usageOf(card).length} Decks:`}
+                        </span>{" "}
+                        {usageOf(card).map(usage => usage.deckName).join(", ")}
+                      </div>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+        ))
+      )}
+
+      {selected.size > 0 && (
+        <div className="bulkbar">
+          {selected.size} ausgewählt
+          <button
+            type="button"
+            onClick={async () => {
+              for (const id of selected) {
+                await onDelete(id);
+              }
+              setSelected(new Set());
+            }}
+          >
+            Ausgewählte löschen
+          </button>
+        </div>
+      )}
+
+      {panel === "filter" && (
+        <CardFilterDialog
+          cards={cards}
+          filters={filters}
+          onChange={setFilters}
+          resultLabel={resultLabel}
+          canReset={filterCount > 0}
+          onReset={resetFilters}
+          onClose={() => setPanel(null)}
+          before={
+            <div className="filter-fields">
+              <label className="wide">
+                Suche
+                <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Name, Set, Typ oder Kartentext" />
+              </label>
+              <label>
+                Sortierung
+                <select value={sort} onChange={event => setSort(event.target.value)}>
+                  <option value="name">Name</option>
+                  <option value="mv">Mana Value</option>
+                  <option value="count">Anzahl</option>
+                  <option value="value">Wert</option>
+                </select>
+              </label>
+              <label>
+                Gruppierung
+                <select value={group} onChange={event => setGroup(event.target.value as GroupBy)}>
+                  <option value="none">Keine</option>
+                  <option value="color">Farbe</option>
+                  <option value="type">Typ</option>
+                  <option value="set">Set</option>
+                  <option value="manaValue">Mana Value</option>
+                </select>
+              </label>
+              {decks.length > 0 && (
+                <label>
+                  Deck-Nutzung
+                  <select value={usageFilter} onChange={event => setUsageFilter(event.target.value as DeckUsageFilter)}>
+                    <option value="all">Alle Karten</option>
+                    <option value="used">In Decks verwendet</option>
+                    <option value="unused">In keinem Deck</option>
+                  </select>
+                </label>
+              )}
+            </div>
+          }
+        />
+      )}
+
+      {panel === "progress" && (
+        <Modal title="Set-Fortschritt" onClose={() => setPanel(null)}>
+        <p className="muted">
+          Fortschritt anhand unterschiedlicher Collector Numbers in deiner Sammlung im Verhältnis zur von Scryfall gemeldeten Set-Größe.
+        </p>
+
+        {setCompletion.length === 0 ? (
+          <div className="muted">Noch keine Sets in der Sammlung.</div>
+        ) : (
+          <div className="deck-list">
+            {setCompletion.map(set => (
+              <div key={set.code}>
+                <span>
+                  <button
+                    type="button"
+                    className="set-name-button"
+                    onClick={() => setOpenSet({ code: set.code.toLowerCase(), name: set.name })}
+                    aria-label={`Alle Karten von ${set.name} anzeigen`}
+                  >
+                    <strong>{set.name}</strong>
+                  </button>{" "}
+                  <span className="muted">({set.code})</span>
+                </span>
+                <span>
+                  {set.total > 0
+                    ? `${set.owned} / ${set.total} · ${set.percent} %`
+                    : `${set.owned} gesammelt`}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+        </Modal>
+      )}
+
+      {panel === "stats" && (
+        <Modal title="Statistiken" onClose={() => setPanel(null)}>
         <div className="collection-stat-grid">
           <div className="collection-stat-section">
             <h3>Farben</h3>
@@ -621,268 +751,7 @@ export default function CollectionPage({
             Teuerste Einzelkarte: {collectionStats.mostValuableCard.name} · {finishLabel(collectionStats.mostValuableCard.finish)}.
           </p>
         )}
-      </details>
-
-      <details className="panel set-progress-panel">
-        <summary className="collection-stats-toggle">Set-Fortschritt</summary>
-        <p className="muted">
-          Fortschritt anhand unterschiedlicher Collector Numbers in deiner Sammlung im Verhältnis zur von Scryfall gemeldeten Set-Größe.
-        </p>
-
-        {setCompletion.length === 0 ? (
-          <div className="muted">Noch keine Sets in der Sammlung.</div>
-        ) : (
-          <div className="deck-list">
-            {setCompletion.map(set => (
-              <div key={set.code}>
-                <span>
-                  <button
-                    type="button"
-                    className="set-name-button"
-                    onClick={() => setOpenSet({ code: set.code.toLowerCase(), name: set.name })}
-                    aria-label={`Alle Karten von ${set.name} anzeigen`}
-                  >
-                    <strong>{set.name}</strong>
-                  </button>{" "}
-                  <span className="muted">({set.code})</span>
-                </span>
-                <span>
-                  {set.total > 0
-                    ? `${set.owned} / ${set.total} · ${set.percent} %`
-                    : `${set.owned} gesammelt`}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-      </details>
-
-      {view === "binder" ? viewSwitch : <div className="collection-controls panel">
-        <div className="collection-control-row">
-          <label className="collection-search-field">
-            <span className="sr-only">Sammlung durchsuchen</span>
-            <input
-              value={query}
-              onChange={event => setQuery(event.target.value)}
-              placeholder="Sammlung durchsuchen…"
-            />
-          </label>
-
-          <select value={sort} onChange={event => setSort(event.target.value)} aria-label="Sortierung">
-            <option value="name">Name</option>
-            <option value="mv">Mana Value</option>
-            <option value="count">Anzahl</option>
-            <option value="value">Wert</option>
-          </select>
-
-          <select
-            value={group}
-            onChange={event => setGroup(event.target.value as GroupBy)}
-            aria-label="Gruppierung"
-          >
-            <option value="none">Keine Gruppierung</option>
-            <option value="color">Farbe</option>
-            <option value="type">Typ</option>
-            <option value="set">Set</option>
-            <option value="manaValue">Mana Value</option>
-          </select>
-
-          {viewSwitch}
-        </div>
-
-        <div className="collection-filter-bar">
-          <details className="collection-filter-group" name="collection-filter">
-            <summary>Farbe {colorFilters.size > 0 ? `(${colorFilters.size})` : ""}</summary>
-            <div className="collection-filter-options">
-              {[
-                ["W", "Weiß"],
-                ["U", "Blau"],
-                ["B", "Schwarz"],
-                ["R", "Rot"],
-                ["G", "Grün"],
-                ["M", "Mehrfarbig"],
-                ["C", "Farblos"]
-              ].map(([value, label]) => (
-                <label key={value}>
-                  <input
-                    type="checkbox"
-                    checked={colorFilters.has(value)}
-                    onChange={() => setColorFilters(current => toggleSetValue(current, value))}
-                  />
-                  {label}
-                </label>
-              ))}
-            </div>
-          </details>
-
-          <details className="collection-filter-group" name="collection-filter">
-            <summary>Kartentyp {typeFilters.size > 0 ? `(${typeFilters.size})` : ""}</summary>
-            <div className="collection-filter-options">
-              {TYPE_ORDER.map(type => (
-                <label key={type}>
-                  <input
-                    type="checkbox"
-                    checked={typeFilters.has(type)}
-                    onChange={() => setTypeFilters(current => toggleSetValue(current, type))}
-                  />
-                  {type}
-                </label>
-              ))}
-            </div>
-          </details>
-
-          <details className="collection-filter-group collection-set-filter" name="collection-filter">
-            <summary>Set {setFilters.size > 0 ? `(${setFilters.size})` : ""}</summary>
-            <div className="collection-filter-options collection-set-options">
-              {setOptions.map(([code, name]) => (
-                <label key={code}>
-                  <input
-                    type="checkbox"
-                    checked={setFilters.has(code)}
-                    onChange={() => setSetFilters(current => toggleSetValue(current, code))}
-                  />
-                  <span>{name}</span>
-                  <small>{code.toUpperCase()}</small>
-                </label>
-              ))}
-            </div>
-          </details>
-
-          <details className="collection-filter-group" name="collection-filter">
-            <summary>Mana Value {manaFilters.size > 0 ? `(${manaFilters.size})` : ""}</summary>
-            <div className="collection-filter-options collection-mv-options">
-              {["0", "1", "2", "3", "4", "5", "6", "7+"].map(value => (
-                <label key={value}>
-                  <input
-                    type="checkbox"
-                    checked={manaFilters.has(value)}
-                    onChange={() => setManaFilters(current => toggleSetValue(current, value))}
-                  />
-                  MV {value}
-                </label>
-              ))}
-            </div>
-          </details>
-
-          {decks.length > 0 && (
-            <select
-              className="collection-usage-filter"
-              value={usageFilter}
-              onChange={event => setUsageFilter(event.target.value as DeckUsageFilter)}
-              aria-label="Deck-Nutzung"
-            >
-              <option value="all">Alle Karten</option>
-              <option value="used">In Decks verwendet</option>
-              <option value="unused">In keinem Deck</option>
-            </select>
-          )}
-
-          {activeFilterCount > 0 && (
-            <button className="ghost" type="button" onClick={resetFilters}>
-              Filter zurücksetzen ({activeFilterCount})
-            </button>
-          )}
-
-          <span className="collection-filter-result muted">
-            {filtered.length} Kartenarten · {visibleTotal} Exemplare sichtbar
-          </span>
-        </div>
-      </div>}
-
-      {view === "binder" ? (
-        <Suspense fallback={<div className="loading">Sammelordner wird vorbereitet…</div>}>
-          <BinderView cards={cards} onOpenCard={setSelectedCardId} />
-        </Suspense>
-      ) : filtered.length === 0 ? (
-        <div className="panel collection-empty-state">
-          <strong>Keine Karten für diese Filter gefunden.</strong>
-          <span className="muted">Passe Suche oder Filter an.</span>
-        </div>
-      ) : (
-        groups.map(([name, list]) => (
-          <div key={name} className="collection-group">
-            <h3 className="group-title">{name}</h3>
-
-            <div className={view === "grid" ? "card-grid" : "list-view"}>
-              {list.map(card => (
-                <article
-                  className="collection-card collection-card-clickable"
-                  key={card.id}
-                  tabIndex={0}
-                  role="button"
-                  aria-label={`${card.name} anzeigen`}
-                  onClick={() => setSelectedCardId(card.id)}
-                  onKeyDown={event => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      setSelectedCardId(card.id);
-                    }
-                  }}
-                >
-                  <div
-                    className="select"
-                    onClick={event => event.stopPropagation()}
-                    onKeyDown={event => event.stopPropagation()}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={selected.has(card.id)}
-                      onChange={() =>
-                        setSelected(current => toggleSetValue(current, card.id))
-                      }
-                      aria-label={`${card.name} auswählen`}
-                    />
-                  </div>
-
-                  <div className="collection-card-count">{card.count}×</div>
-
-                  {card.imageUri ? (
-                    <img src={card.imageUri} alt={card.name} loading="lazy" />
-                  ) : (
-                    <div className="collection-card-image-placeholder">Kein Bild</div>
-                  )}
-
-                  <div className="card-body">
-                    <h3>{card.name}</h3>
-                    <div className="meta">
-                      {card.setName ?? card.set.toUpperCase()} · #{card.collectorNumber} · MV {card.manaValue}
-                    </div>
-                    <p>{card.typeLine}</p>
-                    {usageOf(card).length > 0 && (
-                      <div
-                        className="collection-deck-usage"
-                        title={usageOf(card).map(describeUsage).join("\n")}
-                        aria-label={`In Decks: ${usageOf(card).map(describeUsage).join("; ")}`}
-                      >
-                        <span className="collection-deck-usage-label">
-                          {usageOf(card).length === 1 ? "In Deck:" : `In ${usageOf(card).length} Decks:`}
-                        </span>{" "}
-                        {usageOf(card).map(usage => usage.deckName).join(", ")}
-                      </div>
-                    )}
-                  </div>
-                </article>
-              ))}
-            </div>
-          </div>
-        ))
-      )}
-
-      {selected.size > 0 && view !== "binder" && (
-        <div className="bulkbar">
-          {selected.size} ausgewählt
-          <button
-            type="button"
-            onClick={async () => {
-              for (const id of selected) {
-                await onDelete(id);
-              }
-              setSelected(new Set());
-            }}
-          >
-            Ausgewählte löschen
-          </button>
-        </div>
+        </Modal>
       )}
 
       {importOpen && (

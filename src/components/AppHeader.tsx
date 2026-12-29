@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import {
   APP_NAV_ITEMS,
   appPageHref,
@@ -13,6 +14,13 @@ export default function AppHeader({
   accountLabel: string;
   onSignOut: () => void;
 }) {
+  const nav = useRef<HTMLElement>(null);
+  // Am Handy ist die Leiste breiter als der Bildschirm: den aktiven Punkt in Sicht rücken.
+  useEffect(() => {
+    const active = nav.current?.querySelector<HTMLElement>(".active");
+    if (nav.current && active) nav.current.scrollLeft = active.offsetLeft - (nav.current.clientWidth - active.offsetWidth) / 2;
+  }, [page]);
+
   return (
     <header className="topbar">
       <a
@@ -27,7 +35,7 @@ export default function AppHeader({
         Arcane Decksmith
       </a>
 
-      <nav aria-label="Hauptnavigation">
+      <nav ref={nav} aria-label="Hauptnavigation">
         {APP_NAV_ITEMS.map(item => (
           <a
             key={item.page}

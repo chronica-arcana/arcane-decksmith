@@ -191,7 +191,7 @@ describe("Score", () => {
 });
 
 describe("Bracket (Stand Dezember 2026)", () => {
-  const evaluate = (cards: SynergyCard[], cedh = false) => evaluateBracket(buildSynergyGraph(cards), { cedh });
+  const evaluate = (cards: SynergyCard[]) => evaluateBracket(buildSynergyGraph(cards));
   const named = (...names: string[]) => names.map(name => card(name, "Artifact"));
 
   it("Game Changer und Fast Mana bestimmen die Stufe", () => {
@@ -203,7 +203,7 @@ describe("Bracket (Stand Dezember 2026)", () => {
     expect(evaluate(named("Mana Vault", "Chrome Mox", "Mox Diamond", "Mox Opal")).bracket).toBe(5);
   });
 
-  it("Landverwehrung, Kombos, Extrazüge und cEDH", () => {
+  it("Landverwehrung, Kombos und Extrazüge", () => {
     const denial = evaluate([card("Armageddon", "Sorcery", "Destroy all lands.")]);
     expect(denial.bracket).toBe(5);
     expect(denial.reasons[0].cards).toEqual(["Armageddon"]);
@@ -211,7 +211,6 @@ describe("Bracket (Stand Dezember 2026)", () => {
     const turn = (name: string) => card(name, "Sorcery", "Take an extra turn after this one.");
     expect(evaluate([turn("A")]).bracket).toBe(2);
     expect(evaluate([turn("A"), turn("B")]).bracket).toBe(4);
-    expect(evaluate([vanilla], true).bracket).toBe(5);
   });
 
   it("nennt den Weg zur nächsten Stufe", () => {
@@ -257,7 +256,7 @@ describe("Simulation und Export", () => {
     const diff = diffChanges(base, simReducer(start, { type: "replace", id: altar.id, card: incoming }).present);
     const input = { deckName: "Aristokraten", diff, scoreBefore: 68, scoreAfter: 81, bracketBefore: "Bracket 2 – Battlecruiser", bracketAfter: "Bracket 3 – Clash" };
     const text = exportDiff(input, "text");
-    expect(text).toContain("Score: 68 → 81 (+13)");
+    expect(text).toContain("Kompatibilität: 68 → 81 (+13)");
     expect(text).toContain("Bracket: Bracket 2 – Battlecruiser → Bracket 3 – Clash");
     expect(text).toContain("+ 1 Doomed Traveler (nicht im Besitz)");
     expect(text).toContain("− 1 Ashnod's Altar");

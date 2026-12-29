@@ -62,7 +62,7 @@ const CARD_DISTANCE = 55;
 const BASIC_LAND_RADIUS = 230;
 const HAND_RADIUS_X = 50;
 const HAND_RADIUS_Y = 30;
-const EDGE_RGB = { synergy: "74, 222, 128", loop: "255, 214, 92", conflict: "255, 84, 84" } as const;
+const EDGE_RGB = { synergy: "74, 222, 128", loop: "255, 214, 92", conflict: "255, 84, 84", mana: "125, 211, 252" } as const;
 const EDGE_ALPHA = { hidden: 0, dimmed: 0.04, normal: 0.34, highlighted: 0.9 } as const;
 /** Auf dem Handy ist die Wolke klein und das Display hell umleuchtet: Linien im Ruhezustand kräftiger. */
 const EDGE_ALPHA_COARSE = { hidden: 0, dimmed: 0.07, normal: 0.68, highlighted: 0.95 } as const;
@@ -168,7 +168,7 @@ export class GraphScene {
     const link = this.graph.d3Force("link");
     link?.distance((item: SceneLink) => (item.data.kind === "conflict" ? 110 : item.data.kind === "loop" ? 48 : Math.max(26, 82 - item.data.weight * 13)));
     // Starke Synergien ziehen kräftiger; geteilt durch die Zahl der Partner, damit Knotenpunkte nicht kollabieren
-    link?.strength((item: SceneLink) => (item.data.kind === "conflict" ? 0 : (0.35 + item.data.weight * 0.3) / Math.max(1, Math.min(this.degree(item.source), this.degree(item.target)))));
+    link?.strength((item: SceneLink) => (item.data.kind === "conflict" || item.data.kind === "mana" ? 0 : (0.35 + item.data.weight * 0.3) / Math.max(1, Math.min(this.degree(item.source), this.degree(item.target)))));
     // Sanfte Schwerkraft hält isolierte Karten im Bild; Schlüsselkarten rücken nach innen
     this.graph.d3Force("gravity", (alpha: number) => {
       const free = [...this.nodes.values()].filter(node => node.fx === undefined);
@@ -446,7 +446,7 @@ export class GraphScene {
 
     this.degrees.clear();
     for (const edge of graph.edges) {
-      if (edge.kind === "conflict") continue;
+      if (edge.kind === "conflict" || edge.kind === "mana") continue;
       for (const id of [edge.source, edge.target]) this.degrees.set(id, (this.degrees.get(id) ?? 0) + 1);
     }
     this.links = graph.edges.map(edge => ({ id: edge.id, data: edge, source: edge.source, target: edge.target }));

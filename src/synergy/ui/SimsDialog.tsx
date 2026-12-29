@@ -8,7 +8,7 @@ const total = (list: Array<{ count: number }>) => list.reduce((sum, item) => sum
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Simulationsstände eines Decks speichern (Name freiwillig), laden und löschen. */
-export default function SimsDialog({ uid, deckId, current, currentName, unsaved, onSaved, onLoad, onDeleted, onClose }: {
+export default function SimsDialog({ uid, deckId, current, currentName, unsaved, onSaved, onLoad, onDeleted, onExport, onClose }: {
   uid: string;
   deckId: string;
   /** Aktuelle Änderungen; `null`, wenn es nichts zu speichern gibt. */
@@ -21,6 +21,8 @@ export default function SimsDialog({ uid, deckId, current, currentName, unsaved,
   /** Übernimmt den Stand und meldet, was nicht mehr zum Deck passt. */
   onLoad: (sim: SavedSim) => { applied: boolean; skipped: string[] };
   onDeleted: (name: string) => void;
+  /** Änderungen als Text exportieren; fehlt, wenn es keine gibt. */
+  onExport?: () => void;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -78,8 +80,8 @@ export default function SimsDialog({ uid, deckId, current, currentName, unsaved,
 
   return (
     <div className="synergy-backdrop">
-      <div ref={ref} className="synergy-dialog" role="dialog" aria-modal="true" aria-label="Simulationsstände">
-        <h2>Simulationsstände</h2>
+      <div ref={ref} className="synergy-dialog" role="dialog" aria-modal="true" aria-label="Gespeicherte Stände">
+        <h2>Gespeicherte Stände</h2>
         {report ? (
           <>
             <p>{report.applied ? "Der Stand ist geladen. Diese Einträge passen nicht mehr zum Deck und wurden ausgelassen:" : "Nichts übernommen, denn kein Eintrag passt mehr zum Deck:"}</p>
@@ -103,14 +105,14 @@ export default function SimsDialog({ uid, deckId, current, currentName, unsaved,
             {sims && sims.length > 0 && (
               <>
                 {unsaved && <p className="synergy-warning">Beim Laden werden deine ungespeicherten Änderungen ersetzt. „Rückgängig“ holt sie zurück.</p>}
-                <ul className="synergy-sims" aria-label="Gespeicherte Stände">
+                <ul className="synergy-sims" aria-label="Liste der Stände">
                   {sims.map(sim => (
                     <li key={sim.name}>
                       <div>
                         <b>{sim.name}</b>
                         <small>
                           +{total(sim.data.added)} / −{total(sim.data.removed)} Karten
-                          {sim.data.score !== undefined && ` · Score ${sim.data.score}${sim.data.scoreVersion === SCORE_VERSION ? "" : " (alte Berechnung)"}`}
+                          {sim.data.score !== undefined && ` · Kompatibilität ${sim.data.score}${sim.data.scoreVersion === SCORE_VERSION ? "" : " (alte Berechnung)"}`}
                           {` · ${new Date(sim.updatedAt).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}`}
                         </small>
                       </div>
@@ -130,7 +132,11 @@ export default function SimsDialog({ uid, deckId, current, currentName, unsaved,
                 </ul>
               </>
             )}
-            <div className="synergy-dialog-actions"><button type="button" className="secondary" onClick={onClose}>Schließen</button></div>
+            <div className="synergy-dialog-actions">
+              {onExport && <button type="button" className="secondary" onClick={onExport}>Änderungen exportieren …</button>}
+              <span />
+              <button type="button" className="secondary" onClick={onClose}>Schließen</button>
+            </div>
           </>
         )}
       </div>

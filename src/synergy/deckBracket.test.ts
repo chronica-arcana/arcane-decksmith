@@ -26,7 +26,6 @@ describe("gemeinsame Bracket-Berechnung", () => {
     expect(bracketOf([record("Mana Vault")])?.bracket).toBe(4);
     expect(bracketOf([record("Armageddon", "Destroy all lands.")])?.bracket).toBe(5);
     expect(bracketOf([record("Sanguine Bond"), record("Exquisite Blood")])?.bracket).toBe(4);
-    expect(bracketOf([tutor(1)], { cedh: true })?.bracket).toBe(5);
   });
 
   it("gibt für Standard-Decks kein Bracket aus", () => {
