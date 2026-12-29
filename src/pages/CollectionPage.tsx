@@ -18,6 +18,7 @@ import type {
 } from "../types";
 
 const ExternalImportDialog = lazy(() => import("../components/ExternalImportDialog"));
+const BinderView = lazy(() => import("../components/BinderView"));
 const SetCardsModal = lazy(() => import("../components/SetCardsModal"));
 
 const COLOR_NAMES: Record<string, string> = {
@@ -144,6 +145,8 @@ type CollectionPageProps = {
   /** Decks des Nutzers: zeigt an, welche Sammlungskarten aktuell in Decks verwendet werden. */
   decks?: DeckRecord[];
 };
+
+const VIEWS: Array<[ViewMode, string]> = [["grid", "Karten"], ["list", "Liste"], ["binder", "Ordner"]];
 
 type DeckUsageFilter = "all" | "used" | "unused";
 
@@ -448,6 +451,16 @@ export default function CollectionPage({
     setUsageFilter("all");
   };
 
+  const viewSwitch = (
+    <div className={`collection-view-switch${view === "binder" ? " alone" : ""}`} role="group" aria-label="Ansicht">
+      {VIEWS.map(([value, label]) => (
+        <button key={value} className="secondary" type="button" aria-pressed={view === value} onClick={() => setView(value)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <section className="collection-page">
       <div className="pagehead">
@@ -644,7 +657,7 @@ export default function CollectionPage({
         )}
       </details>
 
-      <div className="collection-controls panel">
+      {view === "binder" ? viewSwitch : <div className="collection-controls panel">
         <div className="collection-control-row">
           <label className="collection-search-field">
             <span className="sr-only">Sammlung durchsuchen</span>
@@ -674,13 +687,7 @@ export default function CollectionPage({
             <option value="manaValue">Mana Value</option>
           </select>
 
-          <button
-            className="secondary"
-            type="button"
-            onClick={() => setView(view === "grid" ? "list" : "grid")}
-          >
-            {view === "grid" ? "Listenansicht" : "Kartenansicht"}
-          </button>
+          {viewSwitch}
         </div>
 
         <div className="collection-filter-bar">
@@ -780,9 +787,13 @@ export default function CollectionPage({
             {filtered.length} Kartenarten · {visibleTotal} Exemplare sichtbar
           </span>
         </div>
-      </div>
+      </div>}
 
-      {filtered.length === 0 ? (
+      {view === "binder" ? (
+        <Suspense fallback={<div className="loading">Sammelordner wird vorbereitet…</div>}>
+          <BinderView cards={cards} onOpenCard={setSelectedCardId} />
+        </Suspense>
+      ) : filtered.length === 0 ? (
         <div className="panel collection-empty-state">
           <strong>Keine Karten für diese Filter gefunden.</strong>
           <span className="muted">Passe Suche oder Filter an.</span>
@@ -857,7 +868,7 @@ export default function CollectionPage({
         ))
       )}
 
-      {selected.size > 0 && (
+      {selected.size > 0 && view !== "binder" && (
         <div className="bulkbar">
           {selected.size} ausgewählt
           <button

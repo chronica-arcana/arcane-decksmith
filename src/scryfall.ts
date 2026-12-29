@@ -96,6 +96,8 @@ export interface ScryfallSet {
   released_at?: string;
   card_count?: number;
   digital?: boolean;
+  /** Set-Symbol als SVG. */
+  icon_svg_uri?: string;
 }
 
 interface SetListResponse {
