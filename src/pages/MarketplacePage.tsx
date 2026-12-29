@@ -8,7 +8,7 @@ import {
 } from "../cardFilters";
 import { finishCountsFor } from "../collectionState";
 import {
-  loadMarketPage,
+  loadFilteredMarketPage,
   marketplaceSupported,
   type MarketCursor
 } from "../marketDb";
@@ -16,6 +16,7 @@ import {
   MAX_DISPLAY_NAME,
   clampOffer,
   listingTotal,
+  marketFilterFor,
   validateDisplayName,
   type MarketListing,
   type OfferInput
@@ -83,19 +84,25 @@ function ListingCard({ listing, own }: { listing: MarketListing; own: boolean })
   );
 }
 
-function BrowseTab({ uid, refreshToken }: { uid: string; refreshToken: number }) {
+function BrowseTab({ uid, collection, refreshToken }: { uid: string; collection: CardRecord[]; refreshToken: number }) {
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState<LoadedPage | null>(null);
   const [moreBusy, setMoreBusy] = useState(false);
+  const [missingInMySets, setMissingInMySets] = useState(false);
+  const [hideOwned, setHideOwned] = useState(false);
+  const accept = useMemo(
+    () => marketFilterFor(collection, { missingInMySets, hideOwned }),
+    [collection, missingInMySets, hideOwned]
+  );
 
-  const key = `${search}#${refreshToken}`;
+  const key = `${search}#${refreshToken}#${missingInMySets}#${hideOwned}`;
   const loading = page?.key !== key;
 
   useEffect(() => {
     let active = true;
 
-    loadMarketPage({ search })
+    loadFilteredMarketPage({ search, accept })
       .then(result => {
         if (active) setPage({ key, listings: result.listings, cursor: result.cursor, hasMore: result.hasMore, error: "" });
       })
@@ -115,13 +122,13 @@ function BrowseTab({ uid, refreshToken }: { uid: string; refreshToken: number })
     return () => {
       active = false;
     };
-  }, [key, search]);
+  }, [key, search, accept]);
 
   const loadMore = async () => {
     if (!page || !page.cursor || moreBusy) return;
     setMoreBusy(true);
     try {
-      const next = await loadMarketPage({ search, cursor: page.cursor });
+      const next = await loadFilteredMarketPage({ search, cursor: page.cursor, accept });
       setPage(current =>
         current && current.key === key
           ? { ...current, listings: [...current.listings, ...next.listings], cursor: next.cursor, hasMore: next.hasMore }
@@ -165,8 +172,20 @@ function BrowseTab({ uid, refreshToken }: { uid: string; refreshToken: number })
           </button>
         )}
       </form>
+      <div className="market-filters" role="group" aria-label="Angebote filtern">
+        <label>
+          <input type="checkbox" checked={missingInMySets} onChange={event => setMissingInMySets(event.target.checked)} />
+          Nur fehlende aus meinen Sets
+        </label>
+        <label>
+          <input type="checkbox" checked={hideOwned} onChange={event => setHideOwned(event.target.checked)} />
+          Dubletten ausblenden
+        </label>
+      </div>
       <p className="muted market-hint">
         Die Suche findet Karten, deren Name mit deiner Eingabe beginnt. Ohne Suche siehst du die neuesten Angebote.
+        {missingInMySets && " Als deine Sets zählen alle Sets, aus denen du mindestens eine Karte besitzt."}
+        {hideOwned && " Dubletten sind Karten, die du schon besitzt, egal in welchem Druck."}
       </p>
 
       {loading ? (
@@ -177,10 +196,20 @@ function BrowseTab({ uid, refreshToken }: { uid: string; refreshToken: number })
         </div>
       ) : page && page.listings.length === 0 ? (
         <div className="panel collection-empty-state">
-          <strong>{search ? "Keine Angebote zu dieser Suche." : "Noch keine Angebote im Marketplace."}</strong>
-          <span className="muted">
-            {search ? "Versuche einen anderen Namensanfang." : "Biete in deiner Sammlung Karten zum Tausch an."}
-          </span>
+          <strong>
+            {accept
+              ? page.hasMore ? "Unter den bisher durchsuchten Angeboten passt keines." : "Kein Angebot passt zu diesen Filtern."
+              : search ? "Keine Angebote zu dieser Suche." : "Noch keine Angebote im Marketplace."}
+          </strong>
+          {accept && page.hasMore ? (
+            <button className="secondary" type="button" onClick={() => void loadMore()} disabled={moreBusy}>
+              {moreBusy ? "Suche…" : "Weitersuchen"}
+            </button>
+          ) : (
+            <span className="muted">
+              {accept ? "Schalte einen Filter aus, um mehr zu sehen." : search ? "Versuche einen anderen Namensanfang." : "Biete in deiner Sammlung Karten zum Tausch an."}
+            </span>
+          )}
         </div>
       ) : (
         <>
@@ -717,7 +746,7 @@ export default function MarketplacePage(props: MarketplacePageProps) {
       </div>
 
       {tab === "browse" ? (
-        <BrowseTab uid={props.uid} refreshToken={refreshToken} />
+        <BrowseTab uid={props.uid} collection={props.collection} refreshToken={refreshToken} />
       ) : tab === "mine" ? (
         <MineTab
           key={props.displayName}

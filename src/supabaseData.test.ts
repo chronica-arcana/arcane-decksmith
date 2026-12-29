@@ -20,7 +20,7 @@ vi.mock("./supabase", () => {
 
 import { authMessage } from "./auth";
 import { fetchAllRows } from "./db";
-import { loadMarketPage } from "./marketDb";
+import { loadFilteredMarketPage, loadMarketPage } from "./marketDb";
 
 const row = (n: number) => ({ id: `id${n}`, data: { name: `Karte ${n}`, ownerId: "o" } });
 
@@ -75,5 +75,32 @@ describe("authMessage", () => {
     expect(authMessage({ code: "email_not_confirmed" })).toContain("nicht bestätigt");
     expect(authMessage({ name: "AuthRetryableFetchError", status: 0 })).toContain("Netzwerk");
     expect(authMessage(undefined)).toContain("nicht durchgeführt");
+  });
+});
+
+describe("loadFilteredMarketPage", () => {
+  const ranges = () => calls.filter(([name]) => name === "range").map(([, args]) => args);
+
+  it("lädt ohne Filter eine normale Seite", async () => {
+    await loadFilteredMarketPage({ accept: null });
+    expect(ranges()).toEqual([[0, 48]]);
+  });
+
+  it("sucht über mehrere Seiten weiter, hört nach fünf auf und merkt sich die Stelle", async () => {
+    rangeResult = { data: Array.from({ length: 201 }, (_, n) => row(n)), error: null };
+    const page = await loadFilteredMarketPage({ accept: listing => listing.id === "id7", cursor: { offset: 200 } });
+    expect(page.listings).toHaveLength(5);
+    expect(page.hasMore).toBe(true);
+    expect(page.cursor).toEqual({ offset: 1200 });
+    expect(ranges()).toHaveLength(5);
+  });
+
+  it("hört auf, sobald genug passt oder nichts mehr kommt", async () => {
+    rangeResult = { data: Array.from({ length: 201 }, (_, n) => row(n)), error: null };
+    expect((await loadFilteredMarketPage({ accept: () => true })).listings).toHaveLength(200);
+    expect(ranges()).toHaveLength(1);
+    rangeResult = { data: [row(1)], error: null };
+    expect(await loadFilteredMarketPage({ accept: () => false })).toMatchObject({ listings: [], hasMore: false });
+    expect(ranges()).toHaveLength(2);
   });
 });

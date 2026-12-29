@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   clampOffer,
   listingFromCard,
+  marketFilterFor,
   marketListingId,
   planOfferSave,
   syncListingWithCard,
@@ -83,5 +84,29 @@ describe("Marketplace", () => {
 
     expect(syncListingWithCard(listing, card("1", { count: 0, finishCounts: { nonfoil: 0, foil: 0 }, foil: false })).action)
       .toBe("remove");
+  });
+
+  it("filtert nach fehlenden Karten eigener Sets und nach Dubletten", () => {
+    const offer = (id: string, extra: Partial<CardRecord>) => listingFromCard(card(id, extra), { nonfoil: 1, foil: 0 }, "u2", "Mox");
+    const collection = [
+      card("1", { name: "Sol Ring", set: "CMM", collectorNumber: "396" }),
+      card("2", { name: "Verkauft", set: "neo", collectorNumber: "1", count: 0 })
+    ];
+    const offers = {
+      samePrint: offer("a", { name: "Sol Ring", collectorNumber: "396" }),
+      otherPrintOwnSet: offer("b", { name: "Sol Ring", collectorNumber: "700" }),
+      missing: offer("c", { name: "Mana Crypt", collectorNumber: "400" }),
+      foreignSet: offer("d", { name: "Bär", set: "neo", collectorNumber: "5" }),
+      reprint: offer("e", { name: "Sol Ring", set: "ltc", collectorNumber: "3" })
+    };
+    const passing = (missingInMySets: boolean, hideOwned: boolean) => {
+      const accept = marketFilterFor(collection, { missingInMySets, hideOwned })!;
+      return Object.entries(offers).filter(([, listing]) => accept(listing)).map(([key]) => key);
+    };
+
+    expect(marketFilterFor(collection, { missingInMySets: false, hideOwned: false })).toBeNull();
+    expect(passing(true, false)).toEqual(["otherPrintOwnSet", "missing"]);
+    expect(passing(false, true)).toEqual(["missing", "foreignSet"]);
+    expect(passing(true, true)).toEqual(["missing"]);
   });
 });

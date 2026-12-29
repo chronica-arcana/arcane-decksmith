@@ -1,6 +1,6 @@
 export type Format = "commander" | "standard";
 export type GroupBy = "none" | "color" | "type" | "set" | "manaValue";
-export type ViewMode = "grid" | "list";
+export type ViewMode = "grid" | "list" | "binder";
 export type CardFinish = "nonfoil" | "foil";
 
 export interface CardFinishCounts {

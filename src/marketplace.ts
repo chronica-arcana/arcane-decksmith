@@ -1,4 +1,5 @@
 import { finishCountsFor } from "./collectionState";
+import { collectorKey } from "./setProgress";
 import type { CardFinishCounts, CardRecord } from "./types";
 
 /**
@@ -195,4 +196,32 @@ export function syncListingWithCard(
   }
 
   return { action: "update", listing: { ...listing, offered, updatedAt: now } };
+}
+
+export type MarketFilter = {
+  /** Nur Karten, die in einem Set fehlen, aus dem man schon Karten besitzt. */
+  missingInMySets: boolean;
+  /** Karten ausblenden, die man selbst besitzt, egal in welchem Druck. */
+  hideOwned: boolean;
+};
+
+const printKey = (set: string, collectorNumber: string) => `${set.trim().toLowerCase()}::${collectorKey(collectorNumber)}`;
+
+/** Prüft Angebote gegen die eigene Sammlung; `null`, wenn kein Filter aktiv ist. */
+export function marketFilterFor(
+  collection: CardRecord[],
+  { missingInMySets, hideOwned }: MarketFilter
+): ((listing: MarketListing) => boolean) | null {
+  if (!missingInMySets && !hideOwned) return null;
+
+  const owned = collection.filter(card => card.count > 0);
+  const sets = new Set(owned.map(card => card.set.trim().toLowerCase()));
+  const prints = new Set(owned.map(card => printKey(card.set, card.collectorNumber)));
+  const names = new Set(owned.map(card => card.name.trim().toLowerCase()));
+
+  return listing => {
+    const ownPrint = prints.has(printKey(listing.set, listing.collectorNumber));
+    if (missingInMySets && (ownPrint || !sets.has(listing.set.trim().toLowerCase()))) return false;
+    return !(hideOwned && (ownPrint || names.has(listing.name.trim().toLowerCase())));
+  };
 }

@@ -52,6 +52,20 @@
 
 .market-searchbar { margin-top: 4px; }
 
+.market-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.market-filters label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.market-filters label:has(input:checked) { border-color: var(--gold); background: rgba(214, 173, 88, 0.12); }
+.market-filters input { width: auto; margin: 0; }
+
 .market-hint { margin: 6px 0 16px; font-size: 0.86rem; }
 
 .market-grid {

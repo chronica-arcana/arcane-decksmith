@@ -5774,3 +5774,8 @@ footer {
 }
 .bot-toggle.on { border-color: #c9a24b; background: rgba(201, 162, 75, 0.14); }
 .bot-toggle.on .bot-toggle-state { background: #c9a24b; color: #1a1408; }
+
+.collection-view-switch { display: flex; gap: 4px; }
+.collection-view-switch button { flex: 1; }
+.collection-view-switch button[aria-pressed="true"] { border-color: var(--gold); color: var(--gold-bright); }
+.collection-view-switch.alone { max-width: 420px; margin-top: 14px; }

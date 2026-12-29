@@ -77,6 +77,32 @@ export async function loadMarketPage(options: {
   };
 }
 
+/** Beim Filtern größere Seiten laden, weil viele Angebote wegfallen. */
+const FILTER_PAGE_SIZE = 200;
+/** Danach entscheidet der Nutzer, ob weitergesucht wird. */
+const FILTER_MAX_PAGES = 5;
+
+/** Wie `loadMarketPage`, lädt aber weiter, bis genug Angebote zum Filter passen. */
+export async function loadFilteredMarketPage(options: {
+  search?: string;
+  cursor?: MarketCursor | null;
+  accept: ((listing: MarketListing) => boolean) | null;
+}): Promise<MarketPage> {
+  const { accept, search } = options;
+  if (!accept) return loadMarketPage({ search, cursor: options.cursor });
+
+  const listings: MarketListing[] = [];
+  let cursor = options.cursor ?? null;
+  let hasMore = true;
+  for (let page = 0; page < FILTER_MAX_PAGES && hasMore && listings.length < MARKET_PAGE_SIZE; page += 1) {
+    const next = await loadMarketPage({ search, cursor, pageSize: FILTER_PAGE_SIZE });
+    listings.push(...next.listings.filter(accept));
+    hasMore = next.hasMore;
+    cursor = next.cursor ?? cursor;
+  }
+  return { listings, cursor, hasMore };
+}
+
 /** Schreibt Angebote gebündelt (Upsert-Batches mit Retry). */
 export async function saveListings(listings: MarketListing[]): Promise<void> {
   if (listings.length === 0) return;
