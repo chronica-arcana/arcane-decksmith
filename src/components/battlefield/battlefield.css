@@ -382,15 +382,149 @@
 .manual-panel .manual-text span { display: block; font-size: 0.7rem; margin-top: 4px; }
 .manual-panel .manual-hints { flex-direction: column; align-items: stretch; }
 .manual-panel .manual-hints button { width: 100%; }
-/* Handy: flache Leiste im Seitenfluss, damit Hand und Bibliothek erreichbar bleiben; das Bild lässt sich antippen */
-@media (max-width: 640px) {
-  /* Dein Feld behält seine Höhe, die Matte scrollt */
-  .mat:has(.manual-panel) > .zone-me, .mat:has(.manual-panel) > .zone-me > .zone-field { flex: none; }
-  .bar-dock:has(> .manual-panel) { position: sticky; bottom: 0; z-index: 40; padding: 4px 0; }
-  .action-bar.side.manual-panel { position: static; box-sizing: border-box; width: 100%; max-width: none; max-height: 34dvh; display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 4px 10px; align-items: center; }
-  .manual-panel > * { grid-column: 2; }
-  .manual-panel .manual-card { grid-column: 1; grid-row: 1 / span 4; max-width: 62px; align-self: start; border-radius: 5px; }
-  .manual-panel .manual-hints { flex-flow: row wrap; }
-  .manual-panel .manual-hints button { width: auto; min-height: 40px; }
-  .manual-panel > .primary { min-height: 44px; }
+
+/* Handy im Hochformat: nur der Hinweis zum Drehen */
+.rotate-hint { position: absolute; inset: 0; z-index: 9900; display: grid; align-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; background: #070a0d; }
+.rotate-hint p { margin: 0; max-width: 34ch; }
+.room .rotate-hint button { min-height: 44px; padding: 0 18px; }
+.rotate-phone { width: 46px; height: 82px; border: 3px solid var(--gold-bright); border-radius: 10px; animation: rotate-phone 2.4s ease-in-out infinite; }
+@keyframes rotate-phone { 0%, 20% { transform: none; } 60%, 100% { transform: rotate(-90deg); } }
+@media (prefers-reduced-motion: reduce) { .rotate-phone { animation: none; transform: rotate(-90deg); } }
+
+/* =====================================================================
+   Handy im Querformat (wenig Höhe): Spieler und Rückfragen links, Felder in der Mitte, Stapel rechts,
+   Phasen ganz oben, Hand am unteren Rand angeschnitten. Nichts scrollt, nichts überlappt.
+   ===================================================================== */
+@media (orientation: landscape) and (max-height: 500px) {
+  .room, .room[data-opps] {
+    --cw0: clamp(46px, 18.5dvh, 76px); --sb: max(6px, env(safe-area-inset-bottom, 0px)); --top: 34px; --rail: 138px; --hand: calc(clamp(50px, 17dvh, 78px) + env(safe-area-inset-bottom, 0px) / 2);
+    box-sizing: border-box; padding: 0 max(6px, env(safe-area-inset-right, 0px)) 0 max(6px, env(safe-area-inset-left, 0px));
+  }
+  .room[data-opps="2"], .room[data-opps="3"] { --cw0: clamp(44px, 17dvh, 70px); }
+
+  /* Kopfzeile und Phasen teilen sich eine Zeile */
+  .room-top { position: absolute; z-index: 45; top: 0; left: max(6px, env(safe-area-inset-left, 0px)); right: max(6px, env(safe-area-inset-right, 0px)); height: var(--top); padding: 0; background: none; border: 0; pointer-events: none; }
+  .room-top button { min-height: 30px; min-width: 38px; pointer-events: auto; }
+  .room-title, .leave-text { display: none; }
+  .room-notice { top: 38px; }
+  .phase-strip { grid-area: top; box-sizing: border-box; height: var(--top); flex-wrap: nowrap; gap: 14px; margin: 0; padding: 0 128px 0 48px; border: 0; border-bottom: 1px solid #c9a24b44; white-space: nowrap; overflow: hidden; }
+  .phase-list { flex-wrap: nowrap; gap: 12px; }
+  .phase.auto, .phase-hint { display: none; }
+  .phase-list:has(.phase-sub) .phase:not(.on) .phase-label { display: none; }
+  @media (max-width: 780px) { .phase:not(.on) .phase-label { display: none; } }
+  /* Weiter-Knopf für den Daumen unten rechts */
+  .room .phase-next { position: fixed; z-index: 42; right: max(6px, env(safe-area-inset-right, 0px)); bottom: var(--sb); width: 88px; min-height: 42px; padding: 0 4px; font-size: 0.76rem; line-height: 1.1; }
+
+  .mat:not(.mat-start) {
+    display: grid; padding: 0; gap: 0 6px; overflow: hidden; overflow: clip; /* clip: auch nicht versehentlich verschiebbar */
+    grid-template-columns: var(--rail) minmax(0, 1fr) minmax(88px, auto);
+    grid-template-rows: var(--top) minmax(0, 1fr) auto minmax(0, 1.35fr) var(--hand);
+    grid-template-areas: "top top top" ". ofield ." ". mid ." ". mfield ." ". hand .";
+  }
+  .mat:not(.mat-start) > .zone-me, .zone-me > .zone-dock,
+  .mat-opps:not(.multi), .mat-opps:not(.multi) > .zone-opp, .mat-opps:not(.multi) .zone-dock { display: contents; }
+  .zone.active::after { display: none; }
+  .zone-field { gap: 4px; padding: 0; margin: 3px 0; }
+  .gc-stats { font-size: 0.66rem; padding: 0 3px; border-radius: 4px; }
+  .gc.sm .gc-stats { font-size: 0.58rem; padding: 0 2px; right: 0; bottom: 0; }
+  .field-row { gap: 5px; }
+  .field-empty { align-self: center; padding: 0; font-size: 0.75rem; }
+
+  .zone-opp .zone-field { grid-area: ofield; flex: 1 1 0; }
+  .zone-opp .dock-left { grid-area: 2 / 1; align-self: start; padding-top: 4px; z-index: 2; }
+  .zone-opp .dock-right { grid-area: 2 / 3 / -1 / 4; align-self: start; padding-top: 4px; }
+  .mid { grid-area: mid; padding: 0; min-height: 3px; }
+  .zone-me .zone-field { grid-area: mfield; align-content: end; }
+  .zone-me .dock-left { grid-area: 2 / 1 / -1 / 2; align-self: end; padding-bottom: var(--sb); z-index: 2; }
+  .zone-me .dock-right { grid-area: 2 / 3 / -1 / 4; align-self: end; padding-bottom: calc(var(--sb) + 46px); }
+  .zone-me .dock-center { grid-area: hand; min-width: 0; position: relative; z-index: 3; }
+
+  /* Hand: oberer Teil jeder Karte sichtbar, Antippen zeigt sie ganz */
+  .hand-fan { min-height: 0; height: var(--hand); padding: 6px 0 0; box-sizing: border-box; align-items: flex-start; }
+  .fan-slot .gc { bottom: auto; top: 0; }
+  .hand-fan.opp { min-height: 0; height: auto; justify-content: flex-start; padding: 0; }
+  /* Verdeckte Gegnerkarten zählt schon das HUD, nur gezeigte bleiben sichtbar */
+  .hand-fan.opp .fan-slot:has(.back-only) { display: none; }
+  .mat-opps:not(.multi) .dock-center { grid-area: ofield; align-self: start; justify-self: start; z-index: 2; --cw: 40px; }
+
+  /* Ablagen als kleiner Block 2 × 2 */
+  .dock-right { --cw: clamp(34px, 12.6dvh, 58px); display: grid; grid-template-columns: auto auto; gap: 4px; justify-content: end; }
+  .pile-label, .command-title, .command-tax { display: none; }
+  .pile, .command-zone { padding: 2px; border-radius: 7px; }
+  .dock-right .gc-stats { font-size: 0.6rem; padding: 0 3px; }
+  .dock-right .gc-badge.cmd { display: none; }
+  .library-count { font-size: 0.8rem; bottom: 2px; }
+
+  /* Spieler */
+  .hud { min-width: 0; gap: 6px; }
+  .hud-avatar { width: 38px; height: 38px; font-size: 0.85rem; }
+  .hud-body { gap: 1px; }
+  .hud-line { gap: 3px; }
+  .hud-name { max-width: 92px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.74rem; }
+  .room .life { min-width: 0; padding: 0 8px; font-size: 1rem; }
+  .life-heart { font-size: 0.75rem; }
+  .hand-badge { padding: 1px 6px; font-size: 0.72rem; }
+  .chip { padding: 0 6px; font-size: 0.6rem; }
+  .life-pop { width: 200px; }
+  .room .life-pop button { min-height: 38px; min-width: 42px; }
+
+  /* Rückfragen, Hinweise und „Von Hand umsetzen“: links zwischen den beiden Spielern */
+  .bar-dock, .bar-dock:has(> .action-bar.side) { grid-area: 2 / 1 / -1 / 2; align-self: center; z-index: 40; padding: 0; margin: 50px 0 calc(50px + var(--sb)); min-height: 0; max-height: calc(100dvh - var(--top) - 100px - var(--sb)); }
+  .bar-dock > .action-bar, .bar-dock > .action-bar.side, .bar-dock > .action-bar.side.manual-panel { position: static; transform: none; box-sizing: border-box; display: flex; flex-flow: column nowrap; align-items: stretch; justify-content: flex-start; gap: 5px; width: 100%; max-width: none; max-height: calc(100dvh - var(--top) - 100px - var(--sb)); padding: 6px 8px; overflow: hidden; font-size: 0.7rem; line-height: 1.25; text-align: left; }
+  .bar-dock .action-bar strong { font-size: 0.7rem; }
+  .bar-dock .action-bar > strong, .bar-dock .action-bar > .muted, .bar-dock .manual-hints { flex: 0 1 auto; min-height: 1.3em; overflow-y: auto; }
+  .bar-dock .action-bar > button { flex: none; width: 100%; min-width: 0; min-height: 38px; padding: 2px 6px; }
+  .bar-dock .action-bar select { width: 100%; min-height: 34px; }
+  .bar-dock .manual-hints button { min-height: 36px; padding: 2px 6px; }
+  .bar-dock .manual-card { flex: none; width: auto; max-width: none; height: 54px; align-self: start; border-radius: 4px; }
+  .bar-dock > .action-bar.side.manual-panel { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; }
+  .manual-panel .manual-text { max-height: 58px; overflow-y: auto; }
+  .manual-panel .manual-text summary { font-size: 0.6rem; white-space: nowrap; }
+  .manual-panel > strong { grid-area: 1 / 2; max-height: 54px; }
+  .manual-panel > .manual-card { grid-area: 1 / 1; }
+  .manual-panel > :not(strong):not(.manual-card) { grid-column: 1 / -1; }
+
+  /* Verfügbares Mana: feste Stelle links über deinem Namen, damit beim Tappen nichts springt */
+  .mana-counter { position: static; transform: none; grid-area: 2 / 1 / -1 / 2; align-self: end; margin-bottom: calc(var(--sb) + 48px); z-index: 41; box-sizing: border-box; min-width: 0; flex-flow: row wrap; gap: 4px 8px; padding: 4px 6px; }
+  .mana-counter-title { display: none; }
+  .mana-counter-total { font-size: 1.1rem; }
+  .mana-counter-colors { flex-wrap: wrap; max-width: 96px; }
+  .room .mana-counter button { flex: 1 1 0; width: auto; min-height: 32px; padding: 0 4px; font-size: 0.66rem; }
+  .mat:has(.mana-counter) .bar-dock, .mat:has(.mana-counter) .bar-dock > .action-bar { align-self: start; max-height: calc(100dvh - var(--top) - 174px - var(--sb)); }
+
+  /* Kampf und Stapel: kompakt; im Kampf rutscht die Hand dafür tiefer */
+  .mat:has(.combat) { --hand: calc(40px + env(safe-area-inset-bottom, 0px) / 2); }
+  .mid-content { --cw: clamp(42px, 14dvh, 66px); flex-wrap: nowrap; max-width: 100%; box-sizing: border-box; padding: 3px 8px; gap: 8px; overflow-x: auto; }
+  .mid-content .stack-item .gc.lg { width: var(--cw); }
+  .stack-cards, .combat-lanes { flex-wrap: nowrap; gap: 8px; }
+
+  /* Mehrere Gegner nebeneinander über Feld und linker Spalte */
+  .mat:has(.multi) { grid-template-areas: "top top top" "ofield ofield ofield" ". mid ." ". mfield ." ". hand ."; grid-template-rows: var(--top) minmax(0, 1.25fr) auto minmax(0, 1fr) var(--hand); }
+  .mat-opps.multi { grid-area: ofield; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)) !important; grid-auto-flow: column; }
+  .mat-opps.multi > .zone { padding: 2px 4px; gap: 2px; }
+  .mat-opps.multi .zone-dock { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 4px; }
+  .mat-opps.multi .dock-left { padding: 0; }
+  .mat-opps.multi .hud-line { flex-wrap: nowrap; }
+  .mat-opps.multi .hud-line:has(> .chip) { flex-wrap: wrap; }
+  .mat-opps.multi .pile:has(> .pile-empty) { display: none; }
+  .mat-opps.multi .dock-right { --cw: 30px; display: flex; flex-wrap: nowrap; gap: 2px; padding: 0; }
+  .mat-opps.multi .hud-avatar { width: 32px; height: 32px; }
+  .mat:has(.multi) .zone-me .dock-left, .mat:has(.multi) .zone-me .dock-right, .mat:has(.multi) .bar-dock, .mat:has(.multi) .mana-counter { grid-row: 3 / -1; }
+  .mat:has(.multi) .bar-dock { align-self: start; margin: 0; }
+  .mat:has(.multi) .bar-dock > .action-bar { max-height: 38dvh; }
+
+  /* Starthand: alle sieben Karten und die Knöpfe ohne Scrollen */
+  .mat-start { padding: var(--top) 0 max(4px, env(safe-area-inset-bottom, 0px)); justify-content: flex-start; }
+  .start-panel { box-sizing: border-box; padding: 6px 12px; gap: 5px; }
+  .start-panel > p.muted { font-size: 0.72rem; margin: 0; }
+  .start-panel > h3, .start-panel > ul { margin-block: 0; }
+  .start-panel > ul { display: flex; flex-wrap: wrap; gap: 0 26px; font-size: 0.7rem; }
+  .start-hand { grid-template-columns: repeat(7, minmax(0, 28dvh)); justify-content: center; padding: 2px 0; }
+  .start-actions button { min-height: 40px; }
+
+  .modal-back { padding: 6px; }
+  .modal { max-height: calc(100dvh - 12px); box-sizing: border-box; padding: 8px 12px; }
+  .drawer { top: var(--top); left: max(0px, env(safe-area-inset-left, 0px)); }
+  .card-sheet { padding: 8px max(12px, env(safe-area-inset-right, 0px)) 8px max(12px, env(safe-area-inset-left, 0px)); }
+  .card-sheet > img { max-height: calc(100dvh - 16px); }
 }

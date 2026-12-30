@@ -19,6 +19,7 @@ import ManaCounter from "./ManaCounter";
 import MulliganScreen from "./MulliganScreen";
 import PhaseStrip from "./PhaseStrip";
 import PlayerZone from "./PlayerZone";
+import RotateHint from "./RotateHint";
 import ManaPick from "./ManaPick";
 import SettingsDialog from "./SettingsDialog";
 import { usesTouch } from "./touchInput";
@@ -677,7 +678,7 @@ export default function Battlefield({
     createPortal(
     <div className="room" data-opps={opponents.length} style={{ backgroundImage: `url(${tableImage})` }} role="region" aria-label="Spieltisch" onContextMenu={event => usesTouch() && event.preventDefault()}>
       <header className="room-top">
-        <button type="button" className="secondary leave" onClick={onLeave}>← Raum verlassen</button>
+        <button type="button" className="secondary leave" aria-label="← Raum verlassen" onClick={onLeave}>←<span className="leave-text"> Raum verlassen</span></button>
         <span className="room-title">{game.format === "commander" ? "Commander" : "Standard"}</span>
         <div className="room-tools">
           <button type="button" className="secondary" aria-pressed={logOpen} onClick={() => setLogOpen(open => !open)}>Verlauf</button>
@@ -690,6 +691,7 @@ export default function Battlefield({
       <CardPreview card={previewCard} />
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       {sheet && <CardSheet key={sheet.id} card={allCards.get(sheet.id) ?? sheet} items={game.choice ? [] : cardItems(allCards.get(sheet.id) ?? sheet)} onClose={() => setSheet(null)} />}
+      <RotateHint onLeave={onLeave} />
     </div>,
     document.body
   );
