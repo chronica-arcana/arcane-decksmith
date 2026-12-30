@@ -86,4 +86,4 @@ Die Seite wird über Vercel veröffentlicht; der GitHub-Workflow `ci.yml` führt
 
 ## Datenschutz
 
-Kartensuche und Bilder gehen direkt an Scryfall, Precon-Listen an MTGJSON. Die Texterkennung des Scanners (Tesseract) läuft im Browser; WASM-Kern und Sprachdaten werden beim ersten Scannen geladen. Sammlung und Decks liegen bei angemeldeten Nutzern in Supabase (Postgres).
+Kartensuche und Bilder gehen direkt an Scryfall, Precon-Listen an MTGJSON. Die Texterkennung des Scanners (Tesseract) läuft im Browser, Kamerabilder verlassen das Gerät nicht; WASM-Kern und Sprachdaten werden beim ersten Scannen geladen. An Scryfall gehen nur der gelesene Name, das Set-Kürzel und die Nummer. Sammlung und Decks liegen bei angemeldeten Nutzern in Supabase (Postgres).

@@ -18,6 +18,8 @@ import {
   compactSourceCards,
   finishCountsFor,
   legacyFoilFlag,
+  withCopyAdded,
+  withCopyRemoved,
   mergeIntoCollection,
   refreshedCardRecord,
   upsertCards,
@@ -43,8 +45,7 @@ import ToastHost from "./components/ToastHost";
 import {
   autocomplete,
   availableFinishes,
-  canonicalEnglishCard,
-  displayName,
+    displayName,
   displayOracleText,
   displayTypeLine,
   euroPriceFor,
@@ -546,6 +547,11 @@ function Main({
   const [marketError, setMarketError] = useState("");
   const [marketReloadKey, setMarketReloadKey] = useState(0);
   const myListingsRef = useRef<MarketListing[]>([]);
+  const collectionRef = useRef<CardRecord[]>([]);
+  const copyQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  useEffect(() => {
+    collectionRef.current = collection;
+  }, [collection]);
   const [saveProgress, setSaveProgress] =
     useState<{ saved: number; total: number } | null>(null);
 
@@ -761,6 +767,30 @@ function Main({
     };
 
   /**
+   * Ein Exemplar mehr oder weniger. Aufrufe laufen nacheinander und gehen vom
+   * neuesten Bestand aus: Beim Scannen folgen die Karten schneller, als das
+   * Speichern dauert.
+   */
+  const changeCopies =
+    (card: ScryfallCard, finish: CardFinish, delta: 1 | -1): Promise<CardRecord | null> => {
+      const run = copyQueueRef.current.then(async () => {
+        const known = collectionRef.current;
+        const next = delta === 1 ? withCopyAdded(known, normalizeCard(card, 1, finish === "foil")) : withCopyRemoved(known, card, finish);
+        if (!next) return null;
+        if (next.count > 0) {
+          await persistCard(next);
+          collectionRef.current = upsertCards(collectionRef.current, [next]);
+          return next;
+        }
+        await delCard(next.id);
+        collectionRef.current = collectionRef.current.filter(item => item.id !== next.id);
+        return null;
+      });
+      copyQueueRef.current = run.catch(() => undefined);
+      return run;
+    };
+
+  /**
    * Speichert viele Karten gesammelt (Upsert-Batches) und aktualisiert den
    * State lokal. Bei Teilfehlern werden die bereits gespeicherten Karten
    * übernommen und der Fehler weitergereicht.
@@ -939,113 +969,16 @@ function Main({
     await persistCards(next);
     showToast(`${next.length} Druckversion(en) gespeichert.`, "success");
   }}
-  onAdd={async (
-    c,
-    finish
-  ) => {
+  onAdd={async (c, finish) => {
     try {
-      const canonical =
-        await canonicalEnglishCard(c);
-
-    const existing =
-      collection.find(
-        x =>
-          x.id === canonical.id ||
-          (
-            x.oracleId ===
-              canonical.oracle_id &&
-            x.set.toLowerCase() ===
-              canonical.set.toLowerCase() &&
-            x.collectorNumber.toLowerCase() ===
-              canonical.collector_number.toLowerCase()
-          )
-      );
-
-    if (existing) {
-      const counts =
-        finishCountsFor(
-          existing
-        );
-
-      const nextCounts = {
-        ...counts,
-        [finish]:
-          counts[finish] + 1
-      };
-
-      const fresh =
-        normalizeCard(
-          canonical,
-          1,
-          finish === "foil"
-        );
-
-      await persistCard({
-        ...existing,
-        count:
-          existing.count + 1,
-        finishCounts:
-          nextCounts,
-        availableFinishes:
-          fresh.availableFinishes,
-        ...(fresh.priceEur !== undefined
-          ? {
-              priceEur:
-                fresh.priceEur
-            }
-          : {}),
-        ...(fresh.priceEurFoil !== undefined
-          ? {
-              priceEurFoil:
-                fresh.priceEurFoil
-            }
-          : {}),
-        priceUpdatedAt:
-          fresh.priceUpdatedAt,
-        gameChanger:
-          fresh.gameChanger ??
-          existing.gameChanger,
-        foil:
-          legacyFoilFlag(
-            nextCounts
-          ),
-        updatedAt:
-          Date.now()
-      });
-
-      showToast(
-        `${canonical.name}: ${finishLabel(finish)} hinzugefügt · Anzahl ${existing.count + 1}.`,
-        "success"
-      );
-    } else {
-      const fresh =
-        normalizeCard(
-          canonical,
-          1,
-          finish === "foil"
-        );
-
-      await persistCard(
-        fresh
-      );
-
-      showToast(
-        `${canonical.name} (${finishLabel(finish)}) wurde zur Sammlung hinzugefügt.`,
-        "success"
-      );
-    }
+      const saved = await changeCopies(c, finish, 1);
+      showToast(`${c.name}: ${finishLabel(finish)} hinzugefügt · Anzahl ${saved?.count ?? 1}.`, "success");
     } catch (error) {
-      console.error(
-        "Karte konnte nicht zur Sammlung hinzugefügt werden:",
-        error
-      );
-
-      showToast(
-        `Karte konnte nicht hinzugefügt werden: ${errorMessage(error)}`,
-        "error"
-      );
+      console.error("Karte konnte nicht zur Sammlung hinzugefügt werden:", error);
+      showToast(`Karte konnte nicht hinzugefügt werden: ${errorMessage(error)}`, "error");
     }
   }}
+  onScan={changeCopies}
 />
               )
               : page === "builder"
@@ -1097,6 +1030,7 @@ function Main({
 function Search({
   cards,
   onAdd,
+  onScan,
   onBulkApply
 }: {
   cards: CardRecord[];
@@ -1104,6 +1038,7 @@ function Search({
     c: ScryfallCard,
     finish: CardFinish
   ) => Promise<void>;
+  onScan: (card: ScryfallCard, finish: CardFinish, delta: 1 | -1) => Promise<unknown>;
   onBulkApply: (
     c: CardRecord[]
   ) => Promise<void>;
@@ -1259,7 +1194,7 @@ function Search({
     <SearchCollectionTools
       cards={cards}
       onBulkApply={onBulkApply}
-      onAdd={onAdd}
+      onScan={onScan}
     />
 
     {busy
@@ -1309,16 +1244,13 @@ function isSmartphoneOrTablet(): boolean {
 function SearchCollectionTools({
   cards,
   onBulkApply,
-  onAdd
+  onScan
 }: {
   cards: CardRecord[];
   onBulkApply: (
     c: CardRecord[]
   ) => Promise<void>;
-  onAdd: (
-    c: ScryfallCard,
-    finish: CardFinish
-  ) => Promise<void>;
+  onScan: (card: ScryfallCard, finish: CardFinish, delta: 1 | -1) => Promise<unknown>;
 }) {
   const [scannerOpen, setScannerOpen] =
     useState(false);
@@ -1817,9 +1749,8 @@ function SearchCollectionTools({
       {scannerAvailable && scannerOpen && (
         <Suspense fallback={<div className="loading">Scanner wird geladen…</div>}>
           <CardScanner
-            open={scannerOpen}
             onClose={() => setScannerOpen(false)}
-            onAdd={onAdd}
+            onScan={onScan}
           />
         </Suspense>
       )}

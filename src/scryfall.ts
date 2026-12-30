@@ -1555,10 +1555,46 @@ export async function getCardByFuzzyName(
   }
 }
 
-export async function canonicalEnglishCard(
-  card: ScryfallCard
-): Promise<ScryfallCard> {
-  return card;
+let cardNames: Promise<string[]> | null = null;
+
+/** Alle englischen Kartennamen (rund 250 KB); einmal je Sitzung. */
+export function getCardNames(): Promise<string[]> {
+  cardNames ??= getJson<{ data: string[] }>(`${API}/catalog/card-names`)
+    .then(result => result.data)
+    .catch(error => {
+      cardNames = null;
+      throw error;
+    });
+  return cardNames;
+}
+
+/** Aufgedruckter Name einer Druckversion in einer anderen Sprache. */
+export async function getPrintedName(setCode: string, collectorNumber: string, language: string): Promise<string | null> {
+  try {
+    const card = await getJson<ScryfallCard>(`${API}/cards/${[setCode, collectorNumber, language].map(encodeURIComponent).join("/")}`);
+    return card.printed_name ?? card.card_faces?.[0]?.printed_name ?? card.name;
+  } catch (error) {
+    if (isTemporaryScryfallError(error)) throw error;
+    return null;
+  }
+}
+
+const paperPrintings = new Map<string, { cards: ScryfallCard[]; complete: boolean }>();
+
+/** Gedruckte Versionen einer Karte, neueste zuerst; höchstens eine Seite (175), `complete` sagt, ob das alle sind. */
+export async function getPaperPrintings(name: string): Promise<{ cards: ScryfallCard[]; complete: boolean }> {
+  const cached = paperPrintings.get(name);
+  if (cached) return cached;
+  const params = new URLSearchParams({ q: `!"${escapeScryfallSearchValue(name)}" game:paper`, unique: "prints", order: "released" });
+  try {
+    const response = await getJson<SearchResponse>(`${API}/cards/search?${params.toString()}`);
+    const result = { cards: response.data, complete: !response.has_more };
+    paperPrintings.set(name, result);
+    return result;
+  } catch (error) {
+    if (isTemporaryScryfallError(error)) throw error;
+    return { cards: [], complete: false };
+  }
 }
 
 export async function getScryfallCard(

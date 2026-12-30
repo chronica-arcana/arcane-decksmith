@@ -1,0 +1,361 @@
+/* Kartenscanner: Kamerabild mit Rahmen, darunter Status und Bedienung, links unten der Kartenstapel. */
+.scanner-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  background: #020306;
+}
+
+.scanner-shell {
+  position: relative;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.scanner-camera,
+.scanner-camera video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.scanner-camera video {
+  display: block;
+  object-fit: cover;
+}
+
+.scanner-guide {
+  position: absolute;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  border-radius: 4.5% / 3.3%;
+  box-shadow: 0 0 0 100vmax rgba(2, 3, 6, 0.45);
+  transition: border-color 0.15s;
+  pointer-events: none;
+}
+
+.scanner-guide.done {
+  border-color: #6fdc91;
+  border-width: 4px;
+}
+
+.scanner-top {
+  position: absolute;
+  top: max(10px, env(safe-area-inset-top, 0px));
+  right: 12px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.scanner-top button {
+  min-height: 44px;
+  background: rgba(8, 12, 18, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: white;
+}
+
+.scanner-close {
+  width: 44px;
+  min-width: 44px;
+  padding: 0;
+  border-radius: 999px;
+  font-size: 1.65rem;
+  line-height: 1;
+}
+
+.scanner-panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 4;
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Platz für den Stapel links */
+.scanner-panel.with-pile {
+  left: 148px;
+  padding-left: 0;
+}
+
+.scanner-error {
+  background: rgba(41, 13, 13, 0.94);
+  border-top: 1px solid rgba(255, 110, 110, 0.35);
+}
+
+.scanner-status {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(17, 23, 34, 0.92);
+  color: #c9d2e0;
+}
+
+.scanner-status p {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.35;
+}
+
+.scanner-status ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: #76839a;
+}
+
+.scanner-status ul + p {
+  margin-top: 6px;
+}
+
+.scanner-status li:first-child {
+  flex: 1 1 100%;
+}
+
+.scanner-status li.read {
+  color: white;
+  font-weight: 600;
+}
+
+.scanner-status small {
+  display: block;
+  color: #98a4b5;
+  font-size: 0.7rem;
+  font-weight: 400;
+}
+
+.scanner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.scanner-actions button {
+  min-height: 44px;
+  padding: 0 14px;
+}
+
+.scanner-finish {
+  display: flex;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 10px;
+}
+
+.scanner-finish button {
+  border: 0;
+  border-radius: 0;
+  background: rgba(8, 12, 18, 0.88);
+  color: #c9d2e0;
+}
+
+.scanner-finish button[aria-pressed="true"] {
+  background: #e8ecf3;
+  color: #10151f;
+}
+
+.scanner-choices {
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(17, 23, 34, 0.95);
+}
+
+.scanner-choices p {
+  margin: 0 0 8px;
+  color: white;
+  font-size: 0.88rem;
+}
+
+.scanner-choices > div {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+}
+
+.scanner-choices button {
+  flex: 0 0 84px;
+  display: grid;
+  gap: 4px;
+  padding: 5px;
+  font-size: 0.7rem;
+}
+
+.scanner-choices img {
+  width: 100%;
+  border-radius: 4px;
+}
+
+/* Kartenstapel */
+.scan-pile {
+  --card: 74px;
+  --thick: 3px;
+  position: absolute;
+  left: 8px;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  z-index: 5;
+  width: 132px;
+  pointer-events: none;
+}
+
+.scan-pile-scene {
+  position: relative;
+  height: 150px;
+}
+
+.scan-pile-plane {
+  position: absolute;
+  left: calc(50% - var(--card) / 2);
+  bottom: -2px;
+  width: var(--card);
+  aspect-ratio: 63 / 88;
+  transform: rotateX(55deg) rotateZ(-45deg);
+  transform-style: preserve-3d;
+}
+
+.scan-pile-slot {
+  position: absolute;
+  inset: 0;
+  transform: translateZ(calc(var(--level) * var(--thick))) rotateZ(var(--turn));
+  transform-style: preserve-3d;
+  transition: transform 0.25s ease-out;
+}
+
+.scan-pile-card {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #1c222e;
+  color: white;
+  font-size: 0.55rem;
+  /* Sichtbare Kanten geben dem Stapel seine Dicke */
+  box-shadow: -1px 1px 0 #cfd3da, -2px 2px 0 #5b6372;
+}
+
+.scan-pile-card.drops {
+  animation: scan-pile-drop 0.42s cubic-bezier(0.3, 0.7, 0.35, 1) backwards;
+}
+
+.scan-pile-card img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+@keyframes scan-pile-drop {
+  from {
+    transform: translateZ(230px) rotateZ(14deg) scale(1.35);
+    opacity: 0;
+  }
+
+  60% {
+    opacity: 1;
+  }
+}
+
+.scan-price {
+  position: absolute;
+  left: 50%;
+  bottom: calc(74px + var(--height) * 2.4px);
+  color: #8df0ab;
+  font-size: 1.35rem;
+  font-weight: 700;
+  white-space: nowrap;
+  text-shadow: 0 1px 3px #000, 0 0 10px rgba(0, 0, 0, 0.8);
+  transform: translateX(-50%);
+  opacity: 0;
+  animation: scan-price-rise 1.7s 0.25s ease-out;
+}
+
+@keyframes scan-price-rise {
+  0% {
+    transform: translate(-50%, 14px);
+    opacity: 0;
+  }
+
+  15%,
+  60% {
+    opacity: 1;
+  }
+
+  100% {
+    transform: translate(-50%, -52px);
+    opacity: 0;
+  }
+}
+
+.scan-pile-total {
+  margin: 6px 0 0;
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: rgba(17, 23, 34, 0.92);
+  color: white;
+  font-size: 0.82rem;
+  text-align: center;
+}
+
+@media (min-width: 800px) {
+  .scan-pile {
+    --card: 104px;
+    left: 24px;
+    width: 180px;
+  }
+
+  .scan-pile-scene {
+    height: 200px;
+  }
+
+  .scan-price {
+    bottom: calc(104px + var(--height) * 2.4px);
+    font-size: 1.7rem;
+  }
+
+  .scanner-panel {
+    justify-self: center;
+    left: 50%;
+    right: auto;
+    width: min(560px, 100vw);
+    transform: translateX(-50%);
+  }
+
+  .scanner-panel.with-pile {
+    left: 50%;
+    max-width: calc(100vw - 440px);
+    padding-left: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scan-pile-card.drops {
+    animation: none;
+  }
+
+  .scan-pile-slot {
+    transition: none;
+  }
+
+  /* Der Wert bleibt sichtbar, bewegt sich aber nicht */
+  .scan-price {
+    animation-name: scan-price-fade;
+  }
+
+  @keyframes scan-price-fade {
+    0%,
+    75% {
+      opacity: 1;
+    }
+
+    100% {
+      opacity: 0;
+    }
+  }
+}

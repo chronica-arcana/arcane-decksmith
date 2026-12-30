@@ -3,7 +3,9 @@ import {
   cardMetadataChanged,
   compactSourceCards,
   mergeIntoCollection,
-  upsertCards
+  upsertCards,
+  withCopyAdded,
+  withCopyRemoved
 } from "./collectionState";
 import type { CardRecord } from "./types";
 
@@ -50,5 +52,25 @@ describe("collection state", () => {
     ]) ?? [];
     expect(compact.comment).toBeUndefined();
     expect(compact.legalities).toEqual({ commander: "legal" });
+  });
+
+  it("zählt ein gescanntes Exemplar je Ausführung hinzu und behält eigene Angaben", () => {
+    const own = card("a", "Alpha", { count: 2, finishCounts: { nonfoil: 2, foil: 0 }, comment: "Ordner 1" });
+    const next = withCopyAdded([own], card("a", "Alpha", { count: 1, foil: true, finishCounts: { nonfoil: 0, foil: 1 }, priceEur: 0.15 }), 50);
+    expect(next).toMatchObject({ count: 3, finishCounts: { nonfoil: 2, foil: 1 }, comment: "Ordner 1", priceEur: 0.15, addedAt: 1, updatedAt: 50 });
+  });
+
+  it("erkennt dieselbe Druckversion auch unter der ID einer anderen Sprache", () => {
+    const german = card("de-1", "Alpha", { oracleId: "o", set: "TST", count: 1, finishCounts: { nonfoil: 1, foil: 0 } });
+    expect(withCopyAdded([german], card("en-1", "Alpha", { oracleId: "o" }))).toMatchObject({ id: "de-1", count: 2 });
+    expect(withCopyAdded([german], card("en-2", "Alpha", { oracleId: "o", collectorNumber: "2" }))).toMatchObject({ id: "en-2", count: 1 });
+  });
+
+  it("nimmt ein Exemplar wieder heraus, aber nie mehr als vorhanden", () => {
+    const own = card("a", "Alpha", { count: 1, finishCounts: { nonfoil: 1, foil: 0 } });
+    const printing = { id: "a", set: "tst", collector_number: "1" };
+    expect(withCopyRemoved([own], printing, "nonfoil")?.count).toBe(0);
+    expect(withCopyRemoved([own], printing, "foil")).toBeNull();
+    expect(withCopyRemoved([], printing, "nonfoil")).toBeNull();
   });
 });
