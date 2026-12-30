@@ -43,6 +43,8 @@
 .topbar nav { position: relative; min-width: 0; }
 .topbar .userbox { flex: none; }
 @media (max-width: 1250px) { .topbar .userbox span { display: none; } }
+/* Handy im Querformat, kleines Tablet: Die Leiste wird enger, statt die Seite breiter als den Bildschirm zu machen */
+@media (min-width: 851px) and (max-width: 1000px) { .topbar { gap: 10px; padding-inline: 12px; } .topbar nav { gap: 0; overflow-x: auto; } .topbar .nav { padding-inline: 9px; font-size: 0.86rem; } }
 
 .binder-window { min-height: 100vh; box-sizing: border-box; padding: 18px 22px 30px; }
 

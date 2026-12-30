@@ -15,6 +15,7 @@ import {
 } from "../binder";
 import { getSetCards, getSets, type ScryfallSet } from "../scryfall";
 import type { CardRecord } from "../types";
+import { useMedia } from "../useMedia";
 import "../binder.css";
 
 /** Dauer des Umblätterns; muss zu `--turn` in binder.css passen. */
@@ -24,19 +25,6 @@ const STRIPS = 6;
 /** Kurz warten, damit schnelles Durchblättern nicht jedes Set lädt. */
 const LOAD_DELAY = 250;
 const SWIPE = 45;
-
-function useMedia(query: string): boolean {
-  const [matches, setMatches] = useState(() => typeof window.matchMedia === "function" && window.matchMedia(query).matches);
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia(query);
-    const update = () => setMatches(media.matches);
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, [query]);
-  return matches;
-}
 
 function SetSymbol({ section }: { section: BinderSection }) {
   const [broken, setBroken] = useState(false);

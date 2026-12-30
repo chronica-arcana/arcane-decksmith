@@ -710,6 +710,35 @@ describe("Wartehinweise", () => {
   });
 });
 
+describe("Handy im Hochformat", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  /** Stellt nach, dass eine Media-Query mit „portrait“ zutrifft, und liefert den Dreh ins Querformat. */
+  const upright = () => {
+    let matches = true;
+    const listeners = new Set<() => void>();
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      get matches() { return matches && query.includes("portrait"); },
+      addEventListener: (_: string, run: () => void) => listeners.add(run),
+      removeEventListener: (_: string, run: () => void) => listeners.delete(run)
+    }));
+    return () => act(() => { matches = false; listeners.forEach(run => run()); });
+  };
+
+  it("bittet darum, das Handy zu drehen, und gibt den Tisch danach frei", () => {
+    const turn = upright();
+    setup(view());
+    expect(screen.getByRole("alertdialog", { name: "Handy quer halten" })).toBeTruthy();
+    turn();
+    expect(screen.queryByRole("alertdialog", { name: "Handy quer halten" })).toBeNull();
+    expect(handArea()).toBeTruthy();
+  });
+
+  it("ohne Handy im Hochformat erscheint kein Hinweis", () => {
+    setup(view());
+    expect(screen.queryByRole("alertdialog", { name: "Handy quer halten" })).toBeNull();
+  });
+});
+
 describe("Bedienung mit dem Finger", () => {
   afterEach(() => {
     vi.useRealTimers();
