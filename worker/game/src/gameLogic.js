@@ -19,7 +19,7 @@ import { deriveDef, maskDef } from "./shapes.js";
 import { DUNGEONS } from "./dungeons.js";
 import { allRules, buildFaces, enteredFace, enterFace, faceDef, otherFaces, sweepFaces, syncDay, turnDay } from "./faces.js";
 import { factHolds } from "./conditions.js";
-import { flipWon, lifeAfterDamage, noteTokens, replaceCounters, replaceDamage, replaceDeath, replaceDraw, replaceGain, replaceLoss, replaceMill, settleTokens, sweepGraveyards } from "./replaceEffects.js";
+import { flipWon, lifeAfterDamage, noteTokens, replaceCounters, replaceDamage, replaceDeath, replaceDraw, replaceGain, replaceLoss, replaceMill, entryBarred, skimDraws, tokenTwice, settleTokens, sweepGraveyards } from "./replaceEffects.js";
 import { endCopies, resolvePermanentCopy } from "./copyEffects.js";
 import { endLeases, sweepLeases } from "./controlEffects.js";
 import { mechAmount, mechHolds, forageWith, mechanicStep, partnerOf, pickEvidence, enterRoom, raiseSpeed, ringBearer, runMechanic, stagedDef, startEngines, takeInitiative } from "./mechanics.js";
@@ -594,7 +594,7 @@ const ruleAgainst = (game, userId, key) => game.seats.some(seat => game.players[
 
 function drawCards(game, userId, count) {
   const player = game.players[userId];
-  if (count > 0) count = replaceDraw(game, userId, count, MECH);
+  if (count > 0) count = replaceDraw(game, userId, skimDraws(game, userId, count, MECH), MECH);
   let drawn = 0;
   for (let i = 0; i < count; i += 1) {
     if (game.phase === "playing" && player.drawTurn === game.turn?.number && player.drawsThisTurn >= 1 && ruleAgainst(game, userId, "drawLimit")) break; // „can't draw more than one card each turn“
@@ -757,6 +757,7 @@ function isSick(game, card) {
 }
 
 function resetCardState(card) {
+  delete card.leash;
   card.tapped = false;
   card.faceDown = false;
   card.counters = {};
@@ -868,6 +869,14 @@ function refuseEntry(game, card) {
 }
 
 function enterBattlefield(game, card, paid = false) {
+  if (game.phase === "playing" && entryBarred(game, card, MECH)) {
+    const holder = game.players[card.owner];
+    holder.battlefield.splice(holder.battlefield.indexOf(card.id), 1);
+    addLog(game, `${nameOf(game, card.id)} geht ins Exil, statt ins Spiel zu kommen.`);
+    resetCardState(card);
+    game.players[card.origOwner ?? card.owner].exile.push(card.id);
+    return;
+  }
   const price = !paid && game.phase === "playing" ? defOf(game, card).rules?.entryPrice : null;
   if (price) {
     if (entryPriceOptions(game, card, price).length < price.n) return refuseEntry(game, card);
@@ -1506,6 +1515,16 @@ function noteSacrifice(game, card) {
 /** „Whenever you discard (or cycle) a card“: ein Auslöser je abgeworfener Karte. */
 function fireDiscards(game, ids, by = null) {
   if (game.phase !== "playing") return;
+  // Wilt-Leaf Liege: Ein Gegner lässt dich die Karte abwerfen – sie kommt stattdessen ins Spiel
+  for (const id of ids) {
+    const card = game.cards[id];
+    const owner = card ? game.players[card.owner] : null;
+    if (!by || !owner || by === card.owner || !owner.graveyard.includes(id) || !(defOf(game, card).rules?.replace ?? []).some(rule => rule.on === "discardSelf")) continue;
+    owner.graveyard.splice(owner.graveyard.indexOf(id), 1);
+    owner.battlefield.push(id);
+    addLog(game, `${nameOf(game, id)} kommt ins Spiel, statt abgeworfen zu werden.`);
+    enterBattlefield(game, card);
+  }
   // Madness: die abgeworfene Karte geht ins Exil; ihr Besitzer darf sie für die Madness-Kosten wirken
   for (const id of ids) {
     const card = game.cards[id];
@@ -3573,6 +3592,7 @@ function tokenExtras(game, userId) {
   if (game.phase !== "playing") return 0;
   let factor = 1;
   for (const id of game.players[userId]?.battlefield ?? []) if (defOf(game, game.cards[id]).rules?.tokenDouble) factor *= 2;
+  factor *= tokenTwice(game, MECH);
   return Math.min(factor, 8) - 1;
 }
 
@@ -3849,8 +3869,8 @@ function inflictDamage(game, source, targetId, amount, { combat = false } = {}) 
   amount = damageAmount(game, source, amount, targetId, combat);
   const changed = replaceDamage(game, source, amount, targetId, combat, MECH);
   if (changed.counters) {
-    addLog(game, `${nameOf(game, targetId)} erhält ${amount} +1/+1-Marker statt Schaden.`);
-    placeCounters(game, game.cards[targetId], { "+1/+1": amount });
+    addLog(game, `${nameOf(game, targetId)} erhält ${changed.amount} ${changed.counters}-Marker statt Schaden.`);
+    placeCounters(game, game.cards[targetId], { [changed.counters]: changed.amount });
     return 0;
   }
   amount = changed.amount;
@@ -4017,7 +4037,7 @@ function destroyCard(game, card) {
 }
 
 function leaveTo(game, card, zone) {
-  if (zone === "graveyard" && defOf(game, card).rules?.exileInstead) zone = "exile";
+  if ((zone === "graveyard" && defOf(game, card).rules?.exileInstead) || (card.leash && onBattlefield(game, card.id))) zone = "exile";
   if (zone === "exile" || zone === "graveyard") noteEarthbent(game, card);
   if (onBattlefield(game, card.id)) {
     releaseExiled(game, card);
@@ -4805,6 +4825,7 @@ const FACT_TOOLS = {
 };
 /** Werkzeuge für mechanics.js. */
 const MECH = {
+  drawCards: (...args) => drawCards(...args), lastCards: ctx => lastCards(ctx),
   gameUses: (...args) => gameUses(...args), enteredThisTurn: (...args) => enteredThisTurn(...args),
   copyDef: (...args) => copyDef(...args), plainDef: (...args) => plainDef(...args), createCopyToken: (...args) => createCopyToken(...args), enterBattlefield: (...args) => enterBattlefield(...args),
   joinAttack: (...args) => joinAttack(...args), copyOnStack: (...args) => copyOnStack(...args),
@@ -5335,7 +5356,14 @@ function runEffect(game, rawEffect, ctx, rest) {
         if (foes.length > 0) dealDamage(game, source, foes[Math.floor(Math.random() * foes.length)], effect.n);
         return false;
       }
-      if (to.k === "target") dealDamage(game, source, ctx.targets[to.t], effect.n);
+      if (to.k === "target" && effect.excess && game.cards[ctx.targets[to.t]] && defOf(game, game.cards[ctx.targets[to.t]]).types.creature) {
+        // „Excess damage is dealt to that creature's controller instead“
+        const card = game.cards[ctx.targets[to.t]];
+        const need = Math.min(effect.n, source && hasKeyword(game, source, "deathtouch") ? 1 : Math.max(0, toughnessOf(game, card) - (card.damage ?? 0)));
+        const { owner } = card;
+        dealDamage(game, source, card.id, need);
+        if (effect.n > need) dealDamage(game, source, owner, effect.n - need);
+      } else if (to.k === "target") dealDamage(game, source, ctx.targets[to.t], effect.n);
       else if (to.k === "you") dealDamage(game, source, ctx.controller, effect.n);
       else if (to.k === "eachOpp") for (const id of alive(game).filter(p => p !== ctx.controller)) dealDamage(game, source, id, effect.n);
       else if (to.k === "each") for (const id of alive(game)) dealDamage(game, source, id, effect.n);

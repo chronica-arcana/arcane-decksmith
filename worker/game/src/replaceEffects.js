@@ -37,9 +37,10 @@ export function replaceDamage(game, source, amount, targetId, combat, k) {
     if (to.player && victim) continue;
     if ((to.opp && victimOwner === owner) || (to.mine && victimOwner !== owner)) continue;
     if (to.self && targetId !== card?.id) continue;
+    if (to.host && (!victim || targetId !== card?.attachedTo)) continue;
     if (to.hostPlayer && card?.attachedTo !== (to.all ? victimOwner : targetId)) continue;
     if (to.spec && !(victim && k.fits(game, victim.id, to.spec, owner, card))) continue;
-    if (rule.become === "counters") counters = true;
+    if (rule.become) counters = rule.become === "minus" ? "-1/-1" : "+1/+1";
     else amount = amount * rule.mult + (rule.plus ?? (rule.plusQ ? Math.max(0, k.evalQuantity(game, { controller: owner, source: card?.id ?? null, targets: [] }, rule.plusQ)) : 0));
   }
   return { amount, counters };
@@ -56,6 +57,7 @@ export function lifeAfterDamage(game, userId, amount, k) {
 /** Eine Karte würde vom Schlachtfeld in den Friedhof gehen: `null` oder { to, … }. */
 export function replaceDeath(game, card, k) {
   if (!k.onBattlefield(game, card.id)) return null;
+  if (card.leash) return { to: "exile" };
   for (const { rule, owner, card: source } of rulesOn(game, "die", k)) {
     if (rule.self ? source?.id !== card.id : (rule.another && source?.id === card.id) || !k.fits(game, card.id, rule.spec, owner, source)) continue;
     if (rule.hitBySelf && !(card.hitSources?.turn === game.turn.number && card.hitSources.ids.includes(source?.id))) continue;
@@ -108,6 +110,36 @@ export function replaceDraw(game, userId, count, k) {
   for (const { rule, owner } of rulesOn(game, "draw", k)) if (sideOk(rule.who, owner, userId)) n = rule.n ? n * rule.n : n + (rule.plus ?? 0);
   return Math.min(n, 60);
 }
+
+/** Notion Thief, Hullbreacher, Alms Collector: Ein Gegner zieht weniger, dafür bekommt ein anderer etwas. */
+export function skimDraws(game, userId, count, k) {
+  if (count < 1 || game.skimming || game.phase !== "playing") return count;
+  game.skimming = true; // jeder Zug wird nur einmal ersetzt
+  try {
+    const thief = rulesOn(game, "skim", k).find(({ owner }) => owner !== userId);
+    if (thief) {
+      const kept = game.turn.active === userId && game.turn.drawStepFirst === true ? 1 : 0;
+      const taken = count - kept;
+      if (taken > 0) k.addLog(game, `${game.players[userId].name} zieht ${taken} Karte${taken === 1 ? "" : "n"} nicht (${thief.card ? k.nameOf(game, thief.card.id) : "Ersatzeffekt"}).`);
+      for (let i = 0; i < taken; i += 1) {
+        if (thief.rule.draw) k.drawCards(game, thief.owner, 1);
+        else k.runEffects(game, thief.rule.effects, { controller: thief.owner, source: thief.card?.id, sourceName: thief.card ? k.nameOf(game, thief.card.id) : "Effekt", targets: [] });
+      }
+      return kept;
+    }
+    const share = count >= 2 ? rulesOn(game, "shareDraw", k).find(({ owner }) => owner !== userId) : null;
+    if (!share) return count;
+    k.drawCards(game, share.owner, 1);
+    return 1;
+  } finally {
+    delete game.skimming;
+  }
+}
+
+/** Containment Priest: Eine nicht gewirkte Kreatur geht ins Exil, ohne ins Spiel zu kommen. */
+export const entryBarred = (game, card, k) => !card.token && !card.castZone && Boolean(k.defOf(game, card).types.creature) && rulesOn(game, "enter", k).some(({ card: source }) => source?.id !== card.id);
+/** Primal Vigor: Verdoppler für alle Spieler. */
+export const tokenTwice = (game, k) => 2 ** rulesOn(game, "tokenTwice", k).length;
 
 /** Lebensgewinn der Gegner: `null` (unverändert), 0 (keiner) oder negativ (Verlust). */
 export function replaceGain(game, userId, n, k) {
@@ -176,6 +208,7 @@ export function replaceHolds(game, ctx, cond, k) {
   const source = game.cards[ctx.source];
   switch (cond.kind) {
     case "altPaid": return (ctx.castInfo?.alt ?? source?.castAlt) === cond.what;
+    case "playedLand": return game.turn.active === ctx.controller && (game.turn.landsPlayed ?? 0) > 0;
     case "castFromGrave": return Boolean(ctx.castInfo ? ctx.castInfo.fromGy : source?.castZone === "graveyard");
     case "targetPoison": {
       const id = (ctx.targets ?? []).find(Boolean);
@@ -200,6 +233,10 @@ export function replaceHolds(game, ctx, cond, k) {
 }
 
 export function runReplace(game, effect, ctx, k) {
+  if (effect.type === "leash") {
+    for (const id of k.lastCards(ctx)) if (game.cards[id] && k.onBattlefield(game, id)) game.cards[id].leash = true;
+    return false;
+  }
   if (effect.type !== "turnReplace") return undefined;
   game.turnReplace = [...(game.turnReplace ?? []).filter(item => item.turn === game.turn.number), { rule: effect.rule, owner: ctx.controller, source: ctx.source ?? null, turn: game.turn.number }];
   k.addLog(game, `${ctx.sourceName ?? "Effekt"}: Ein Ersatzeffekt gilt bis zum Zugende.`);

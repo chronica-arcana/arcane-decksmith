@@ -48,6 +48,7 @@ const VICTIMS = [
   [/^(?:you|you or a permanent you control)$/, { mine: true }],
   [/^enchanted player$/, { hostPlayer: true }],
   [/^enchanted player or a permanent enchanted player controls$/, { hostPlayer: true, all: true }],
+  [/^(?:equipped|enchanted) creature$/, { host: true }],
   [/^~$/, { self: true }]
 ];
 function victimOf(phrase, h) {
@@ -79,7 +80,7 @@ export function readReplacement(raw, h) {
   const done = rule => ({ rule, turn });
 
   // Schaden vervielfachen oder erhöhen
-  if ((m = s.match(/^if (.+?) would deal (combat |noncombat )?damage(?: to (.+?))?, (?:instead )?it deals (?:(double|triple|twice|three times) that(?: much)? damage|that much damage plus (\d+|an amount of damage equal to .+?|x, where x is .+?))(?: to that [a-z ]+?)?(?: instead)?$/))) {
+  if ((m = s.match(/^if (.+?) would deal (combat |noncombat )?damage(?: to (.+?))?, (?:instead )?it deals (?:(double|triple|twice|three times) that(?: much)? damage|that much damage plus (\d+|an amount of damage equal to .+?|x, where x is .+?))(?: to (?:that|equipped|enchanted) [a-z ]+?)?(?: instead)?$/))) {
     const from = damageSource(m[1], h);
     const to = victimOf(m[3], h);
     if (!from || !to || !/instead/.test(s)) return null;
@@ -94,13 +95,17 @@ export function readReplacement(raw, h) {
     return done(rule);
   }
   if ((m = s.match(/^if damage would be dealt to ~, put that many \+1\/\+1 counters on it instead$/))) return done({ on: "damage", from: {}, to: { self: true }, become: "counters" });
+  if ((m = s.match(/^if (.+?) would deal (combat |noncombat )?damage to (.+?), put that many -1\/-1 counters on that creature instead$/))) {
+    const [from, to] = [damageSource(m[1], h), victimOf(m[3], h)];
+    return from && to?.spec ? done({ on: "damage", from, to, ...(m[2] ? { combat: m[2] === "combat " } : {}), become: "minus" }) : null;
+  }
   if ((m = s.match(/^(?:if (.+?), )?damage that would reduce your life total to less than 1 reduces it to 1 instead$/))) {
     const cond = m[1] ? h.condition(m[1]) : null;
     return m[1] && !cond ? null : done({ on: "lifeFloor", ...(cond ? { cond } : {}) });
   }
 
   // Sterben und Friedhof
-  if ((m = s.match(/^if (~|an? .+?|another .+?) would (?:die|be put into a graveyard from the battlefield), (?:exile it instead|instead exile it)(?:(?:\. when you do, | and )(.+))?$/))) {
+  if ((m = s.match(/^if (~|an? .+?|another .+?) would (?:die|be put into a graveyard from the battlefield), (?:exile it instead|instead exile (?:it|that card))(?:(?:\. when you do, | and )(.+))?$/))) {
     const rule = { on: "die", to: "exile" };
     if (m[1] === "~") rule.self = true;
     else {
@@ -125,6 +130,11 @@ export function readReplacement(raw, h) {
 
   // Ziehen, Leben, Millen
   if ((m = s.match(/^if (you|an opponent|a player) would draw a card, (?:that player |they |you )?draws? (two|three|four) cards instead$/))) return done({ on: "draw", who: WHO[m[1]], n: num(m[2]) });
+  if ((m = s.match(/^if an opponent would draw a card except the first one they draw in each of their draw steps, (?:instead )?(?:(that player skips that draw and you draw a card)|you create a treasure token)(?: instead)?$/)) && /instead/.test(s)) return done({ on: "skim", ...(m[1] ? { draw: 1 } : { effects: h.parseEffectText("Create a Treasure token").effects }) });
+  if (/^if an opponent would draw two or more cards, instead you and that player each draw a card$/.test(s)) return done({ on: "shareDraw" });
+  if (/^if a nontoken creature would enter and it wasn't cast, exile it instead$/.test(s)) return done({ on: "enter" });
+  if (/^if one or more tokens would be created, twice that many of those tokens are created instead$/.test(s)) return done({ on: "tokenTwice" });
+  if (/^if a spell or ability an opponent controls causes you to discard ~, put it onto the battlefield instead of putting it into your graveyard$/.test(s)) return done({ on: "discardSelf", self: true });
   if ((m = s.match(/^(?:as long as (.+?), )?if you would draw one or more cards, you draw that many cards plus one instead$/))) {
     const cond = m[1] ? h.condition(m[1]) : null;
     return m[1] && !cond ? null : done({ on: "draw", who: "you", plus: 1, ...(cond ? { cond } : {}) });
@@ -147,10 +157,10 @@ export function readReplacement(raw, h) {
   }
 
   // Zusätzliche Spielsteine
-  if ((m = s.match(/^if (?:one or more (creature |artifact )?tokens would be created under your control, those tokens plus (.+?) are created instead|you would create one or more (creature |artifact )?tokens, instead create those tokens plus (.+))$/))) {
+  if ((m = s.match(/^if (?:one or more (creature |artifact )?tokens would be created under your control, those tokens plus (.+?) are created instead|you would create one or more (creature |artifact |treasure |food |clue |blood )?tokens, instead create those tokens plus (.+))$/))) {
     const plus = tokenOf((m[2] ?? m[4]).replace(/^that many /, "a "), h);
     const what = (m[1] ?? m[3] ?? "").trim();
-    return plus && !/^that many/.test(m[2] ?? m[4]) ? done({ on: "token", ...(what ? { what } : {}), effects: plus }) : null;
+    return plus && !/^that many/.test(m[2] ?? m[4]) ? done({ on: "token", ...(/^(?:creature|artifact)$/.test(what) ? { what } : what ? { name: what } : {}), effects: plus }) : null;
   }
   if ((m = s.match(new RegExp(`^if you would create an? (${NAMED}) token, instead create an? \\1 token and (an? .+ token)$`)))) {
     const plus = tokenOf(m[2], h);
@@ -199,6 +209,8 @@ export function replaceLine(line, result, h) {
 }
 
 export function replaceSentence(raw, specs, h) {
+  if (/^excess damage is dealt to that creature's controller instead\.?$/i.test(raw.trim())) return [{ type: "excess" }];
+  if (/^if (?:it|that creature|that card) would leave the battlefield, exile it instead of putting it anywhere else\.?$/i.test(raw.trim())) return [{ type: "leash" }];
   if (!/\binstead\b/i.test(raw)) return null;
   const read = readReplacement(raw, h);
   return read?.turn && !read.rule.self && !read.rule.from?.self ? [{ type: "turnReplace", rule: read.rule }] : null;
@@ -218,8 +230,14 @@ export function amendLast(text, last) {
     const { unlessPay: _u, unlessQ: _q, unlessPer: _p, unlessBase: _b, ...rest } = last.find(effect => effect.type === "counterSpell") ?? {};
     return rest.type && last.length === 1 ? [{ ...rest, ...(m[1] ? { unlessPay: m[1].toUpperCase() } : {}) }] : null;
   }
-  if ((m = s.match(/^that player mills (\w+) cards$/)) && last.length === 1 && last[0].type === "mill" && num(m[1])) return [{ ...last[0], n: num(m[1]) }];
+  if ((m = s.match(/^(?:that player|each of those players) mills (\w+) cards$/)) && last.length === 1 && last[0].type === "mill" && num(m[1])) return [{ ...last[0], n: num(m[1]) }];
   if ((m = s.match(/^exile the top (\w+) cards$/)) && last.length === 1 && last[0].type === "impulse" && num(m[1])) return [{ ...last[0], n: num(m[1]) }];
+  if (last.length !== 1) return null;
+  const [only] = last;
+  if ((m = s.match(/^(?:exile|look at) the top (\w+) cards(?: of your library)?$/)) && ["exileTop", "lookTop"].includes(only.type) && num(m[1])) return [{ ...only, n: num(m[1]) }];
+  if (/^copy that spell twice$/.test(s) && ["copySpell", "copyStack"].includes(only.type)) return [{ ...only, n: 2 }];
+  if (/^create x of those tokens$/.test(s) && ["token", "copyOf"].includes(only.type)) return [{ ...only, n: "X" }];
+  if ((m = s.match(/^(?:you may )?(?:put|return) (?:that|the) (?:nonland |creature |permanent )*card (?:on)?to the battlefield( tapped)?$/)) && only.to === "hand" && ["reanimate", "search"].includes(only.type)) return [{ ...only, to: "battlefield", ...(m[1] ? { tapped: true } : {}) }];
   return null;
 }
 
@@ -230,6 +248,7 @@ export function replaceCondition(t, h) {
   if ((m = t.match(/^(?:~'s|its|her|his) (madness|sneak|spectacle|freerunning|emerge|mayhem|surge|prowl|dash|blitz|warp|overload|evoke) cost was paid(?: this turn)?$/))) return { kind: "altPaid", what: m[1] };
   if (/^(?:~|it) was cast from a graveyard$/.test(t)) return { kind: "castFromGrave" };
   if (/^(?:~|it) (?:wasn't cast from your hand|was cast from anywhere other than your hand)$/.test(t)) return { kind: "not", cond: { kind: "castFromHand" } };
+  if (t === "you played a land this turn") return { kind: "playedLand" };
   if (t === "~ was foretold") return { kind: "altPaid", what: "foretell" };
   if ((m = t.match(/^its controller has (three) or more poison counters$/))) return { kind: "targetPoison", n: 3 };
   if ((m = t.match(/^you control an? ([a-z]+) planeswalker$/)) && h.isSubtype(m[1])) return { kind: "controls", n: 1, spec: { kind: "planeswalker", subtypes: [m[1]] }, other: false };
@@ -255,4 +274,4 @@ export function replaceCondition(t, h) {
 }
 
 const DE = { damage: "Schaden wird erhöht", die: "Kreaturen gehen ins Exil, statt zu sterben", graveyard: "Karten gehen ins Exil statt in den Friedhof", draw: "Es werden mehr Karten gezogen", gain: "Lebensgewinn wird ersetzt", lose: "Lebensverlust wird verdoppelt", counter: "Es werden mehr Marker gelegt", token: "Zusätzliche Spielsteine", mill: "Es wird mehr gemillt" };
-export const describeReplace = effect => (effect.type === "turnReplace" ? `${DE[effect.rule.on] ?? "Ersatzeffekt"} (bis zum Zugende).` : null);
+export const describeReplace = effect => (effect.type === "leash" ? "Würde sie das Schlachtfeld verlassen, geht sie ins Exil." : effect.type === "excess" ? "Überschüssiger Schaden trifft den Beherrscher." : effect.type === "turnReplace" ? `${DE[effect.rule.on] ?? "Ersatzeffekt"} (bis zum Zugende).` : null);

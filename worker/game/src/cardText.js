@@ -2113,7 +2113,7 @@ function parseAttachClauses(text) {
   return out;
 }
 
-const COUNT_WORD = { a: 1, an: 1, one: 1, two: 2, three: 3 };
+const COUNT_WORD = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 
 /** Kosten einer aktivierten Fähigkeit; `null`, wenn etwas nicht unterstützt wird. */
 function parseAbilityCost(text) {
@@ -2136,9 +2136,9 @@ function parseAbilityCost(text) {
       cost.extra = [...(cost.extra ?? []), { kind: "removeCounter", counter: "any", n: 1 }];
     } else if ((m = part.match(/^Remove an? ([a-z0-9+/-]+) counter from ~$/i))) {
       cost.extra = [...(cost.extra ?? []), { kind: "removeCounter", counter: m[1].toLowerCase(), n: 1 }];
-    } else if ((m = part.match(/^Tap (an|one|two|three) untapped (creature|artifact|land|permanent)s? you control$/i))) {
+    } else if ((m = part.match(/^Tap (an|one|two|three|four|five|six|seven) untapped (creature|artifact|land|permanent)s? you control$/i))) {
       cost.extra = [...(cost.extra ?? []), { kind: "tap", what: m[2].toLowerCase(), n: COUNT_WORD[m[1].toLowerCase()] ?? 1 }];
-    } else if ((m = part.match(/^Tap (an|one|two|three) untapped (.+?) you control$/i)) && groupSpec(m[2].toLowerCase())) {
+    } else if ((m = part.match(/^Tap (an|one|two|three|four|five|six|seven) untapped (.+?) you control$/i)) && groupSpec(m[2].toLowerCase())) {
       const spec = groupSpec(m[2].toLowerCase());
       cost.extra = [...(cost.extra ?? []), { kind: "tap", what: "permanent", spec, n: COUNT_WORD[m[1].toLowerCase()] ?? 1 }];
     } else if ((m = part.match(/^Sacrifice (a|an|another|one|two|three) (creature|artifact|land|enchantment|permanent|nonland permanent|[A-Za-z]+)s?$/i))) {
@@ -2634,6 +2634,12 @@ function parseEffectText(text) {
       effects[effects.length - 1] = { ...lastSentence[0], rule: { ...lastSentence[0].rule, back: true } };
       continue;
     }
+    if (whole?.length === 1 && whole[0].type === "excess") {
+      const hit = effects.at(-1);
+      if (hit?.type === "damage" && hit.to?.k === "target") effects[effects.length - 1] = { ...hit, excess: true };
+      else unparsed.push(sentence);
+      continue;
+    }
     if (whole) {
       effects.push(...whole);
       lastSentence = whole;
@@ -3082,7 +3088,7 @@ function checkOverload(parsed) {
 }
 
 export function parseCardText({ name, typeLine, oracleText }) {
-  const versions = [stagedCard, backupCard, curseCard, cardVersions].reduce((found, read) => found ?? read({ name, typeLine, oracleText }, parseCardText), null);
+  const versions = [stagedCard, backupCard, curseCard, cardVersions].reduce((found, read) => found ?? read({ name, typeLine, oracleText }, parseCardText, COMMON_HELPERS), null);
   if (versions) return versions;
   const types = typesOf(typeLine);
   // „Power-up — {6}{G}: …“: nur einmal aktivierbar, und günstiger im Zug des Eintritts (steht nur im Erinnerungstext)
@@ -3386,6 +3392,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
       const flash = line.match(/^flashback (\{[^}]+\}(?:\{[^}]+\})*)$/i);
       if (flash) result.flashback = flash[1];
       if (/^(kicker|flashback|buyback|cycling|entwine|escape|replicate|overload|convoke|affinity|storm|cascade)\b/i.test(line)) result.notes.push(line);
+      else if (/^if ~ would be put into a graveyard from anywhere/i.test(line) && replaceLine(line, result, COMMON_HELPERS)) continue; // Nexus of Fate
       else if (/^ascend\.?$/i.test(line)) result.ascendNow = true; // gilt beim Verrechnen
       else body.push(line);
     }

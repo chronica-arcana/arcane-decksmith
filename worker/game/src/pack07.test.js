@@ -401,4 +401,58 @@ describe("Ersatzeffekte", () => {
     expect(kit.me.blessing).toBe(true);
     expect(kit.me.hand.length).toBe(before + 3);
   });
+  it("Notion Thief stiehlt Karten außer der ersten im Ziehsegment; Alms Collector teilt", () => {
+    const kit = setup([spell("Gift", "Target player draws three cards."), rule("Thief", "If an opponent would draw a card except the first one they draw in each of their draw steps, instead that player skips that draw and you draw a card.")]);
+    const start = kit.foe.hand.length;
+    kit.put("u0", "Thief");
+    cast(kit, "Gift", { targets: ["u1"] });
+    expect([kit.me.hand.length, kit.foe.hand.length]).toEqual([3, start]);
+    nextTurn(kit);
+    kit.until(game => game.turn.active === "u1" && game.turn.phase === "main1");
+    expect([kit.me.hand.length, kit.foe.hand.length]).toEqual([3, start + 1]);
+    const both = setup([spell("Gift", "Target player draws three cards."), rule("Alms", "If an opponent would draw two or more cards, instead you and that player each draw a card.")]);
+    both.put("u0", "Alms");
+    cast(both, "Gift", { targets: ["u1"] });
+    expect([both.me.hand.length, both.foe.hand.length]).toEqual([1, 1]);
+  });
+  it("nicht gewirkte Kreaturen ins Exil; gewirkte und Spielsteine nicht; Marker statt Schaden; überschüssiger Schaden", () => {
+    const kit = setup([BEAR, BOLTLAND, rule("Priest", "If a nontoken creature would enter and it wasn't cast, exile it instead."), rule("Soul", "If a source you control would deal noncombat damage to a creature an opponent controls, put that many -1/-1 counters on that creature instead."),
+      spell("Raise", "Return target creature card from your graveyard to the battlefield."), spell("March", "Create a 1/1 white Soldier creature token."), spell("Stomp", "Stomp deals 5 damage to target creature. Excess damage is dealt to that creature's controller instead.")]);
+    const victim = kit.put("u1", "Bear");
+    cast(kit, "Stomp", { targets: [victim] });
+    expect([kit.foe.graveyard.includes(victim), kit.foe.life]).toEqual([true, 17]);
+    kit.put("u0", "Priest");
+    const dead = kit.put("u0", "Bear", "graveyard");
+    cast(kit, "Raise", { targets: [dead] });
+    expect(kit.me.exile).toContain(dead);
+    const cast2 = kit.put("u0", "Bear", "hand");
+    kit.cast(cast2);
+    cast(kit, "March");
+    expect(kit.me.battlefield).toContain(cast2);
+    expect(tokens(kit)).toHaveLength(1);
+    kit.put("u0", "Soul");
+    const target = kit.put("u1", "Bear");
+    activate(kit, kit.put("u0", "Forge"), { targets: [target] });
+    expect(kit.card(target).counters["-1/-1"]).toBe(1);
+  });
+  it("„would leave the battlefield, exile it“, Doppler für alle, Fluch, bedingte Rückkehr", () => {
+    const kit = setup([BEAR, BOLTLAND, spell("Whip", "Return target creature card from your graveyard to the battlefield. If it would leave the battlefield, exile it instead of putting it anywhere else."), spell("Boom", "Destroy target creature."), spell("March", "Create a 1/1 white Soldier creature token."),
+      rule("Vigor", "If one or more tokens would be created, twice that many of those tokens are created instead."), spell("Recall", "Return target creature card from your graveyard to your hand. If you control an artifact, return that card to the battlefield instead."), rule("Hex", "Enchant player\nIf a source would deal damage to enchanted player, it deals double that damage to that player instead.", "Enchantment — Aura Curse")]);
+    const bear = kit.put("u0", "Bear", "graveyard");
+    cast(kit, "Whip", { targets: [bear] });
+    cast(kit, "Boom", { targets: [bear] });
+    expect(kit.me.exile).toContain(bear);
+    kit.put("u1", "Vigor");
+    cast(kit, "March");
+    expect(tokens(kit)).toHaveLength(2);
+    const [one, two] = [kit.put("u0", "Bear", "graveyard"), kit.put("u0", "Bear", "graveyard")];
+    cast(kit, "Recall", { targets: [one] });
+    expect(kit.me.hand).toContain(one);
+    const forge = kit.put("u0", "Forge");
+    cast(kit, "Recall", { targets: [two] });
+    expect(kit.me.battlefield).toContain(two);
+    cast(kit, "Hex", { targets: ["u1"] });
+    activate(kit, forge, { targets: ["u1"] });
+    expect(kit.foe.life).toBe(18);
+  });
 });

@@ -1,3 +1,4 @@
+import { readReplacement } from "./replaceText.js";
 /**
  * Kartenpaket 5: Schlüsselwörter, die eine Karte auf besonderem Weg ins Spiel bringen – andere Kosten, andere Zone,
  * anderes Zeitfenster, anderer Zaubertext oder eine verdeckte Seite.
@@ -303,7 +304,7 @@ const patchCurse = trigger => {
   return next;
 };
 /** „Enchant player“: Zeilen über den verzauberten Spieler werden wie Zeilen über einen Gegner gelesen und danach auf ihn eingeschränkt. */
-export function curseCard({ name, typeLine, oracleText }, parse) {
+export function curseCard({ name, typeLine, oracleText }, parse, h) {
   if (!/\bAura\b/.test(typeLine ?? "")) return null;
   const lines = String(oracleText ?? "").replace(/ ?\([^()]*\)/g, "").split("\n").map(line => line.trim()).filter(Boolean);
   const at = lines.findIndex(line => /^Enchant (?:player|opponent)$/i.test(line));
@@ -322,6 +323,11 @@ export function curseCard({ name, typeLine, oracleText }, parse) {
       .replace(/^Creatures attacking enchanted (?:player|opponent)/i, "Creatures attacking your opponents")
       .replace(/\benchanted (?:player|opponent)\b/gi, "an opponent");
     const sub = parse({ name, typeLine: "Enchantment", oracleText: text });
+    const direct = /enchanted player/i.test(line) && /\binstead\b/i.test(line) ? readReplacement(line, h) : null;
+    if (direct && !direct.turn) {
+      result.replace = [...(result.replace ?? []), direct.rule]; // Curse of Bloodletting
+      continue;
+    }
     const other = Object.keys(sub).filter(key => !["triggers", "statics", "notes", "watches", "spell", "activated"].includes(key) && sub[key] && !(Array.isArray(sub[key]) && sub[key].length === 0));
     const open = sub.notes.length + sub.triggers.reduce((sum, item) => sum + item.unparsed.length, 0) + sub.activated.length + other.length > 0 || sub.triggers.length + sub.statics.length === 0 || sub.triggers.some(item => item.event === "state");
     const plain = sub.statics.every(rule => rule.scope === "opp");
