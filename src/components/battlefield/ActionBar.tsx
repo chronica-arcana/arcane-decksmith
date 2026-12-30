@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { imageFor } from "./scryfallAssets";
+import { usesTouch } from "./touchInput";
 import type { GameAction, GameCard, GamePlayer, GameStep, GameView } from "../../gameClient";
 
 
@@ -33,6 +34,7 @@ export type ActionBarProps = {
   onLeave: () => void;
   /** Große Vorschau einer Karte (z. B. der Karte im manuellen Fenster). */
   onHoverCard?: (card: GameCard | null) => void;
+  onInspect?: (card: GameCard) => void;
 };
 
 const TARGET_LABELS: Record<string, string> = {
@@ -111,6 +113,7 @@ export default function ActionBar(props: ActionBarProps) {
             alt={manual.source}
             onMouseEnter={() => card && props.onHoverCard?.(card)}
             onMouseLeave={() => props.onHoverCard?.(null)}
+            onClick={() => card && usesTouch() && props.onInspect?.(card)}
           />
         ) : null}
         <details className="manual-text" open={!image}>
@@ -137,7 +140,7 @@ export default function ActionBar(props: ActionBarProps) {
             )}
           </span>
         ) : (
-          <span className="muted">Rechtsklick auf Karten, Bibliothek oder ⋯-Menü.</span>
+          <span className="muted">Rechtsklick oder langes Drücken auf Karten, Bibliothek oder ⋯-Menü.</span>
         )}
         <button type="button" className="primary" onClick={() => act({ type: "manualDone" })}>Fertig</button>
       </div>

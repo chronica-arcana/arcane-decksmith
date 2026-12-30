@@ -31,7 +31,7 @@ export type BattlefieldApi = {
   dropOnTable: (card: GameCard) => void;
   markOf: (card: GameCard) => Mark;
   openZone: (owner: string, zone: GameZone) => void;
-  libraryMenu: (event: MouseEvent) => void;
+  libraryMenu: (x: number, y: number) => void;
   /** Ein Kartentext hat eine manuelle Umsetzung ausgelöst, und du darfst gerade von Hand eingreifen. */
   manualMine: boolean;
   /** Was im manuellen Fenster erlaubt ist (abgeleitet aus dem Kartentext). */

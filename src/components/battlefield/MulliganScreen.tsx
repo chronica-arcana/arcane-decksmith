@@ -1,18 +1,21 @@
 import { useState } from "react";
 import type { GameAction, GameCard, GamePlayer, GameView } from "../../gameClient";
 import CardView from "./CardView";
+import { usesTouch } from "./touchInput";
 
 /** Starthand: alle Karten in Bildschirmbreite, beim Darüberfahren groß; Behalten oder Mulligan (London-Regel). */
 export default function MulliganScreen({
   game,
   me,
   act,
-  onHover
+  onHover,
+  onInspect
 }: {
   game: GameView;
   me: GamePlayer;
   act: (action: GameAction) => void;
   onHover: (card: GameCard | null) => void;
+  onInspect: (card: GameCard) => void;
 }) {
   const [bottomPick, setBottomPick] = useState<string[]>([]);
   const bottomNeeded = Math.max(0, me.mulligans - (game.format === "commander" ? 1 : 0));
@@ -37,8 +40,9 @@ export default function MulliganScreen({
                   size="fill"
                   marked={bottomPick.includes(card.id) ? "pick" : null}
                   onHover={onHover}
+                  onMenu={onInspect}
                   onSelect={c =>
-                    bottomNeeded > 0 &&
+                    bottomNeeded === 0 ? usesTouch() && onInspect(c) :
                     setBottomPick(current => (current.includes(c.id) ? current.filter(id => id !== c.id) : [...current, c.id]))
                   }
                 />

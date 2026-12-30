@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import type { CSSProperties, DragEvent, MouseEvent, PointerEvent } from "react";
+import { useEffect, useState } from "react";
+import type { CSSProperties, DragEvent, MouseEvent } from "react";
 import type { GameCard } from "../../gameClient";
 import cardBack from "../../assets/game/cardback.webp";
 import cardBack90 from "../../assets/game/cardback-90.webp";
@@ -8,6 +8,7 @@ import cardBack180 from "../../assets/game/cardback-180.webp";
 import cardBack240 from "../../assets/game/cardback-240.webp";
 import { imageFor } from "./scryfallAssets";
 import { tokenImage } from "./tokenImage";
+import { useLongPress, usesTouch } from "./touchInput";
 
 export type TileSize = "sm" | "md" | "lg" | "fill";
 
@@ -19,8 +20,8 @@ export function CardBack({ className = "" }: { className?: string }) {
 }
 
 /**
- * Eine Karte auf dem Tisch. Klick = Hauptaktion, Rechtsklick oder langes Drücken = Menü, Ziehen = Karte bewegen,
- * Darüberfahren = große Vorschau.
+ * Eine Karte auf dem Tisch. Maus: Klick = Hauptaktion, Rechtsklick = Menü, Ziehen = Karte bewegen, Darüberfahren = große
+ * Vorschau. Finger: langes Drücken = Menü; Ziehen ist dort aus, weil der Browser es ebenfalls mit langem Drücken beginnt.
  */
 export default function CardView({
   card,
@@ -46,7 +47,7 @@ export default function CardView({
   onMenu?: (card: GameCard, x: number, y: number) => void;
   onDragStart?: (card: GameCard, event: DragEvent) => void;
 }) {
-  const press = useRef<{ timer: number; fired: boolean } | null>(null);
+  const { swallow, handlers } = useLongPress(onMenu && ((x, y) => onMenu(card, x, y)));
   const [tokenUri, setTokenUri] = useState<string | null>(null);
   const needsTokenImage = Boolean(card.token && !card.imageUri && card.name !== undefined);
   useEffect(() => {
@@ -78,21 +79,6 @@ export default function CardView({
     .filter(Boolean)
     .join(" ");
 
-  const startPress = (event: PointerEvent) => {
-    if (!onMenu || event.pointerType === "mouse") return;
-    const { clientX, clientY } = event;
-    press.current = {
-      fired: false,
-      timer: window.setTimeout(() => {
-        if (press.current) press.current.fired = true;
-        onMenu(card, clientX, clientY);
-      }, 500)
-    };
-  };
-  const endPress = () => {
-    if (press.current) window.clearTimeout(press.current.timer);
-  };
-
   return (
     <button
       type="button"
@@ -102,20 +88,17 @@ export default function CardView({
       draggable={Boolean(onDragStart)}
       onDragStart={event => onDragStart?.(card, event)}
       onClick={event => {
-        if (press.current?.fired) {
-          press.current = null;
-          return;
-        }
-        onSelect?.(card, event);
+        if (!swallow(event)) onSelect?.(card, event);
+      }}
+      {...handlers}
+      onPointerDown={event => {
+        event.currentTarget.draggable = Boolean(onDragStart) && !usesTouch();
+        handlers.onPointerDown(event);
       }}
       onContextMenu={event => {
         event.preventDefault();
-        onMenu?.(card, event.clientX, event.clientY);
+        handlers.onContextMenu(event);
       }}
-      onPointerDown={startPress}
-      onPointerUp={endPress}
-      onPointerLeave={endPress}
-      onPointerCancel={endPress}
       onMouseEnter={() => onHover?.(card)}
       onMouseLeave={() => onHover?.(null)}
       onFocus={() => onHover?.(card)}

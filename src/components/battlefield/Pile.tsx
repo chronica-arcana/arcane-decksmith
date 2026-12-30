@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { GameCard, GamePlayer, GameZone } from "../../gameClient";
 import { useBattlefield } from "./BattlefieldContext";
 import CardView, { CardBack } from "./CardView";
+import { useLongPress } from "./touchInput";
 
 const ZONE_LABELS: Record<GameZone, string> = {
   library: "Bibliothek",
@@ -34,16 +35,17 @@ export function ZonePile({ player, zone }: { player: GamePlayer; zone: "graveyar
 
 /**
  * Bibliothek mit Restkartenzähler. Karten zieht das Spiel selbst (Zugbeginn, Kartentexte). Nur wenn ein Kartentext manuell
- * umgesetzt werden muss, zieht ein Klick eine Karte und ein Rechtsklick öffnet Ansehen, Durchsuchen und Mischen.
+ * umgesetzt werden muss, zieht ein Klick eine Karte und ein Rechtsklick (oder langes Drücken) öffnet Ansehen, Durchsuchen und Mischen.
  */
 export function LibraryPile({ player }: { player: GamePlayer }) {
-  const { game, canAct, act, libraryMenu, dropProps, dropKey, moveCard, manualMine, manualAllows, canDrawNow, drawCard, clickCard, setHover } = useBattlefield();
+  const { game, canAct, act, libraryMenu, dropProps, dropKey, moveCard, manualMine, manualAllows, canDrawNow, drawCard, clickCard, cardMenu, setHover } = useBattlefield();
   const own = player.userId === game.you;
   const key = `${player.userId}:library`;
   const manual = own && manualMine && canAct;
   const drawNow = own && canDrawNow;
   const clickable = drawNow || (manual && manualAllows.draw);
   const draw = () => (drawNow ? drawCard() : act({ type: "draw" }));
+  const { swallow, handlers } = useLongPress(manual && (manualAllows.look || manualAllows.shuffle || manualAllows.mill) ? libraryMenu : undefined);
   return (
     <div
       role={clickable ? "button" : undefined}
@@ -51,19 +53,15 @@ export function LibraryPile({ player }: { player: GamePlayer }) {
       className={`pile library${dropKey === key ? " drop" : ""}${clickable ? " clickable" : ""}${drawNow ? " draw-ready" : ""}`}
       aria-label={own ? `Bibliothek: ${player.counts.library} Karten${drawNow ? ". Anklicken zum Ziehen" : ""}` : `Bibliothek von ${player.name}: ${player.counts.library}`}
       title={drawNow ? "Klicke, um eine Karte zu ziehen" : manual && manualAllows.draw ? "Anklicken zieht eine Karte (Kartentext)" : undefined}
-      onClick={() => clickable && draw()}
+      onClick={event => !swallow(event) && clickable && draw()}
       onKeyDown={event => clickable && (event.key === "Enter" || event.key === " ") && draw()}
-      onContextMenu={event => {
-        if (!manual || !(manualAllows.look || manualAllows.shuffle || manualAllows.mill)) return;
-        event.preventDefault();
-        libraryMenu(event);
-      }}
+      {...handlers}
       {...(manual && manualAllows.move ? dropProps(key, (card: GameCard) => moveCard(card, "library", { position: "top" })) : {})}
     >
       {player.libraryTop ? (
         // Oberste Karte sichtbar (z. B. „Play with the top card of your library revealed“); spielbar, wenn eine Erlaubnis greift
-        <span className="library-top" onClick={event => event.stopPropagation()}>
-          <CardView card={player.libraryTop} size="sm" onHover={setHover} onSelect={(card, event) => clickCard(card, event)} />
+        <span className="library-top" onClick={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()} onContextMenu={event => event.stopPropagation()}>
+          <CardView card={player.libraryTop} size="sm" onHover={setHover} onSelect={clickCard} onMenu={cardMenu} />
           <span className="library-count" aria-hidden="true">{player.counts.library}</span>
         </span>
       ) : (
