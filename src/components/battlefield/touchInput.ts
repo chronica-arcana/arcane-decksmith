@@ -46,6 +46,8 @@ export function useLongPress(open: ((x: number, y: number) => void) | undefined)
           fired: false,
           timer: window.setTimeout(() => {
             press.current.fired = true;
+            // Falls der Browser doch etwas markiert hat: Auswahl aufheben, damit sein Menü nicht darüberliegt
+            window.getSelection()?.removeAllRanges();
             open(x, y);
           }, HOLD_MS)
         };

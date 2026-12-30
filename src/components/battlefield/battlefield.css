@@ -162,8 +162,11 @@
 .gc.sm { width: calc(var(--cw) * 0.72); }
 .gc.lg { width: calc(var(--cw) * 1.25); }
 .gc.fill { width: 100%; }
-/* Finger: kein Bildmenü, keine Textauswahl und kein Doppeltipp-Zoom beim langen Drücken */
-.gc, .pile { touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+/* Finger: iOS markiert beim langen Drücken auch Text neben der Karte und legt sein Menü („Kopieren …“) über unseres.
+   Deshalb gibt es am ganzen Tisch keine Textauswahl und kein Bildmenü, nur in Eingabefeldern. */
+.room, .room * { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.room input, .room textarea { user-select: text; -webkit-user-select: text; }
+.gc, .pile { touch-action: manipulation; }
 .gc > img { pointer-events: none; }
 .gc > img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .gc-backimg { border-radius: 4px; }
@@ -243,7 +246,7 @@
 
 /* Karte antippen (Handy, Tablet): groß mit allen Aktionen */
 .card-sheet { position: fixed; inset: 0; z-index: 9600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; box-sizing: border-box; padding: 12px 12px calc(12px + env(safe-area-inset-bottom, 0px)); background: #05080de0; }
-.card-sheet > img { flex: 0 1 auto; min-height: 0; max-width: min(100%, 440px); max-height: 66dvh; object-fit: contain; border-radius: 14px; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.card-sheet > img { flex: 0 1 auto; min-height: 0; max-width: min(100%, 440px); max-height: 66dvh; object-fit: contain; border-radius: 14px; }
 .card-sheet-actions { flex: 0 1 auto; min-height: 104px; display: grid; gap: 8px; width: min(100%, 440px); overflow-y: auto; overscroll-behavior: contain; }
 .card-sheet-actions button { min-height: 46px; padding: 8px 14px; }
 .card-sheet-actions p { margin: 0; text-align: center; }
@@ -379,4 +382,15 @@
 .manual-panel .manual-text span { display: block; font-size: 0.7rem; margin-top: 4px; }
 .manual-panel .manual-hints { flex-direction: column; align-items: stretch; }
 .manual-panel .manual-hints button { width: 100%; }
-@media (max-width: 640px) { .action-bar.side.manual-panel { bottom: 70px; max-width: 160px; } .manual-panel .manual-card { max-width: 120px; } }
+/* Handy: flache Leiste im Seitenfluss, damit Hand und Bibliothek erreichbar bleiben; das Bild lässt sich antippen */
+@media (max-width: 640px) {
+  /* Dein Feld behält seine Höhe, die Matte scrollt */
+  .mat:has(.manual-panel) > .zone-me, .mat:has(.manual-panel) > .zone-me > .zone-field { flex: none; }
+  .bar-dock:has(> .manual-panel) { position: sticky; bottom: 0; z-index: 40; padding: 4px 0; }
+  .action-bar.side.manual-panel { position: static; box-sizing: border-box; width: 100%; max-width: none; max-height: 34dvh; display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 4px 10px; align-items: center; }
+  .manual-panel > * { grid-column: 2; }
+  .manual-panel .manual-card { grid-column: 1; grid-row: 1 / span 4; max-width: 62px; align-self: start; border-radius: 5px; }
+  .manual-panel .manual-hints { flex-flow: row wrap; }
+  .manual-panel .manual-hints button { width: auto; min-height: 40px; }
+  .manual-panel > .primary { min-height: 44px; }
+}

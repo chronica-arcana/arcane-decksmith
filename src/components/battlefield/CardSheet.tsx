@@ -16,11 +16,11 @@ export default function CardSheet({ card, items, onClose }: { card: GameCard; it
 
   const side = flipped && card.otherSide ? card.otherSide : card;
   const image = imageFor(side.imageUri, "large");
-  // Das Ausspielen zuerst, gesperrte Einträge zuletzt
+  // Verlangt ein Kartentext Handarbeit, steht sie oben; sonst das Ausspielen zuerst, gesperrte Einträge zuletzt
   const rank = (item: MenuItem) => (item.disabled ? 2 : item.main ? 0 : 1);
   const heading = items.findIndex(item => item.heading);
   const usual = heading < 0 ? items : items.slice(0, heading);
-  const sorted = [...[...usual].sort((a, b) => rank(a) - rank(b)), ...(heading < 0 ? [] : items.slice(heading))];
+  const sorted = [...(heading < 0 ? [] : items.slice(heading)), ...[...usual].sort((a, b) => rank(a) - rank(b))];
   const nothing = items.length > 0 && items.every(item => item.disabled || item.heading);
   return (
     <div className="card-sheet" role="dialog" aria-modal="true" aria-label={side.name ?? "Verdeckte Karte"} {...fresh} onClick={event => event.target === event.currentTarget && onClose()}>

@@ -140,7 +140,7 @@ export default function ActionBar(props: ActionBarProps) {
             )}
           </span>
         ) : (
-          <span className="muted">Rechtsklick oder langes Drücken auf Karten, Bibliothek oder ⋯-Menü.</span>
+          <span className="muted">Rechtsklick oder langes Drücken auf Karten und Bibliothek zeigt die Schritte, weitere stehen im ⋯-Menü.</span>
         )}
         <button type="button" className="primary" onClick={() => act({ type: "manualDone" })}>Fertig</button>
       </div>
