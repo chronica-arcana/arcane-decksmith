@@ -87,3 +87,12 @@ Die Seite wird über Vercel veröffentlicht; der GitHub-Workflow `ci.yml` führt
 ## Datenschutz
 
 Kartensuche und Bilder gehen direkt an Scryfall, Precon-Listen an MTGJSON. Die Texterkennung des Scanners (Tesseract) läuft im Browser, Kamerabilder verlassen das Gerät nicht; WASM-Kern und Sprachdaten werden beim ersten Scannen geladen. An Scryfall gehen nur der gelesene Name, das Set-Kürzel und die Nummer. Sammlung und Decks liegen bei angemeldeten Nutzern in Supabase (Postgres).
+
+## Aufrufe zählen
+
+Das Tool meldet Seitenaufrufe an Vercel Web Analytics; der Hub Chronica Atrium zeigt sie an. Es werden keine Cookies gesetzt. Suchparameter, #-Teile und Kennungen in der Adresse werden vor dem Senden entfernt.
+
+1. Vercel → Projekt → **Analytics → Enable**
+2. **Deployments** → oberster Eintrag → **Redeploy**
+
+- [ ] Nach einem Besuch der Seite erscheint in Vercel unter **Analytics** ein Aufruf.
