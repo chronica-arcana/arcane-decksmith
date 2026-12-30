@@ -16,6 +16,7 @@ import { useGoldfish } from "../useGoldfish";
 import { useCompletePool, useGameChangers, usePowerValues } from "../useDeckBracket";
 import { activeFilters, clearFilters, computeDisplay, FILTERS, INITIAL_VIEW, keyCardIds, ROLE_COLORS, ROLE_LABELS, selectFilter, type GraphFilter, type ViewState } from "../view";
 import { CardDetails, CardSheet, CardTooltip } from "./CardInfo";
+import AdvisorDialog, { type Advice } from "./AdvisorDialog";
 import CardPicker from "./CardPicker";
 import ContextMenu, { type MenuItem } from "./ContextMenu";
 import ExportDialog from "./ExportDialog";
@@ -74,6 +75,8 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
   const [menu, setMenu] = useState<{ id: string | null; list?: "view" | "filter"; x: number; y: number } | null>(null);
   const [details, setDetails] = useState<string | null>(null);
   const [picker, setPicker] = useState<{ replace: string | null } | null>(null);
+  const [advisor, setAdvisor] = useState<Advice | null>(null);
+  const [lastAdvice, setLastAdvice] = useState<Advice | null>(null);
   const [exporting, setExporting] = useState<"stay" | "leave" | null>(null);
   const [simsOpen, setSimsOpen] = useState<"stay" | "leave" | null>(null);
   /** Zuletzt gespeicherter oder geladener Stand; stimmt `changes` mit der Simulation überein, ist nichts offen. */
@@ -131,7 +134,7 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
   const resetFilters: MenuItem = { type: "action", label: "Filter zurücksetzen", disabled: restrictions.length === 0 && !selected, run: () => showFilter("all") };
 
   // Strg+Z / Strg+Y in der Simulation, Escape hebt Auswahl und Fokus auf
-  const dialogOpen = Boolean(picker || exporting || simsOpen || importing || details || menu);
+  const dialogOpen = Boolean(picker || advisor || exporting || simsOpen || importing || details || menu);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (dialogOpen) return;
@@ -219,9 +222,14 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
     { type: "action", label: "Verbindungen isolieren", checked: view.focusId === id, run: () => patch({ focusId: view.focusId === id ? null : id, hand: null }) },
     { type: "action", label: "Details & Begründungen", run: () => setDetails(id) }
   ];
+  /** Ohne Karte geht die letzte Beratung weiter, damit sich ihre Vorschläge vergleichen lassen. */
+  const openAdvisor = (replace: string | null) => setAdvisor(
+    lastAdvice && (replace === null || lastAdvice.replace === replace) ? lastAdvice : { replace, wish: "", onlyOwned: false, result: null }
+  );
   const simItems = (id: string): ActionItem[] => sim.active
     ? [
         { type: "action", label: "Karte ersetzen …", run: () => setPicker({ replace: id }) },
+        ...(nodesById.get(id)?.isCommander ? [] : [{ type: "action", label: "KI-Ersatz suchen …", run: () => openAdvisor(id) } satisfies ActionItem]),
         { type: "action", label: "Karte entfernen", danger: true, run: () => dispatch({ type: "remove", id }) }
       ]
     : [];
@@ -238,7 +246,7 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
     setPicker(null);
   };
 
-  const tooltipNode = hovered && !menu && !details && !picker && !exporting && !simsOpen && !importing ? nodesById.get(hovered.id) : undefined;
+  const tooltipNode = hovered && !menu && !details && !picker && !advisor && !exporting && !simsOpen && !importing ? nodesById.get(hovered.id) : undefined;
   const sheetId = touch && !dialogOpen ? known(selected) : null;
   const detailNode = details ? nodesById.get(details) : undefined;
   const commanderColors = deck.format === "commander" ? [...new Set(cards.filter(card => card.isCommander).flatMap(card => card.colorIdentity))] : null;
@@ -276,6 +284,7 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
       {sim.active && (
         <div className="synergy-sim-tools" role="toolbar" aria-label="Simulation">
           <button type="button" className="add" aria-label="Karte hinzufügen" title="Karte hinzufügen" onClick={() => setPicker({ replace: null })}>{touch ? "＋" : "＋ Karte"}</button>
+          <button type="button" className="advisor" aria-label="KI-Beratung" title="KI-Beratung: passende Karte finden" onClick={() => openAdvisor(null)}>{touch ? "KI" : "✦ KI-Beratung"}</button>
           <button type="button" aria-label="Rückgängig" title="Rückgängig (Strg+Z)" disabled={sim.past.length === 0} onClick={() => dispatch({ type: "undo" })}>↶</button>
           <button type="button" aria-label="Wiederholen" title="Wiederholen (Strg+Y)" disabled={sim.future.length === 0} onClick={() => dispatch({ type: "redo" })}>↷</button>
         </div>
@@ -317,6 +326,18 @@ export function SynergyView({ uid, deck, collection }: { uid: string; deck: Deck
           blocked={card => !canAddCopy(cards, card, deck.format)}
           onPick={pick}
           onClose={() => setPicker(null)}
+        />
+      )}
+      {advisor && (
+        <AdvisorDialog
+          initial={advisor}
+          context={{ format: deck.format, cards, owned, blocked: card => !canAddCopy(cards, card, deck.format) }}
+          onResult={setLastAdvice}
+          onPick={(card, replace) => {
+            dispatch(replace ? { type: "replace", id: replace, card } : { type: "add", card });
+            setAdvisor(null);
+          }}
+          onClose={() => setAdvisor(null)}
         />
       )}
       {exporting && (

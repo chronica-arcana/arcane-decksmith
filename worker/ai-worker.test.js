@@ -230,3 +230,46 @@ describe("Deck-Intelligence", () => {
     expect((await worker.fetch(request, env, { waitUntil() {} })).status).toBe(400);
   });
 });
+
+describe("KI-Kartenberatung", () => {
+  const advice = async (body) => call("/card-advice", { auth: `Bearer ${await token()}`, body });
+  const wish = { step: "search", wish: "zieht Karten", format: "commander", commander: ["Atraxa Prime"] };
+
+  it("verlangt Anmeldung, Wunsch oder Karte und einen bekannten Schritt", async () => {
+    expect((await call("/card-advice", { body: wish })).status).toBe(401);
+    expect((await advice({ step: "search", wish: " " })).status).toBe(400);
+    expect((await advice({ ...wish, wish: "x".repeat(501) })).status).toBe(413);
+    expect((await advice({ ...wish, step: "x" })).status).toBe(400);
+    expect((await advice({ ...wish, step: "choose", candidates: [] })).status).toBe(400);
+    expect((await advice(null)).status).toBe(400);
+  });
+
+  it("liefert bereinigte Suchen und Namensideen", async () => {
+    const groq = mockGroq(JSON.stringify({ queries: ["o:draw", 5, "", "a", "b", "c", "d"], names: ["Grim Haruspex"] }));
+    const response = await advice({ ...wish, reference: { name: "Opt", type: "Instant", text: "Scry 1.\nDraw a card." }, tried: ["o:zzz"] });
+    expect(await response.json()).toEqual({ queries: ["o:draw", "a", "b", "c"], names: ["Grim Haruspex"] });
+    const sent = JSON.parse(groq.mock.calls[0][1].body);
+    expect(sent.response_format).toEqual({ type: "json_object" });
+    expect(sent.messages[0].content).toContain("Card to replace: Opt | Instant | Scry 1. Draw a card.");
+    expect(sent.messages[0].content).toContain("- o:zzz");
+  });
+
+  it("wählt nur Nummern aus der übergebenen Liste", async () => {
+    mockGroq(JSON.stringify({ picks: [{ nr: 2, reason: "Passt." }, { nr: 7, reason: "erfunden" }, { nr: "x" }, null] }));
+    const response = await advice({ ...wish, step: "choose", candidates: [{ name: "Opt" }, { name: "Ponder" }] });
+    expect(await response.json()).toEqual({ picks: [{ nr: 2, reason: "Passt." }] });
+  });
+
+  it("wiederholt bei ungültigem JSON einmal und meldet das Limit verständlich", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const groq = mockGroq("kein json", JSON.stringify({ queries: ["o:draw"], names: [] }));
+    expect((await advice(wish)).status).toBe(200);
+    expect(groq).toHaveBeenCalledTimes(2);
+    mockGroq("kein json");
+    expect((await advice(wish)).status).toBe(502);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 429 })));
+    const limited = await advice(wish);
+    expect(limited.status).toBe(429);
+    expect((await limited.json()).error).toContain("KI-Limit");
+  });
+});
