@@ -91,6 +91,13 @@ export function parseManaLine(effectText, helpers) {
       if (!out.spend) return null;
     } else if ((m = text.match(/^if you control an urza's (mine|power-plant|tower) and an urza's (mine|power-plant|tower), add ((?:\{c\})+) instead$/))) {
       out.instead = { alts: [Array(m[3].length / 3).fill(["C"])], cond: { kind: "allOf", conds: [m[1], m[2]].map(word => ({ kind: "controls", n: 1, spec: { kind: "land", subtypes: [word] }, other: false })) } };
+    } else if ((m = text.match(/^if (.+?), add (.+) instead$/))) {
+      // „If you control a creature with power 4 or greater, add {G}{G} instead“: je nach Bedingung gilt die eine oder die andere Menge
+      const cond = helpers.condition(m[1]);
+      const more = cond ? parseAmount(m[2].replace(/\{([wubrgc])\}/g, (_, color) => `{${color.toUpperCase()}}`), helpers) : null;
+      if (!more || out.cond || out.instead) return null;
+      out.instead = { ...more, cond };
+      out.cond = { kind: "not", cond };
     } else if (text === "when that mana is spent to cast a creature spell that shares a creature type with your commander, scry 1") out.rider = { kinScry: 1 };
     else if ((m = text.match(/^activate only if (.+)$/))) {
       out.cond = helpers.condition(m[1]);

@@ -4,6 +4,7 @@
  *
  * Unbekanntes ergibt überall `null`/`false` – der Satz bleibt dann unverstanden.
  */
+import { replaceCondition } from "./replaceText.js";
 import { KEYWORDS } from "./cardFacts.js";
 import { addAlt } from "./keywordText.js";
 import { stapleAbilityCost } from "./stapleText.js";
@@ -23,6 +24,10 @@ function actor(words, specs, h) {
 }
 
 const attachTail = /(?:, then attach ~ to (?:it|that creature)| and attach ~ to it)$/;
+
+/** Werkzeuge für Bedingungen; cardText.js trägt sie beim Laden ein (Bedingungen haben keinen eigenen `h`-Parameter). */
+const CONDITION_HELPERS = {};
+export const setConditionHelpers = helpers => Object.assign(CONDITION_HELPERS, helpers);
 
 /** @returns {Array<object>|null} */
 export function mechSentence(raw, specs, h) {
@@ -374,7 +379,7 @@ export function mechEvent(condition, h) {
 export function mechCondition(text) {
   let m;
   const t = text.trim().toLowerCase();
-  const face = faceCondition(t) ?? extraCondition(t, text => parseQuantity(text, () => null));
+  const face = faceCondition(t) ?? extraCondition(t, text => parseQuantity(text, () => null)) ?? replaceCondition(t, CONDITION_HELPERS);
   if (face) return face;
   if (t === "the gift was promised") return { kind: "gifted" };
   if (t === "the gift wasn't promised") return { kind: "not", cond: { kind: "gifted" } };

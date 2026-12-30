@@ -6,6 +6,9 @@
  */
 import { extraHolds, runExtra } from "./extraEffects.js";
 import { faceHolds, runFace } from "./faces.js";
+import { controlStep, runControl } from "./controlEffects.js";
+import { replaceHolds, rollBest, runReplace } from "./replaceEffects.js";
+import { runCopy } from "./copyEffects.js";
 import { DUNGEONS } from "./dungeons.js";
 import { parseCardText } from "./cardText.js";
 import { keywordsOf, manaSourceOf } from "./cardFacts.js";
@@ -222,7 +225,7 @@ export function runMechanic(game, effect, ctx, rest, k) {
       return false;
     }
     case "roll": {
-      const natural = 1 + Math.floor(Math.random() * effect.sides);
+      const natural = rollBest(game, ctx.controller, effect.sides, k);
       const plus = effect.plus ? k.evalQuantity(game, ctx, effect.plus) * (effect.minus ? -1 : 1) : 0;
       ctx.rolled = natural + plus;
       say(`${controller.name} würfelt W${effect.sides}: ${natural}${plus ? ` ${plus > 0 ? "+" : "−"} ${Math.abs(plus)} = ${ctx.rolled}` : ""} (${name}).`);
@@ -450,7 +453,7 @@ export function runMechanic(game, effect, ctx, rest, k) {
       k.runEffects(game, [{ type: "discover", n: upTo(effect, game, ctx, k) }, ...rest], { ...ctx, ...(effect.who ? { controller: k.playersOf(game, effect.who, ctx)[0] ?? ctx.controller } : {}) });
       return true;
     default:
-      return runFace(game, effect, ctx, rest, k) ?? runExtra(game, effect, ctx, rest, k);
+      return runFace(game, effect, ctx, rest, k) ?? runControl(game, effect, ctx, rest, k) ?? runCopy(game, effect, ctx, rest, k) ?? runReplace(game, effect, ctx, k) ?? runExtra(game, effect, ctx, rest, k);
   }
 }
 
@@ -473,6 +476,7 @@ export function mechanicStep(game, step, ids, userId, ctx, k) {
   const player = game.players[userId];
   const [id] = ids;
   const picked = game.cards[id];
+  if (controlStep(game, step, ids, ctx, k)) return undefined;
   switch (step.what) {
     case "untapPick":
       for (const other of ids) game.cards[other].tapped = false;
@@ -592,7 +596,7 @@ export function mechHolds(game, ctx, cond, k) {
       return Boolean(def && !item.spliced?.some(entry => entry.source === ctx.source) && (cond.onto === "arcane" ? k.hasSubtype(def, "arcane") : def.types.instant || def.types.sorcery));
     }
     case "impending": return Boolean(source?.impending && source.counters.time > 0);
-    default: return faceHolds(game, ctx, cond) ?? extraHolds(game, ctx, cond, k);
+    default: return faceHolds(game, ctx, cond) ?? replaceHolds(game, ctx, cond, k) ?? extraHolds(game, ctx, cond, k);
   }
 }
 

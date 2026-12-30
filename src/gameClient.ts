@@ -79,7 +79,7 @@ export type GameCard = {
   altLife?: { ok: boolean; life: number } | null;
   /** Alternative Kosten aus der Hand (Force of Will, Evoke mit Karte, Dash …). */
   altCosts?: { index: number; label: string; cost: string; ok: boolean; pays: PayRequirement[]; targets?: TargetOption[] }[];
-  kicker?: { ok: boolean; cost: string; multi?: boolean } | null;
+  kicker?: { ok: boolean; cost: string; multi?: boolean; targets?: TargetOption[] } | null;
   mutate?: { ok: boolean; cost: string; targets: { id: string; name: string }[] } | null;
   mutated?: number;
   /** Weitere spielbare Seiten einer mehrseitigen Karte (nur für den Besitzer); ihre `id` nennt die Seite. */

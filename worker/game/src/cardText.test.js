@@ -150,8 +150,9 @@ describe("cardText: Länder, die unter Bedingungen getappt ins Spiel kommen", ()
     expect(land("Land enters the battlefield tapped unless a player has 13 or less life.").entersTappedUnless).toEqual({ kind: "lowLife", n: 13 });
     expect(land("Land enters tapped unless you control a legendary creature.").entersTappedUnless).toEqual({ kind: "controls", legendary: true, type: "creature" });
     expect(land("Land enters tapped unless you control a Gate.").entersTappedUnless).toEqual({ kind: "controls", legendary: false, type: "gate" });
-    expect(land("Land enters tapped unless you control three or more tokens.").entersTappedUnless).toBeNull();
-    expect(land("Land enters tapped unless you control three or more tokens.").notes).toHaveLength(1);
+    expect(land("Land enters tapped unless you control three or more tokens.").entersTappedUnless).toMatchObject({ kind: "cond", cond: { spec: { token: true } } });
+    expect(land("Land enters tapped unless the moon is full.").entersTappedUnless).toBeNull();
+    expect(land("Land enters tapped unless the moon is full.").notes).toHaveLength(1);
     expect(land("Land enters tapped unless it's your first, second, or third turn of the game.").entersTappedUnless).toEqual({ kind: "turn", n: 3 });
   });
 

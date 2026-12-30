@@ -46,7 +46,7 @@ export function parseShape(text, h) {
   const subtypes = [];
   const colors = [];
   for (const word of rest.replace(/,/g, " ").split(/\s+/).filter(Boolean)) {
-    const single = word.replace(/ies$/, "y").replace(/ves$/, "f").replace(/men$/, "man").replace(/s$/, "");
+    const single = word.replace(/(?<!zomb|faer)ies$/, "y").replace(/ves$/, "f").replace(/men$/, "man").replace(/s$/, "");
     if (word === "and") continue;
     if (COLORS[word]) colors.push(COLORS[word]);
     else if (word === "colorless") shape.colorless = true;
