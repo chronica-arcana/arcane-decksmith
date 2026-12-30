@@ -1,11 +1,11 @@
 import { useState } from "react";
-import type { GameAction, GameView } from "../../gameClient";
+import type { GameAction, GameCard, GameView } from "../../gameClient";
 import CardView from "./CardView";
 
 type Choice = NonNullable<GameView["choice"]>;
 
 /** Auswahl, die ein Kartentext verlangt: Ziel eines Auslösers, Karten abwerfen, suchen oder wühlen. */
-export default function ChoiceDialog({ choice, act, onHover }: { choice: Choice; act: (action: GameAction) => void; onHover: (card: import("../../gameClient").GameCard | null) => void }) {
+export default function ChoiceDialog({ choice, act, onHover, onInspect }: { choice: Choice; act: (action: GameAction) => void; onHover: (card: GameCard | null) => void; onInspect: (card: GameCard) => void }) {
   const [picked, setPicked] = useState<string[]>([]);
   const toggle = (id: string) =>
     setPicked(current => (current.includes(id) ? current.filter(item => item !== id) : choice.max === 1 ? [id] : current.length < choice.max ? [...current, id] : current));
@@ -54,6 +54,7 @@ export default function ChoiceDialog({ choice, act, onHover }: { choice: Choice;
                 marked={picked.includes(option.id) ? "pick" : null}
                 onSelect={() => toggle(option.id)}
                 onHover={onHover}
+                onMenu={onInspect}
               />
             ) : null
           )}

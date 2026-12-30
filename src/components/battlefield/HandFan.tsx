@@ -46,13 +46,13 @@ export function HandFan({ player }: { player: GamePlayer }) {
 
 /** Gegnerische Hand: Kartenrücken (gezeigte Karten offen), die Anzahl steht im HUD. */
 export function OpponentHand({ player }: { player: GamePlayer }) {
-  const { setHover } = useBattlefield();
+  const { setHover, clickCard, cardMenu } = useBattlefield();
   const backs = Math.min(player.counts.hand - player.hand.length, 12);
   return (
     <div className="hand-fan opp" aria-label={`Hand von ${player.name}: ${player.counts.hand} Karten`}>
       {player.hand.map(card => (
         <div key={card.id} className="fan-slot">
-          <CardView card={card} size="sm" onHover={setHover} />
+          <CardView card={card} size="sm" onSelect={clickCard} onHover={setHover} onMenu={cardMenu} />
         </div>
       ))}
       {Array.from({ length: backs }, (_, i) => (

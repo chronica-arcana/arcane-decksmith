@@ -709,3 +709,119 @@ describe("Wartehinweise", () => {
     expect(document.querySelectorAll('[data-card="l1"] img')).toHaveLength(1);
   });
 });
+
+describe("Bedienung mit dem Finger", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    fireEvent.keyDown(document.body, { key: "Shift" }); // zurück auf Maus/Tastatur
+  });
+  const down = (element: Element, x = 10) => fireEvent.pointerDown(element, { pointerType: "touch", clientX: x, clientY: 10 });
+  const tap = (element: Element) => {
+    down(element);
+    fireEvent.pointerUp(element, { pointerType: "touch" });
+    fireEvent.mouseEnter(element);
+    fireEvent.click(element, { detail: 1 });
+  };
+  const bear = card("z1", "Bär", { play: { kind: "spell", ok: true, targets: [] }, manaCost: "{1}{G}" });
+  const inHand = (name: string) => within(handArea()).getByRole("button", { name });
+
+  it("Antippen einer Handkarte zeigt sie nur; gespielt wird über den Knopf", () => {
+    const { send } = setup(view({}, { hand: [bear] }));
+    tap(inHand("Bär"));
+    expect(send).not.toHaveBeenCalled();
+    const sheet = screen.getByRole("dialog", { name: "Bär" });
+    tap(within(sheet).getByRole("button", { name: "Wirken" }));
+    expect(send).toHaveBeenCalledWith({ type: "cast", id: "z1" });
+    expect(screen.queryByRole("dialog", { name: "Bär" })).toBeNull();
+  });
+
+  it("Ansehen und schließen spielt nichts; ohne Möglichkeiten steht das dabei", () => {
+    const { send } = setup(view({}, { hand: [{ ...bear, play: { kind: "spell", ok: false, targets: [] } }] }));
+    tap(inHand("Bär"));
+    const sheet = screen.getByRole("dialog", { name: "Bär" });
+    expect(within(sheet).getByText(/nichts möglich/)).toBeTruthy();
+    expect(within(sheet).getByRole("button", { name: "Wirken" })).toHaveProperty("disabled", true);
+    tap(within(sheet).getByRole("button", { name: "Schließen" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("langes Drücken öffnet dasselbe, und das Loslassen löst nichts aus", () => {
+    vi.useFakeTimers();
+    const { send } = setup(view({}, { battlefield: [card("l1", "Wald", { kind: "land", mana: true, manaColors: ["G"] })] }));
+    const land = screen.getByRole("button", { name: "Wald" });
+    down(land);
+    act(() => { vi.advanceTimersByTime(450); });
+    const sheet = screen.getByRole("dialog", { name: "Wald" });
+    // Android meldet zusätzlich ein Kontextmenü, iOS schickt beim Loslassen einen Klick, evtl. schon auf das neue Menü
+    fireEvent.contextMenu(land);
+    fireEvent.click(land, { detail: 1 });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Mana Grün" }), { detail: 1 });
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Wald" })).toBeTruthy();
+    tap(within(sheet).getByRole("button", { name: "Mana Grün" }));
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("Wischen ist kein langes Drücken", () => {
+    vi.useFakeTimers();
+    setup(view({}, { hand: [bear] }));
+    down(inHand("Bär"));
+    fireEvent.pointerMove(inHand("Bär"), { pointerType: "touch", clientX: 60, clientY: 10 });
+    act(() => { vi.advanceTimersByTime(600); });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("Länder geben weiter mit einem Tipp Mana, Angreifer und Ziele lassen sich direkt antippen", () => {
+    const first = setup(view({}, { battlefield: [card("l1", "Wald", { kind: "land", mana: true, manaColors: ["G"] })] }));
+    tap(screen.getByRole("button", { name: "Wald" }));
+    expect(first.send).toHaveBeenCalledWith({ type: "tapMana", id: "l1" });
+    cleanup();
+    setup(view({ turn: { number: 3, active: "me", phase: "attackers", first: "me", landsPlayed: 0 } }, { battlefield: [creature("c1", "Wolf")] }));
+    tap(screen.getByRole("button", { name: /Wolf/ }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: /Wolf/ }).className).toContain("mark-attack");
+  });
+
+  it("Karten des Gegners lassen sich antippen und ansehen", () => {
+    setup(view({}, {}, { battlefield: [creature("c9", "Drache", "they")] }));
+    tap(screen.getByRole("button", { name: /Drache/ }));
+    expect(screen.getByRole("dialog", { name: "Drache" })).toBeTruthy();
+  });
+
+  it("die Starthand lässt sich vor der Entscheidung ansehen", () => {
+    setup(view({ phase: "mulligan" }, { hand: [bear] }));
+    tap(screen.getByRole("button", { name: "Bär" }));
+    expect(screen.getByRole("dialog", { name: "Bär" })).toBeTruthy();
+  });
+
+  it("Fähigkeiten: Kreatur antippen, Land mit Fähigkeit lange drücken", () => {
+    vi.useFakeTimers();
+    const ability = { index: 0, text: "{T}: Ping.", ok: true, manual: false, targets: [] };
+    const { send } = setup(view({}, { battlefield: [creature("c1", "Magier", "me", { abilities: [ability] }), card("l1", "Turm", { kind: "land", mana: true, manaColors: ["C"], abilities: [ability] })] }));
+    tap(screen.getByRole("button", { name: /Magier/ }));
+    tap(screen.getByRole("button", { name: "Fähigkeit: {T}: Ping." }));
+    expect(send).toHaveBeenLastCalledWith({ type: "activate", id: "c1", index: 0 });
+    down(screen.getByRole("button", { name: "Turm" }));
+    act(() => { vi.advanceTimersByTime(450); });
+    tap(screen.getByRole("button", { name: "Fähigkeit: {T}: Ping." }));
+    expect(send).toHaveBeenLastCalledWith({ type: "activate", id: "l1", index: 0 });
+  });
+
+  it("manuelles Fenster: Karte antippen und Bibliothek lange drücken zeigen die Handarbeit", () => {
+    vi.useFakeTimers();
+    const manual = { userId: "me", source: "Ritual", text: "Search your library, draw a card, put a +1/+1 counter on target creature." } as GameView["manual"];
+    const { send } = setup(view({ manual }, { battlefield: [creature("c1", "Wolf")] }));
+    tap(screen.getByRole("button", { name: /Wolf/ }));
+    tap(screen.getByRole("button", { name: "+1/+1 Marker" }));
+    expect(send).toHaveBeenLastCalledWith({ type: "counter", id: "c1", kind: "+1/+1", delta: 1 });
+    send.mockClear();
+    const library = screen.getByLabelText(/^Bibliothek: /);
+    down(library);
+    act(() => { vi.advanceTimersByTime(450); });
+    fireEvent.click(library, { detail: 1 });
+    expect(send).not.toHaveBeenCalled();
+    tap(screen.getByRole("menuitem", { name: "Bibliothek durchsuchen" }));
+    expect(send).toHaveBeenLastCalledWith({ type: "look", count: "all" });
+  });
+});

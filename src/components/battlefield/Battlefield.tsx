@@ -12,6 +12,7 @@ import CenterZone from "./CenterZone";
 import CoinFlip from "./CoinFlip";
 import LogDrawer from "./LogDrawer";
 import ChoiceDialog from "./ChoiceDialog";
+import CardSheet from "./CardSheet";
 import ContextMenu, { type MenuItem } from "./ContextMenu";
 import FxLayer from "./FxLayer";
 import ManaCounter from "./ManaCounter";
@@ -20,6 +21,7 @@ import PhaseStrip from "./PhaseStrip";
 import PlayerZone from "./PlayerZone";
 import ManaPick from "./ManaPick";
 import SettingsDialog from "./SettingsDialog";
+import { usesTouch } from "./touchInput";
 import "./battlefield.css";
 
 const ZONE_LABELS: Record<GameZone, string> = {
@@ -64,6 +66,8 @@ export default function Battlefield({
   const [pinnedId, setPinnedId] = useState<string | null>(null);
   const [hover, setHover] = useState<GameCard | null>(null);
   const [menu, setMenu] = useState<Menu>(null);
+  /** Karte im Finger-Menü (groß mit Aktionen). */
+  const [sheet, setSheet] = useState<GameCard | null>(null);
   const [zoneView, setZoneView] = useState<{ owner: string; zone: GameZone } | null>(null);
   const [discardPick, setDiscardPick] = useState<string[]>([]);
   const [attackPick, setAttackPick] = useState<string[]>([]);
@@ -178,6 +182,8 @@ export default function Battlefield({
   const act = (action: GameAction) => send(action);
   const setHoverStable = (card: GameCard | null) => {
     window.clearTimeout(hoverTimer.current);
+    // Der Browser meldet auch beim Antippen „Maus darüber“; dort zeigt das Finger-Menü die Karte
+    if (card && usesTouch()) return;
     hoverTimer.current = window.setTimeout(() => setHover(card), card ? 70 : 140);
   };
   const zoneOf = (card: GameCard): GameZone | null => {
@@ -326,8 +332,19 @@ export default function Battlefield({
   const canUntapMana = canAct && !game.choice && !game.manual && !game.pendingDiscard;
   const canUntap = (card: GameCard) => canUntapMana && Boolean(me?.manaUndo?.includes(card.id));
 
+  const inspect = (card: GameCard) => {
+    window.clearTimeout(hoverTimer.current);
+    setHover(null);
+    setMenu(null);
+    setSheet(card);
+  };
+  /** Rechtsklick öffnet das Menü am Mauszeiger, langes Drücken die große Karte mit denselben Einträgen. */
   const cardMenu = (card: GameCard, x: number, y: number) => {
-    const items: MenuItem[] = [{ label: "Groß ansehen", onClick: () => setPinnedId(card.id) }];
+    if (usesTouch()) inspect(card);
+    else setMenu({ x, y, items: [{ label: "Groß ansehen", onClick: () => setPinnedId(card.id) }, ...cardItems(card)] });
+  };
+  const cardItems = (card: GameCard): MenuItem[] => {
+    const items: MenuItem[] = [];
     const stackItem = game.stack.find(item => item.card?.id === card.id);
     if (card.owner === game.you && canAct && !stackItem && !targeting) {
       const zone = zoneOf(card);
@@ -346,7 +363,7 @@ export default function Battlefield({
       }
       for (const face of card.faces ?? []) {
         const cost = face.play?.kind === "spell" && face.manaCost ? ` ${face.manaCost}` : "";
-        items.push({ label: `${face.play?.kind === "land" ? "Als Land spielen" : "Wirken"}: ${face.name}${cost}`, disabled: !face.play?.ok, onClick: () => startCast(face) });
+        items.push({ label: `${face.play?.kind === "land" ? "Als Land spielen" : "Wirken"}: ${face.name}${cost}`, disabled: !face.play?.ok, main: true, onClick: () => startCast(face) });
         for (const alt of face.altCosts ?? []) items.push({ label: `${face.name}: ${alt.label}`, disabled: !alt.ok, onClick: () => startCast(face, undefined, undefined, alt.index) });
       }
       if (zone === "hand" && card.mutate) {
@@ -413,8 +430,8 @@ export default function Battlefield({
       if (zone === "hand" && card.cycle) {
         items.push({ label: `Cycling ${card.cycle.cost}${card.cycle.search ? " (Land suchen)" : " (Karte ziehen)"}`, disabled: !card.cycle.ok, onClick: () => payOrAct({ type: "cycle", id: card.id }) });
       }
-      if ((zone === "hand" || zone === "command" || zone === "graveyard" || zone === "exile") && card.play) {
-        items.push({ label: card.play.kind === "land" ? "Land spielen" : zone === "graveyard" ? "Aus dem Friedhof wirken" : "Wirken", disabled: !card.play.ok, onClick: () => startCast(card) });
+      if ((zone === "hand" || zone === "command" || zone === "graveyard" || zone === "exile" || (zone === "library" && me.libraryTop?.id === card.id)) && card.play) {
+        items.push({ label: card.play.kind === "land" ? "Land spielen" : zone === "graveyard" ? "Aus dem Friedhof wirken" : "Wirken", disabled: !card.play.ok, main: true, onClick: () => startCast(card) });
       }
       if (zone === "graveyard") {
         for (const ability of card.abilities ?? []) {
@@ -423,6 +440,7 @@ export default function Battlefield({
       }
       if (zone === "battlefield") {
         if (card.mana && !card.tapped && !card.sick) {
+          if (!card.manaColors?.length) items.push({ label: "Mana erzeugen", onClick: () => act({ type: "tapMana", id: card.id }) });
           for (const color of card.manaColors ?? []) {
             items.push({ label: `Mana ${MANA_NAMES[color] ?? color}`, onClick: () => act({ type: "tapMana", id: card.id, color }) });
           }
@@ -474,7 +492,7 @@ export default function Battlefield({
       }
       if (manual.length > 0) items.push({ label: "Laut Kartentext:", onClick: () => undefined, heading: true }, ...manual);
     }
-    setMenu({ x, y, items });
+    return items;
   };
 
   const gameMenu = (event: MouseEvent) => {
@@ -508,14 +526,14 @@ export default function Battlefield({
     setMenu({ x: event.clientX, y: event.clientY, items });
   };
 
-  const libraryMenu = (event: MouseEvent) => {
+  const libraryMenu = (x: number, y: number) => {
     const look = (count: number | "all") => {
       act({ type: "look", count });
       setZoneView({ owner: game.you, zone: "library" });
     };
     setMenu({
-      x: event.clientX,
-      y: event.clientY,
+      x,
+      y,
       items: [
         ...(manualAllows.look ? [{ label: "Oberste 3 ansehen", onClick: () => look(3) }, { label: "Bibliothek durchsuchen", onClick: () => look("all") }] : []),
         ...(manualAllows.shuffle ? [{ label: "Mischen", onClick: () => act({ type: "shuffle" }) }] : []),
@@ -525,9 +543,12 @@ export default function Battlefield({
   };
 
   // ---------- Klick = Hauptaktion ----------
+  // Mit dem Finger wählt ein Antippen nur dort sofort aus, wo es sich zurücknehmen lässt oder ausdrücklich gefragt ist
+  // (Ziele, Angreifer, Blocker, Abwerfen, Mana aus Ländern). Sonst zeigt es die Karte; gespielt wird über den Knopf.
   const clickCard = (card: GameCard, event: MouseEvent) => {
     if (targeting) {
       if (isTarget(card.id)) pickTarget(card.id);
+      else if (usesTouch()) inspect(card);
       return;
     }
     const own = card.owner === game.you;
@@ -543,7 +564,7 @@ export default function Battlefield({
           return next.length > 0 ? { ...rest, [blockPick]: next } : rest;
         });
         if (next.length >= limit) setBlockPick(null);
-      }
+      } else if (usesTouch()) inspect(card);
       return;
     }
     if (discarding && zone === "hand") {
@@ -558,13 +579,15 @@ export default function Battlefield({
       if (attackStep && card.kind === "creature") {
         if (!card.tapped && !card.sick && !card.keywords?.includes("defender") && livingOpponents.length > 0) {
           setAttackPick(current => (current.includes(card.id) ? current.filter(id => id !== card.id) : [...current, card.id]));
-        }
+        } else if (usesTouch()) inspect(card);
         return;
       }
       if (awaitingMe && step === "blockers" && card.kind === "creature" && !card.tapped) {
         setBlockPick(current => (current === card.id ? null : card.id));
         return;
       }
+      const quickMana = card.kind === "land" && ((card.mana && !card.tapped) || canUntap(card)) && canAct && !game.choice && (!game.manual || manualMine);
+      if (usesTouch() && !quickMana) return inspect(card);
       if (!canAct || game.choice || (game.manual && !manualMine)) return;
       if (card.mana && !card.tapped && !card.sick) {
         const colors = card.manaColors ?? [];
@@ -595,6 +618,7 @@ export default function Battlefield({
       }
       return;
     }
+    if (usesTouch()) return inspect(card);
     if ((zone === "hand" || zone === "command" || zone === "graveyard" || zone === "exile" || (zone === "library" && me.libraryTop?.id === card.id)) && canAct && card.play?.ok) {
       startCast(card);
     }
@@ -651,7 +675,7 @@ export default function Battlefield({
 
   const frame = (children: React.ReactNode) =>
     createPortal(
-    <div className="room" data-opps={opponents.length} style={{ backgroundImage: `url(${tableImage})` }} role="region" aria-label="Spieltisch">
+    <div className="room" data-opps={opponents.length} style={{ backgroundImage: `url(${tableImage})` }} role="region" aria-label="Spieltisch" onContextMenu={event => usesTouch() && event.preventDefault()}>
       <header className="room-top">
         <button type="button" className="secondary leave" onClick={onLeave}>← Raum verlassen</button>
         <span className="room-title">{game.format === "commander" ? "Commander" : "Standard"}</span>
@@ -665,12 +689,13 @@ export default function Battlefield({
       {logOpen && <LogDrawer log={game.log} onClose={() => setLogOpen(false)} />}
       <CardPreview card={previewCard} />
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+      {sheet && <CardSheet key={sheet.id} card={allCards.get(sheet.id) ?? sheet} items={game.choice ? [] : cardItems(allCards.get(sheet.id) ?? sheet)} onClose={() => setSheet(null)} />}
     </div>,
     document.body
   );
 
   if (game.phase === "mulligan") {
-    return frame(<MulliganScreen game={game} me={me} act={act} onHover={setHoverStable} />);
+    return frame(<MulliganScreen game={game} me={me} act={act} onHover={setHoverStable} onInspect={inspect} />);
   }
 
   const zoneOwner = zoneView ? game.players.find(player => player.userId === zoneView.owner) : undefined;
@@ -725,7 +750,7 @@ export default function Battlefield({
             <PlayerZone player={me} />
             {/* Aktionsleiste und Hinweise ganz unten bei den Phasen, nicht mitten auf dem Tisch */}
             <div className="bar-dock">
-              <ActionBar {...barProps} onHoverCard={setHoverStable} />
+              <ActionBar {...barProps} onHoverCard={setHoverStable} onInspect={inspect} />
             </div>
             <PhaseStrip
               game={game}
@@ -831,7 +856,7 @@ export default function Battlefield({
             />
           )}
 
-          {game.choice && game.choice.userId === game.you && <ChoiceDialog key={game.choice.prompt} choice={game.choice} act={act} onHover={setHoverStable} />}
+          {game.choice && game.choice.userId === game.you && <ChoiceDialog key={game.choice.prompt} choice={game.choice} act={act} onHover={setHoverStable} onInspect={inspect} />}
 
           {zoneView && zoneOwner && (
             <div className="modal-back" onClick={() => (zoneView.zone === "library" && act({ type: "closeLook" }), setZoneView(null))}>
