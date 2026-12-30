@@ -1,3 +1,4 @@
+import { AI_WORKER_URL } from "./aiWorker";
 import { getSession } from "./auth";
 import { BRACKET_LABELS, gameChangerKey, isExtraTurn, isMassLandDenial, type Bracket, type BracketResult, type GameChangerList } from "./synergy/bracket";
 import { cachedCards, deckBracket, fetchMissingCards, loadGameChangers } from "./synergy/deckBracket";
@@ -12,11 +13,6 @@ import {
   formatDeckEvidenceForAi,
   getDeckAnalysisEvidence
 } from "./deckIntelligence";
-
-// Konfigurierbar über VITE_AI_WORKER_URL (Standard: bestehender Cloudflare Worker).
-const AI_WORKER_URL =
-  import.meta.env.VITE_AI_WORKER_URL?.trim() ||
-  "https://arcane-decksmith-ai.arcane-decksmith-api.workers.dev";
 
 function scryfallUnavailable(): [] {
   notifyOnce(

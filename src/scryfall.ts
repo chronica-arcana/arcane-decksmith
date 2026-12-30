@@ -625,7 +625,8 @@ export function normalizeCard(
 
 // Rein englische Scryfall-Suche.
 export async function searchCards(
-  query: string
+  query: string,
+  order: "name" | "edhrec" = "name"
 ): Promise<ScryfallCard[]> {
   const key = query.trim().toLowerCase();
 
@@ -633,7 +634,8 @@ export async function searchCards(
     return [];
   }
 
-  const cached = searchCache.get(key);
+  const cacheKey = `${order}:${key}`;
+  const cached = searchCache.get(cacheKey);
 
   if (cached) {
     return cached;
@@ -642,14 +644,14 @@ export async function searchCards(
   const params = new URLSearchParams({
     q: key,
     unique: "cards",
-    order: "name"
+    order
   });
 
   const result = await getJson<SearchResponse>(
     `${API}/cards/search?${params.toString()}`
   );
 
-  searchCache.set(key, result.data);
+  searchCache.set(cacheKey, result.data);
 
   result.data.forEach(card => {
     rawCardCache.set(card.id, card);

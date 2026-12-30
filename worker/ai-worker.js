@@ -2346,6 +2346,151 @@ async function handleDeckIntelligence(request, env, ctx) {
 
 
 // ============================================================
+// KI-KARTENBERATUNG (3D-Ansicht, Simulation)
+// Das Modell nennt nie direkt das Ergebnis: Schritt "search" liefert Scryfall-Suchen,
+// der Client holt damit echte Karten, Schritt "choose" wählt daraus aus.
+// ============================================================
+
+const ADVICE_MAX_WISH = 500;
+const ADVICE_MAX_CANDIDATES = 24;
+const ADVICE_MAX_PICKS = 8;
+
+class AdviceError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function adviceText(value, max) {
+  return typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
+}
+
+function adviceCard(value) {
+  if (!isPlainObject(value)) return null;
+  const name = adviceText(value.name, MAX_CARD_NAME_LENGTH);
+  if (!name) return null;
+  return [name, adviceText(value.cost, 40), adviceText(value.type, 100), adviceText(value.text, 320)].filter(Boolean).join(" | ");
+}
+
+function adviceSearchPrompt(situation, tried) {
+  return [
+    "You translate a Magic: The Gathering player's wish into Scryfall searches. The wish is usually German; card text on Scryfall is English.",
+    "Answer with one JSON object only: {\"queries\": [string, ...], \"names\": [string, ...]}",
+    "queries: 2 to 4 Scryfall search strings, ordered from precise to broad. Each must express the wanted ability.",
+    "Allowed syntax: o:\"oracle text\", t:type, kw:keyword, mv<=3, pow>=4, otag:tag, parentheses, OR, and - for exclusion.",
+    "Useful otag values: ramp, removal, spot-removal, sweeper, draw, tutor, recursion, counterspell, sacrifice-outlet, lifegain, burn, mill, protects-creature, reanimate.",
+    "Keep o: phrases short, 1 to 4 words exactly as printed on cards, for example o:\"draw a card\" o:\"whenever\" o:\"dies\".",
+    "Do not add format, legality, color identity or price filters. They are added automatically.",
+    "names: up to 8 exact English names of real cards that fit the wish well. Use [] if unsure.",
+    "If a card to replace is given, look for cards with a similar effect and role. If a wish is given as well, the wish has priority.",
+    "Example wish: \"Kreatur, die Karten zieht, wenn andere Kreaturen sterben\"",
+    "Example answer: {\"queries\": [\"t:creature o:\\\"creature you control dies\\\" o:\\\"draw a card\\\"\", \"o:dies o:\\\"draw a card\\\"\"], \"names\": [\"Midnight Reaper\", \"Grim Haruspex\"]}",
+    ...(tried.length > 0 ? ["These searches found no usable card. Search differently and much broader:", ...tried.map(query => `- ${query}`)] : []),
+    "",
+    situation
+  ].join("\n");
+}
+
+function adviceChoosePrompt(situation, candidates) {
+  return [
+    "You advise a Magic: The Gathering player who is looking for a card. Choose only from the numbered cards below.",
+    "Answer with one JSON object only: {\"picks\": [{\"nr\": number, \"reason\": string}, ...]}",
+    `picks: at most ${ADVICE_MAX_PICKS} cards, best match first. Leave out cards that do not fulfil the wish. Use [] if none fits.`,
+    "reason: one or two short German sentences, addressing the player with \"du\". Say how the card fulfils the wish and, if a card is replaced, what is better or worse than that card.",
+    "Base every statement strictly on the printed card text below. Never claim an ability that is not there. Keep card names in English.",
+    "The German word for putting cards from a library into a graveyard is \"millen\", never \"mahlen\".",
+    "",
+    situation,
+    "",
+    "Cards (number: name | cost | type | text):",
+    ...candidates.map((card, index) => `${index + 1}: ${card}`)
+  ].join("\n");
+}
+
+async function adviceGroq(env, prompt) {
+  if (!env.GROQ_API_KEY) throw new AdviceError("GROQ_API_KEY ist im Worker nicht konfiguriert.", 500);
+  for (let attempt = 0; attempt < MAX_GROQ_ATTEMPTS; attempt += 1) {
+    const response = await fetch(GROQ_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.GROQ_API_KEY}` },
+      body: JSON.stringify({
+        model: GROQ_MODEL,
+        temperature: 0.3,
+        reasoning_effort: "low",
+        include_reasoning: false,
+        max_completion_tokens: 2000,
+        response_format: { type: "json_object" },
+        messages: [{ role: "user", content: prompt }]
+      })
+    });
+    if (response.status === 429) throw new AdviceError("Das KI-Limit ist gerade erreicht. Bitte versuche es in einer Minute noch einmal.", 429);
+    const data = await response.json().catch(() => null);
+    // 400 kommt auch, wenn das Modell kein gültiges JSON erzeugt hat: einmal wiederholen
+    if (!response.ok && response.status !== 400) {
+      console.error("Groq card advice failed:", response.status, data?.error?.message);
+      throw new AdviceError("Der KI-Dienst ist gerade nicht verfügbar. Bitte versuche es später noch einmal.", 502);
+    }
+    try {
+      const parsed = JSON.parse(data.choices[0].message.content);
+      if (isPlainObject(parsed)) return parsed;
+    } catch {
+      console.warn("Groq card advice returned no valid JSON.", { attempt: attempt + 1, status: response.status });
+    }
+  }
+  throw new AdviceError("Die KI hat keine brauchbare Antwort geliefert. Bitte versuche es noch einmal oder formuliere den Wunsch anders.", 502);
+}
+
+async function handleCardAdvice(request, env) {
+  const fail = (status, error) => ({ status, body: { error } });
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return fail(400, "Ungültiger JSON-Request.");
+  }
+  if (!isPlainObject(body)) return fail(400, "Ungültiger JSON-Request.");
+  if (typeof body.wish === "string" && body.wish.length > ADVICE_MAX_WISH) return fail(413, "Der Wunsch ist zu lang.");
+
+  const wish = adviceText(body.wish, ADVICE_MAX_WISH);
+  const reference = adviceCard(body.reference);
+  if (!wish && !reference) return fail(400, "Beschreibe die gesuchte Karte oder wähle eine Karte zum Ersetzen.");
+
+  const commander = (Array.isArray(body.commander) ? body.commander : []).slice(0, 2).map(name => adviceText(name, MAX_CARD_NAME_LENGTH)).filter(Boolean);
+  const situation = [
+    `Format: ${body.format === "standard" ? "Standard" : "Commander"}`,
+    ...(commander.length > 0 ? [`Commander: ${commander.join(" + ")}`] : []),
+    ...(reference ? [`Card to replace: ${reference}`] : []),
+    `Wish: ${wish || "a card with similar abilities"}`
+  ].join("\n");
+
+  try {
+    if (body.step === "search") {
+      const tried = (Array.isArray(body.tried) ? body.tried : []).slice(0, 4).map(query => adviceText(query, 200)).filter(Boolean);
+      const answer = await adviceGroq(env, adviceSearchPrompt(situation, tried));
+      const list = (value, count, max) => (Array.isArray(value) ? value : []).map(item => adviceText(item, max)).filter(Boolean).slice(0, count);
+      return { status: 200, body: { queries: list(answer.queries, 4, 200), names: list(answer.names, 8, MAX_CARD_NAME_LENGTH) } };
+    }
+    if (body.step === "choose") {
+      const candidates = (Array.isArray(body.candidates) ? body.candidates : []).slice(0, ADVICE_MAX_CANDIDATES).map(adviceCard);
+      if (candidates.length === 0 || candidates.includes(null)) return fail(400, "Die Kartenauswahl ist ungültig.");
+      const answer = await adviceGroq(env, adviceChoosePrompt(situation, candidates));
+      const picks = (Array.isArray(answer.picks) ? answer.picks : [])
+        .map(pick => ({ nr: Number(pick?.nr), reason: adviceText(pick?.reason, 400) }))
+        .filter(pick => Number.isInteger(pick.nr) && pick.nr >= 1 && pick.nr <= candidates.length)
+        .slice(0, ADVICE_MAX_PICKS);
+      return { status: 200, body: { picks } };
+    }
+    return fail(400, "Unbekannter Schritt.");
+  } catch (error) {
+    if (error instanceof AdviceError) return fail(error.status, error.message);
+    console.error("Card advice failed:", error);
+    return fail(502, "Der KI-Dienst ist gerade nicht erreichbar. Bitte versuche es später noch einmal.");
+  }
+}
+
+
+// ============================================================
 // ROUTING + AUTH
 // ============================================================
 
@@ -2625,6 +2770,12 @@ export default {
         origin,
         env
       );
+    }
+
+    if (pathname === "/card-advice") {
+      const result = await handleCardAdvice(request, env);
+
+      return jsonResponse(result.body, result.status, origin, env);
     }
 
     return jsonResponse(
