@@ -794,4 +794,34 @@ describe("Bedienung mit dem Finger", () => {
     tap(screen.getByRole("button", { name: "Bär" }));
     expect(screen.getByRole("dialog", { name: "Bär" })).toBeTruthy();
   });
+
+  it("Fähigkeiten: Kreatur antippen, Land mit Fähigkeit lange drücken", () => {
+    vi.useFakeTimers();
+    const ability = { index: 0, text: "{T}: Ping.", ok: true, manual: false, targets: [] };
+    const { send } = setup(view({}, { battlefield: [creature("c1", "Magier", "me", { abilities: [ability] }), card("l1", "Turm", { kind: "land", mana: true, manaColors: ["C"], abilities: [ability] })] }));
+    tap(screen.getByRole("button", { name: /Magier/ }));
+    tap(screen.getByRole("button", { name: "Fähigkeit: {T}: Ping." }));
+    expect(send).toHaveBeenLastCalledWith({ type: "activate", id: "c1", index: 0 });
+    down(screen.getByRole("button", { name: "Turm" }));
+    act(() => { vi.advanceTimersByTime(450); });
+    tap(screen.getByRole("button", { name: "Fähigkeit: {T}: Ping." }));
+    expect(send).toHaveBeenLastCalledWith({ type: "activate", id: "l1", index: 0 });
+  });
+
+  it("manuelles Fenster: Karte antippen und Bibliothek lange drücken zeigen die Handarbeit", () => {
+    vi.useFakeTimers();
+    const manual = { userId: "me", source: "Ritual", text: "Search your library, draw a card, put a +1/+1 counter on target creature." } as GameView["manual"];
+    const { send } = setup(view({ manual }, { battlefield: [creature("c1", "Wolf")] }));
+    tap(screen.getByRole("button", { name: /Wolf/ }));
+    tap(screen.getByRole("button", { name: "+1/+1 Marker" }));
+    expect(send).toHaveBeenLastCalledWith({ type: "counter", id: "c1", kind: "+1/+1", delta: 1 });
+    send.mockClear();
+    const library = screen.getByLabelText(/^Bibliothek: /);
+    down(library);
+    act(() => { vi.advanceTimersByTime(450); });
+    fireEvent.click(library, { detail: 1 });
+    expect(send).not.toHaveBeenCalled();
+    tap(screen.getByRole("menuitem", { name: "Bibliothek durchsuchen" }));
+    expect(send).toHaveBeenLastCalledWith({ type: "look", count: "all" });
+  });
 });
