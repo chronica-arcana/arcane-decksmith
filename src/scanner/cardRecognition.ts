@@ -1,3 +1,4 @@
+import { normalizeCollectorNumber } from "../printingMatch";
 import type { ScryfallCard, ScryfallSet } from "../scryfall";
 
 export type ScannerMetadata = {
@@ -5,20 +6,12 @@ export type ScannerMetadata = {
   setCode?: string;
   collectorNumber?: string;
   language?: string;
-};
-
-export type RecognitionCandidate = {
-  card: ScryfallCard;
-  score: number;
-  reasons: string[];
+  /** Gelesenes, aber unbekanntes Set-Kürzel (meist ein falsch gelesenes Zeichen). */
+  setGuess?: string;
 };
 
 const LANGUAGE_CODES = new Set([
   "EN", "DE", "FR", "IT", "ES", "PT", "JA", "KO", "RU", "ZHS", "ZHT", "PHY", "HE", "LA", "GR", "AR"
-]);
-
-const NOISE_WORDS = new Set([
-  "MTG", "MAGIC", "WIZARDS", "ARTIST", "ILLUS", "ILLUSTRATED", "CARD"
 ]);
 
 export function normalizeOcrText(text: string): string {
@@ -28,53 +21,6 @@ export function normalizeOcrText(text: string): string {
     .replace(/[^\p{L}\p{N}\-/'&,:. ]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
-}
-
-export function normalizeCardNameCandidate(text: string): string {
-  const lines = text
-    .split(/\r?\n/)
-    .map(normalizeOcrText)
-    .filter(Boolean)
-    .filter(line => line.length >= 2 && line.length <= 80);
-
-  if (lines.length === 0) return "";
-
-  // Die Namenszeile ist im zugeschnittenen Titelbereich normalerweise die
-  // längste brauchbare Textzeile. Mana-Symbole verschwinden durch OCR meist.
-  return [...lines]
-    .sort((a, b) => {
-      const aLetters = (a.match(/\p{L}/gu) ?? []).length;
-      const bLetters = (b.match(/\p{L}/gu) ?? []).length;
-      return bLetters - aLetters || b.length - a.length;
-    })[0]
-    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N})]+$/gu, "")
-    .trim();
-}
-
-export function extractCardNameCandidates(text: string): string[] {
-  const lines = text
-    .split(/\r?\n/)
-    .map(normalizeOcrText)
-    .filter(Boolean)
-    .filter(line => line.length >= 3 && line.length <= 80)
-    .filter(line => {
-      const upper = line.toUpperCase();
-      if (NOISE_WORDS.has(upper)) return false;
-      const letters = (line.match(/\p{L}/gu) ?? []).length;
-      if (letters < 3) return false;
-      // Reine Metadaten-/Nummernzeilen sind keine Kartennamen.
-      if (/^[A-Z]{2,6}\s+[A-Z]?-?\d{1,4}[A-Z]?(?:\s|$)/i.test(line)) return false;
-      if (/^\d+(?:\s*\/\s*\d+)?$/.test(line)) return false;
-      return true;
-    });
-
-  return [...new Set(lines)]
-    .sort((a, b) => {
-      const aLetters = (a.match(/\p{L}/gu) ?? []).length;
-      const bLetters = (b.match(/\p{L}/gu) ?? []).length;
-      return bLetters - aLetters || b.length - a.length;
-    })
-    .slice(0, 4);
 }
 
 const RARITY_LETTERS = new Set(["C", "U", "R", "M", "L", "S", "T", "P", "D"]);
@@ -104,13 +50,40 @@ function findCollectorNumber(line: string): { value: string; weak: boolean } | u
     }
   }
 
+  // „50/274“ ohne lesbaren Schrägstrich („50274“): Gesamtzahlen haben fast immer drei Stellen
+  const joined = line.match(/(?:^|\s)(\d{2,3})[17]?(\d{3})$/);
+  if (joined && line.length - joined[0].length > 3 && !/^(?:19|20)/.test(joined[0].trim())) return { value: cleanCollectorNumber(joined[1]), weak: true };
+
   // Neueres Format ohne Gesamtzahl: Seltenheitsbuchstabe + Nummer.
-  const rarity = line.match(/(?:^|\s)([A-Z])\s+([A-Z]?-?\d{3,4}[A-Z]?)(?=\s|$)/);
+  // Der Abstand dazwischen geht beim Lesen gelegentlich verloren.
+  const rarity = line.match(/(?:^|\s)([A-Z])\s+([A-Z]?-?\d{3,4}[A-Z]?)(?=\s|$)/) ?? line.match(/^([A-Z])(\d{4})(?=\s|$)/);
+  const alone = line.match(/^(0\d{3})(?:\s+[A-Z]{1,2})?$/);
+  // Ziffern im neuen Format, als ähnliche Buchstaben gelesen: „U 00S0“
+  const blurred = line.match(/^[A-Z]{1,2}\s+([0O][0-9OQDILSBZG]{3})(?=\s|$)/);
+  if (blurred && !rarity) return { value: cleanCollectorNumber(lookalike(blurred[1])), weak: false };
+  if (alone) return { value: cleanCollectorNumber(alone[1]), weak: false };
   if (rarity && RARITY_LETTERS.has(rarity[1]) && !isYear(rarity[2])) {
     return { value: cleanCollectorNumber(rarity[2]), weak: false };
   }
 
   return undefined;
+}
+
+const LOOKALIKES: Record<string, string> = { O: "0", Q: "0", D: "0", I: "1", L: "1", S: "5", B: "8", Z: "2", G: "6" };
+const lookalike = (text: string) => text.replace(/[OQDILSBZG]/g, letter => LOOKALIKES[letter]);
+
+type SetCodes = { exact: Set<string>; similar: Map<string, string | undefined> };
+const setCodeCache = new WeakMap<ScryfallSet[], SetCodes>();
+
+function setCodesOf(sets: ScryfallSet[]): SetCodes {
+  let codes = setCodeCache.get(sets);
+  if (!codes) {
+    codes = { exact: new Set(sets.map(set => set.code.toUpperCase())), similar: new Map() };
+    // Mehrdeutige Verwechslungen zählen nicht
+    for (const code of codes.exact) codes.similar.set(lookalike(code), codes.similar.has(lookalike(code)) ? undefined : code);
+    setCodeCache.set(sets, codes);
+  }
+  return codes;
 }
 
 type MetadataCandidate = ScannerMetadata & { weak: boolean; strongSet: boolean };
@@ -133,7 +106,7 @@ export function parseScannerMetadata(
     .map(line => normalizeOcrText(line).toUpperCase())
     .filter(Boolean);
   const raw = lines.join(" ");
-  const knownSets = new Set(sets.map(set => set.code.toUpperCase()));
+  const knownSets = setCodesOf(sets);
   const candidates: MetadataCandidate[] = [];
 
   for (let index = 0; index < lines.length; index += 1) {
@@ -149,9 +122,11 @@ export function parseScannerMetadata(
     for (const line of metadataLines) {
       const tokens = line.split(/\s+/).map(token => token.replace(/[^A-Z0-9]/g, "")).filter(Boolean);
       for (let position = 0; position < tokens.length; position += 1) {
-        const token = tokens[position];
-        if (!knownSets.has(token)) continue;
         const next = tokens[position + 1];
+        const exact = knownSets.exact.has(tokens[position]);
+        // Verwechselte Zeichen (O/0, S/5 …) nur vor einem Sprachkürzel ausgleichen
+        const token = exact ? tokens[position] : next && LANGUAGE_CODES.has(next) ? knownSets.similar.get(lookalike(tokens[position])) : undefined;
+        if (!token) continue;
         // Bevorzugt "SET • SPRACHE"; sonst nur ein Set-Code in der Nummernzeile selbst.
         if (next && LANGUAGE_CODES.has(next)) {
           setCode = token.toLowerCase();
@@ -165,11 +140,17 @@ export function parseScannerMetadata(
       if (language) break;
     }
 
+    // Das Kürzel steht immer am Anfang der Zeile unter der Nummer, auch wenn die Sprache unleserlich ist
+    const below = (lines[index + 1] ?? "").split(/\s+/).map(token => token.replace(/[^A-Z0-9]/g, "")).find(Boolean);
+    if (!setCode && below && knownSets.exact.has(below) && !/^\d+$/.test(below)) setCode = below.toLowerCase();
+    const setGuess = !setCode && below && /^[A-Z0-9]{3,4}$/.test(below) ? below.toLowerCase() : undefined;
+
     candidates.push({
       raw,
       collectorNumber: found.value,
       setCode,
       language,
+      setGuess,
       weak: found.weak,
       strongSet: Boolean(language)
     });
@@ -177,113 +158,68 @@ export function parseScannerMetadata(
 
   const best =
     candidates.find(candidate => candidate.strongSet) ??
-    candidates.find(candidate => !candidate.weak);
+    candidates.find(candidate => !candidate.weak) ??
+    candidates[0];
 
-  if (!best) return { raw };
+  if (!best) {
+    // Nummer unleserlich: „SET • SPRACHE“ am Zeilenanfang hilft trotzdem weiter
+    for (const line of lines) {
+      const [set, language] = line.split(/\s+/).map(token => token.replace(/[^A-Z0-9]/g, "")).filter(Boolean);
+      if (set && language && knownSets.exact.has(set) && LANGUAGE_CODES.has(language)) return { raw, setCode: set.toLowerCase(), language: language.toLowerCase() };
+    }
+    return { raw };
+  }
   return {
     raw,
     collectorNumber: best.collectorNumber,
     ...(best.setCode ? { setCode: best.setCode } : {}),
-    ...(best.language ? { language: best.language } : {})
+    ...(best.language ? { language: best.language } : {}),
+    ...(best.setGuess ? { setGuess: best.setGuess } : {})
   };
 }
 
-function normalizeComparable(value: string | undefined): string {
-  return (value ?? "")
-    .normalize("NFKD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, "");
-}
+const oneOff = (a: string, b: string): boolean => {
+  if (Math.abs(a.length - b.length) > 1 || Math.min(a.length, b.length) < 2) return false;
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+  let j = 0;
+  while (j < Math.min(a.length, b.length) - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j += 1;
+  return Math.max(a.length, b.length) - i - j <= 1;
+};
 
-function editDistance(a: string, b: string): number {
-  if (a === b) return 0;
-  if (!a) return b.length;
-  if (!b) return a.length;
-
-  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
-  const curr = new Array<number>(b.length + 1);
-
-  for (let i = 1; i <= a.length; i += 1) {
-    curr[0] = i;
-    for (let j = 1; j <= b.length; j += 1) {
-      curr[j] = Math.min(
-        curr[j - 1] + 1,
-        prev[j] + 1,
-        prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
-      );
+/**
+ * Findet die Druckversion einer bekannten Karte anhand von Set-Kürzel und
+ * Nummer. Weil nur wenige Druckversionen infrage kommen, stört ein einzelnes
+ * falsch gelesenes Zeichen nicht. Mehrdeutiges bleibt offen (`null`).
+ */
+export function matchPrinting(printings: ScryfallCard[], readings: ScannerMetadata[]): ScryfallCard | null {
+  const seenSets = new Set(readings.map(reading => reading.setCode).filter(Boolean));
+  const timesRead = (number: string) => readings.filter(reading => reading.collectorNumber && normalizeCollectorNumber(reading.collectorNumber) === number).length;
+  let best: ScryfallCard | null = null;
+  let bestScore = 0;
+  let second = 0;
+  for (const card of printings) {
+    const set = card.set.toLowerCase();
+    const number = normalizeCollectorNumber(card.collector_number);
+    const onlyInSet = printings.filter(other => other.set === card.set).length === 1;
+    let score = 0;
+    for (const { setCode, setGuess, collectorNumber } of readings) {
+      const guessed = Boolean(setGuess && oneOff(setGuess, set));
+      const bySet = setCode ? (setCode === set ? 1 : -0.5) : guessed ? 0.4 : seenSets.size > 0 ? (seenSets.has(set) ? 0.4 : -0.5) : 0;
+      const read = collectorNumber ? normalizeCollectorNumber(collectorNumber) : "";
+      // Ohne Hinweis auf das Set zählt eine Nummer erst nach zweimaligem Lesen,
+      // und ähnliche Nummern („17“ und „117“) bleiben mehrdeutig
+      const alone = !setCode && !guessed && seenSets.size === 0;
+      const byNumber = !read || (alone && timesRead(read) < 2) ? 0 : read === number ? 1 : oneOff(read, number) ? (alone ? 0.7 : 0.5) : 0;
+      if (byNumber > 0) score = Math.max(score, byNumber + bySet);
+      // Nummer unleserlich, aber im gelesenen Set gibt es die Karte nur einmal
+      else if (setCode === set && onlyInSet) score = Math.max(score, 1);
     }
-    for (let j = 0; j <= b.length; j += 1) prev[j] = curr[j];
+    if (score > bestScore) {
+      second = bestScore;
+      best = card;
+      bestScore = score;
+    } else second = Math.max(second, score);
   }
-
-  return prev[b.length];
-}
-
-export function nameSimilarity(ocrName: string, cardName: string): number {
-  const a = normalizeComparable(ocrName);
-  const b = normalizeComparable(cardName);
-  if (!a || !b) return 0;
-  if (a === b) return 1;
-  if (a.includes(b) || b.includes(a)) return 0.9;
-  const distance = editDistance(a, b);
-  return Math.max(0, 1 - distance / Math.max(a.length, b.length));
-}
-
-export function scorePrinting(
-  card: ScryfallCard,
-  ocrName: string,
-  metadata: ScannerMetadata
-): RecognitionCandidate {
-  let score = 0;
-  const reasons: string[] = [];
-
-  const similarity = nameSimilarity(ocrName, card.name);
-  if (similarity >= 0.93) {
-    score += 40;
-    reasons.push("Name stimmt sehr gut überein");
-  } else if (similarity >= 0.75) {
-    score += 28;
-    reasons.push("Name wahrscheinlich erkannt");
-  } else if (similarity >= 0.55) {
-    score += 15;
-    reasons.push("Name teilweise erkannt");
-  }
-
-  if (metadata.setCode && card.set.toLowerCase() === metadata.setCode) {
-    score += 30;
-    reasons.push(`Set ${card.set.toUpperCase()} erkannt`);
-  }
-
-  if (
-    metadata.collectorNumber &&
-    normalizeComparable(card.collector_number) === normalizeComparable(metadata.collectorNumber)
-  ) {
-    score += 30;
-    reasons.push(`Collector Number ${card.collector_number} erkannt`);
-  }
-
-  if (metadata.language && card.lang?.toLowerCase() === metadata.language) {
-    score += 5;
-    reasons.push(`Sprache ${metadata.language.toUpperCase()} erkannt`);
-  }
-
-  return { card, score: Math.min(100, score), reasons };
-}
-
-export function rankPrintings(
-  cards: ScryfallCard[],
-  ocrName: string,
-  metadata: ScannerMetadata
-): RecognitionCandidate[] {
-  return cards
-    .map(card => scorePrinting(card, ocrName, metadata))
-    .sort((a, b) => b.score - a.score ||
-      (b.card.released_at ?? "").localeCompare(a.card.released_at ?? ""));
-}
-
-export function shouldIgnoreName(name: string): boolean {
-  const clean = normalizeOcrText(name);
-  if (clean.length < 2) return true;
-  const upper = clean.toUpperCase();
-  return NOISE_WORDS.has(upper) || /^\d+$/.test(clean);
+  return best && bestScore >= 0.85 && bestScore - second >= 0.39 ? best : null;
 }

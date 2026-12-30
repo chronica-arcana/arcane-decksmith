@@ -95,6 +95,43 @@ export function mergeIntoCollection(
   return [...changed.values()];
 }
 
+type Printing = { id: string; oracle_id?: string; set: string; collector_number: string };
+
+/** Gleiche Druckversion, auch wenn sie unter der ID einer anderen Sprache gespeichert ist. */
+const samePrinting = (card: CardRecord, id: string, oracleId: string | undefined, set: string, number: string) =>
+  card.id === id || (card.oracleId === oracleId && card.set.toLowerCase() === set.toLowerCase() && card.collectorNumber.toLowerCase() === number.toLowerCase());
+
+/** Datensatz nach einem Exemplar mehr; vorhandene Angaben bleiben erhalten. */
+export function withCopyAdded(collection: CardRecord[], fresh: CardRecord, now = Date.now()): CardRecord {
+  const existing = collection.find(card => samePrinting(card, fresh.id, fresh.oracleId, fresh.set, fresh.collectorNumber));
+  if (!existing) return fresh;
+  const counts = finishCountsFor(existing);
+  const added = finishCountsFor(fresh);
+  const next = { nonfoil: counts.nonfoil + added.nonfoil, foil: counts.foil + added.foil };
+  return {
+    ...existing,
+    count: next.nonfoil + next.foil,
+    finishCounts: next,
+    availableFinishes: fresh.availableFinishes,
+    ...(fresh.priceEur !== undefined ? { priceEur: fresh.priceEur } : {}),
+    ...(fresh.priceEurFoil !== undefined ? { priceEurFoil: fresh.priceEurFoil } : {}),
+    priceUpdatedAt: fresh.priceUpdatedAt,
+    gameChanger: fresh.gameChanger ?? existing.gameChanger,
+    foil: legacyFoilFlag(next),
+    updatedAt: now
+  };
+}
+
+/** Datensatz nach einem Exemplar weniger (`count: 0` = löschen); `null`, wenn keines da ist. */
+export function withCopyRemoved(collection: CardRecord[], card: Printing, finish: CardFinish, now = Date.now()): CardRecord | null {
+  const existing = collection.find(item => samePrinting(item, card.id, card.oracle_id, card.set, card.collector_number));
+  if (!existing) return null;
+  const counts = finishCountsFor(existing);
+  if (counts[finish] === 0) return null;
+  const next = { ...counts, [finish]: counts[finish] - 1 };
+  return { ...existing, count: next.nonfoil + next.foil, finishCounts: next, foil: legacyFoilFlag(next), updatedAt: now };
+}
+
 /** Übernimmt frische Scryfall-Metadaten in einen gespeicherten Datensatz. */
 export function refreshedCardRecord(
   card: CardRecord,

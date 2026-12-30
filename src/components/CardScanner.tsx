@@ -1,401 +1,316 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useDialogA11y } from "./useDialogA11y";
-import {
-  getCardByFuzzyName,
-  getCardsBySetAndCollectorNumbers,
-  getPrintings,
-  getSets,
-  imageFor,
-  type ScryfallCard,
-  type ScryfallSet
-} from "../scryfall";
+import { availableFinishes, euroPriceFor, getCardByFuzzyName, getCardBySetAndCollectorNumber, getCardNames, getPaperPrintings, getPrintedName, getSets, imageFor, type ScryfallCard, type ScryfallSet } from "../scryfall";
+import { openBackCamera, setTorch, stopCamera, supportsTorch } from "../scanner/camera";
+import { difference, shrink, type GrayImage, type Rect } from "../scanner/cardGeometry";
+import { FrameGrabber, guideFor, stripsFor } from "../scanner/frameReader";
+import { CardIdentifier } from "../scanner/identifier";
+import { NameIndex } from "../scanner/nameIndex";
+import { loadCardReader, releaseCardReader, type CardReader } from "../scanner/ocr";
 import type { CardFinish } from "../types";
-import {
-  captureScannerFullFrame,
-  openBackCamera,
-  setTorch,
-  stopCamera,
-  supportsTorch
-} from "../scanner/camera";
-import {
-  extractCardNameCandidates,
-  parseScannerMetadata,
-  rankPrintings,
-  shouldIgnoreName,
-  type RecognitionCandidate
-} from "../scanner/cardRecognition";
+import ScanPile from "./ScanPile";
+import "./scanner.css";
+import { useDialogA11y } from "./useDialogA11y";
 
 type CardScannerProps = {
-  open: boolean;
   onClose: () => void;
-  onAdd: (card: ScryfallCard, finish: CardFinish) => Promise<void>;
+  /** Ein Exemplar mehr (1) oder weniger (-1) in der Sammlung. */
+  onScan: (card: ScryfallCard, finish: CardFinish, delta: 1 | -1) => Promise<unknown>;
 };
 
-type TesseractWorker = {
-  recognize: (image: CanvasImageSource) => Promise<{ data: { text: string; confidence?: number } }>;
-  setParameters?: (params: Record<string, string>) => Promise<unknown>;
-  terminate: () => Promise<unknown>;
-};
+type Scanned = { key: number; card: ScryfallCard; finish: CardFinish };
+type Progress = { name?: string; setCode?: string; collectorNumber?: string };
 
-let tesseractWorkerPromise: Promise<TesseractWorker> | null = null;
-const exactPrintingCache = new Map<string, Promise<ScryfallCard[]>>();
-const fuzzyCardCache = new Map<string, Promise<ScryfallCard | null>>();
-const SCAN_DELAY_MS = 380;
-const HIGH_CONFIDENCE = 92;
-const MEDIUM_CONFIDENCE = 60;
+/** So lange wartet der Scanner auf Set und Nummer, bevor er die Versionen zur Auswahl zeigt. */
+const CHOICE_AFTER_MS = 1800;
+const TIP_AFTER_MS = 6000;
+/** Unterschied zum Bild der erkannten Karte, ab dem eine neue Karte erwartet wird. */
+const NEW_SCENE = 13;
+const MOVING = 9;
 
-function finishOptions(card: ScryfallCard): CardFinish[] {
-  const result: CardFinish[] = [];
-  const finishes = new Set(card.finishes ?? []);
-  if (card.nonfoil || finishes.has("nonfoil") || card.prices?.eur) result.push("nonfoil");
-  if (card.foil || finishes.has("foil") || card.prices?.eur_foil) result.push("foil");
-  return result.length > 0 ? result : ["nonfoil"];
+const pause = (ms: number) => new Promise(resolve => window.setTimeout(resolve, ms));
+const smallImage = (card: ScryfallCard) => card.image_uris?.small ?? card.card_faces?.[0]?.image_uris?.small ?? imageFor(card);
+
+function finishFor(card: ScryfallCard, wanted: CardFinish): CardFinish {
+  const options = availableFinishes(card);
+  return options.length === 0 || options.includes(wanted) ? wanted : options[0];
 }
 
-/**
- * Tesseract kommt als npm-Abhängigkeit (versioniert über package-lock) und wird
- * erst beim Öffnen des Scanners per dynamic import geladen. Das Worker-Script
- * wird mitgebündelt und vom eigenen Origin ausgeliefert; WASM-Core und
- * Sprachdaten lädt tesseract.js in der zur Paketversion passenden Version.
- */
-async function loadTesseract(): Promise<TesseractWorker> {
-  if (!tesseractWorkerPromise) {
-    tesseractWorkerPromise = Promise.all([
-      import("tesseract.js"),
-      import("tesseract.js/dist/worker.min.js?url")
-    ])
-      .then(async ([tesseract, workerUrl]) => {
-        const worker = await tesseract.createWorker(["eng", "deu"], 1, {
-          workerPath: workerUrl.default
-        });
-        // Sparse text eignet sich besser, wenn die ganze Kamerafläche gelesen wird.
-        await worker.setParameters({ tessedit_pageseg_mode: tesseract.PSM.SPARSE_TEXT });
-        return worker as unknown as TesseractWorker;
-      })
-      .catch(error => {
-        tesseractWorkerPromise = null;
-        throw error instanceof Error
-          ? error
-          : new Error("Texterkennung konnte nicht geladen werden.");
-      });
-  }
-
-  return tesseractWorkerPromise;
-}
-
-/** Beendet den Tesseract-Worker (gibt Speicher und WASM-Instanz frei). */
-function terminateTesseract(): void {
-  const pending = tesseractWorkerPromise;
-  tesseractWorkerPromise = null;
-  void pending
-    ?.then(worker => worker.terminate())
-    .catch(() => undefined);
-}
-
-async function lookupExactPrinting(
-  setCode: string,
-  collectorNumber: string
-): Promise<ScryfallCard[]> {
-  const key = `${setCode.toLowerCase()}:${collectorNumber.toLowerCase()}`;
-  let pending = exactPrintingCache.get(key);
-  if (!pending) {
-    pending = getCardsBySetAndCollectorNumbers(setCode, [collectorNumber])
-      .then(result => result.cards)
-      .catch(error => {
-        exactPrintingCache.delete(key);
-        throw error;
-      });
-    exactPrintingCache.set(key, pending);
-  }
-  return pending;
-}
-
-async function lookupFuzzyCard(name: string): Promise<ScryfallCard | null> {
-  const key = name.trim().toLocaleLowerCase();
-  let pending = fuzzyCardCache.get(key);
-  if (!pending) {
-    pending = getCardByFuzzyName(name).catch(error => {
-      fuzzyCardCache.delete(key);
-      throw error;
-    });
-    fuzzyCardCache.set(key, pending);
-  }
-  return pending;
-}
-
-export default function CardScanner({ open, onClose, onAdd }: CardScannerProps) {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+export default function CardScanner({ onClose, onScan }: CardScannerProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  useDialogA11y(dialogRef, onClose);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const workerRef = useRef<TesseractWorker | null>(null);
-  const scanTimerRef = useRef<number | null>(null);
-  const cancelledRef = useRef(false);
-  const scanningRef = useRef(false);
-  const stableRef = useRef<{ id: string; count: number }>({ id: "", count: 0 });
+  const guideRef = useRef<Rect | null>(null);
+  useDialogA11y(dialogRef, onClose);
 
-  const [sets, setSets] = useState<ScryfallSet[]>([]);
+  const [guide, setGuide] = useState<Rect | null>(null);
+  const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
-  const [candidates, setCandidates] = useState<RecognitionCandidate[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
+  const [progress, setProgress] = useState<Progress>({});
+  const [choices, setChoices] = useState<ScryfallCard[]>([]);
+  const [scanned, setScanned] = useState<Scanned[]>([]);
+  /** Zuletzt abgelegte Karte; nur sie wird im Stapel animiert. */
+  const [newest, setNewest] = useState<number | null>(null);
+  const [recognized, setRecognized] = useState(false);
+  const [showTip, setShowTip] = useState(false);
   const [finish, setFinish] = useState<CardFinish>("nonfoil");
-  const [adding, setAdding] = useState(false);
   const [torchAvailable, setTorchAvailable] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
-  const [paused, setPaused] = useState(false);
-  const [addedMessage, setAddedMessage] = useState("");
 
-  const selected = useMemo(
-    () => candidates.find(candidate => candidate.card.id === selectedId) ?? candidates[0] ?? null,
-    [candidates, selectedId]
-  );
+  const nextKey = useRef(1);
+  const finishRef = useRef(finish);
+  const onScanRef = useRef(onScan);
+  /** Vom Scan-Ablauf gesetzt: hält an, bis eine andere Karte im Bild liegt. */
+  const holdRef = useRef<() => void>(() => undefined);
+  const lastCardRef = useRef<string | null>(null);
+  useEffect(() => {
+    finishRef.current = finish;
+    onScanRef.current = onScan;
+  });
+
+  const add = useCallback((card: ScryfallCard, wanted: CardFinish) => {
+    const entry: Scanned = { key: nextKey.current++, card, finish: finishFor(card, wanted) };
+    lastCardRef.current = card.id;
+    setScanned(current => [...current, entry]);
+    setNewest(entry.key);
+    setNotice("");
+    setChoices([]);
+    setProgress({ name: card.name, setCode: card.set, collectorNumber: card.collector_number });
+    setRecognized(true);
+    navigator.vibrate?.(45);
+    // Gespeichert wird im Hintergrund: Die nächste Karte muss darauf nicht warten
+    onScanRef.current(card, entry.finish, 1).catch(cause => {
+      console.error("Gescannte Karte nicht gespeichert:", cause);
+      setScanned(current => current.filter(item => item.key !== entry.key));
+      setNewest(current => (current === entry.key ? null : current));
+      if (lastCardRef.current === card.id) lastCardRef.current = null;
+      setNotice(`${card.name} wurde nicht gespeichert. Bitte noch einmal scannen.`);
+    });
+  }, []);
 
   useEffect(() => {
-    if (!selected) return;
-    const options = finishOptions(selected.card);
-    if (!options.includes(finish)) setFinish(options[0]);
-  }, [finish, selected]);
-
-  useEffect(() => {
-    if (!open) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = previousOverflow;
     };
-  }, [open]);
+  }, []);
 
   useEffect(() => {
-    if (!open) return;
+    const video = videoRef.current;
+    if (!video) return;
+    const measure = () => {
+      const { clientWidth, clientHeight } = video;
+      if (!clientWidth || !clientHeight) return;
+      const next = guideFor(clientWidth, clientHeight, 64, Math.min(250, clientHeight * 0.32));
+      guideRef.current = next;
+      setGuide(next);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(video);
+    return () => observer.disconnect();
+  }, []);
 
-    cancelledRef.current = false;
-    setError("");
-    setCandidates([]);
-    setSelectedId(null);
-    setAddedMessage("");
-    setPaused(false);
-    stableRef.current = { id: "", count: 0 };
+  useEffect(() => {
+    let active = true;
+    let sets: ScryfallSet[] = [];
+    let names: NameIndex | null = null;
+    let reader: CardReader | null = null;
+    const grabber = new FrameGrabber();
+
+    // Zustand der gerade betrachteten Karte
+    let current: GrayImage | null = null;
+    let held: GrayImage | null = null;
+    let scene: GrayImage | null = null;
+    let attempt = 0;
+    let since = performance.now();
+    let nameSince = 0;
+
+    const startOver = () => {
+      identifier.reset();
+      since = performance.now();
+      nameSince = 0;
+      setProgress({});
+      setChoices([]);
+      setRecognized(false);
+      setShowTip(false);
+    };
+
+    const evaluate = () => {
+      if (!active || held) return;
+      const result = identifier.result();
+      if (result.status === "found") {
+        holdRef.current();
+        if (result.card.id === lastCardRef.current) {
+          setProgress({ name: result.card.name, setCode: result.card.set, collectorNumber: result.card.collector_number });
+          setRecognized(true);
+          setNotice("Dieselbe Karte wie eben. Für ein weiteres Exemplar auf +1 tippen.");
+        } else add(result.card, finishRef.current);
+        return;
+      }
+      const { name, setCode, collectorNumber, printings } = result;
+      setProgress(before => (before.name === name && before.setCode === setCode && before.collectorNumber === collectorNumber ? before : { name, setCode, collectorNumber }));
+      const now = performance.now();
+      if (name && !nameSince) nameSince = now;
+      if (nameSince && now - nameSince > CHOICE_AFTER_MS && printings.length > 0) {
+        // Gelesenes Set zuerst
+        const sorted = [...printings].sort((a, b) => Number(b.set === setCode) - Number(a.set === setCode));
+        setChoices(before => (before.length === sorted.length && before[0]?.id === sorted[0].id ? before : sorted));
+      }
+      setShowTip(!name && now - since > TIP_AFTER_MS);
+    };
+
+    const identifier = new CardIdentifier({
+      names: () => names,
+      sets: () => sets,
+      exact: getCardBySetAndCollectorNumber,
+      printedName: getPrintedName,
+      printings: getPaperPrintings,
+      translate: async reading => (await getCardByFuzzyName(reading))?.name ?? null
+    }, evaluate);
+
+    holdRef.current = () => {
+      held = current;
+      attempt = 0;
+      identifier.reset();
+    };
+
+    const scan = async () => {
+      let previous: GrayImage | null = null;
+      let skipped = 0;
+      let changed = 0;
+      while (active) {
+        const video = videoRef.current;
+        const frame = video && guideRef.current && !document.hidden && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA ? grabber.grab(video, guideRef.current) : null;
+        if (!frame || !reader) {
+          await pause(120);
+          continue;
+        }
+        current = shrink(frame.image, 28, 38);
+        const motion: number = previous ? difference(current, previous) : 0;
+        previous = current;
+
+        if (held) {
+          changed = difference(current, held) > NEW_SCENE ? changed + 1 : 0;
+          if (changed >= 2) {
+            held = null;
+            scene = null;
+            changed = 0;
+            startOver();
+          } else await pause(70);
+          continue;
+        }
+        // Während der Bewegung ist die Schrift verwischt; kurz auf Ruhe warten, aber nicht endlos
+        if (motion > MOVING && skipped < 6) {
+          skipped += 1;
+          await pause(45);
+          continue;
+        }
+        skipped = 0;
+        if (scene && difference(current, scene) > NEW_SCENE) startOver();
+        scene = current;
+
+        try {
+          const strips = stripsFor(frame.image, frame.guide, attempt);
+          const text = await reader.read(strips.title, strips.collector);
+          if (!active) return;
+          // Bis dahin kann eine Antwort von Scryfall die Karte schon bestimmt haben
+          if (held) continue;
+          identifier.observe(text.title, text.collector);
+          evaluate();
+          attempt += 1;
+        } catch (cause) {
+          console.error("Scanner: Bild nicht gelesen", cause);
+          await pause(300);
+        }
+        // Dem Browser Zeit zum Zeichnen lassen
+        await pause(0);
+      }
+    };
 
     const boot = async () => {
       try {
-        const [catalog, stream, worker] = await Promise.all([
-          getSets(),
-          openBackCamera(),
-          loadTesseract()
-        ]);
-
-        if (cancelledRef.current) {
-          stopCamera(stream);
-          return;
-        }
-
-        setSets(catalog);
-        streamRef.current = stream;
-        workerRef.current = worker;
-
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play();
-        }
-
-        setTorchAvailable(supportsTorch(stream));
+        // Kamera sofort zeigen, die Texterkennung lädt daneben
+        const camera = openBackCamera().then(async stream => {
+          if (!active) return stopCamera(stream);
+          streamRef.current = stream;
+          setTorchAvailable(supportsTorch(stream));
+          if (videoRef.current) {
+            videoRef.current.srcObject = stream;
+            await videoRef.current.play();
+          }
+        });
+        void getCardNames().then(async list => {
+          await pause(0);
+          if (active) names = new NameIndex(list);
+        }).catch(cause => console.warn("Scanner: Namensverzeichnis nicht geladen", cause));
+        [, sets, reader] = await Promise.all([camera, getSets(), loadCardReader()]);
+        if (!active) return;
+        since = performance.now();
+        setReady(true);
+        await scan();
       } catch (cause) {
+        if (!active || (cause instanceof DOMException && cause.name === "AbortError")) return;
         console.error(cause);
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : "Kamera oder Texterkennung konnte nicht gestartet werden."
-        );
+        setError(cause instanceof DOMException && cause.name === "NotAllowedError"
+          ? "Der Zugriff auf die Kamera ist nicht erlaubt. Bitte erlaube ihn in den Browser-Einstellungen für diese Seite."
+          : cause instanceof Error ? cause.message : "Kamera oder Texterkennung konnte nicht gestartet werden.");
       }
     };
-
     void boot();
 
     return () => {
-      cancelledRef.current = true;
-      if (scanTimerRef.current !== null) window.clearTimeout(scanTimerRef.current);
-      scanTimerRef.current = null;
+      active = false;
+      identifier.reset();
       stopCamera(streamRef.current);
       streamRef.current = null;
-      workerRef.current = null;
-      scanningRef.current = false;
-      terminateTesseract();
+      releaseCardReader();
     };
-  }, [open]);
+  }, [add]);
 
-  useEffect(() => {
-    if (!open || error || paused || !sets.length) return;
+  const last = scanned.at(-1);
 
-    const schedule = (delay = SCAN_DELAY_MS) => {
-      if (cancelledRef.current || paused) return;
-      scanTimerRef.current = window.setTimeout(() => void scanOnce(), delay);
-    };
-
-    const scanOnce = async () => {
-      if (scanningRef.current || cancelledRef.current || paused) return;
-      const video = videoRef.current;
-      const worker = workerRef.current;
-      if (!video || !worker || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
-        schedule(500);
-        return;
-      }
-
-      scanningRef.current = true;
-
-      try {
-        // Vollbild-Scan: Ein OCR-Lauf liest den kompletten sichtbaren Kamerabereich.
-        // Set + Collector Number bleiben der schnelle und eindeutige Primärpfad.
-        const fullFrame = captureScannerFullFrame(video);
-        if (!fullFrame) {
-          schedule(250);
-          return;
-        }
-
-        const ocrResult = await worker.recognize(fullFrame);
-        if (cancelledRef.current) return;
-
-        const rawText = ocrResult.data.text;
-        const parsedMetadata = parseScannerMetadata(rawText, sets);
-        let ranked: RecognitionCandidate[] = [];
-        let exactPrinting = false;
-
-        if (parsedMetadata.setCode && parsedMetadata.collectorNumber) {
-          const exactCards = await lookupExactPrinting(
-            parsedMetadata.setCode,
-            parsedMetadata.collectorNumber
-          );
-
-          if (exactCards.length > 0) {
-            ranked = rankPrintings(exactCards, "", parsedMetadata).map(candidate => ({
-              ...candidate,
-              score: Math.max(candidate.score, 98)
-            }));
-            exactPrinting = true;
-          }
-        }
-
-        // Fallback: Wenn im Vollbild keine eindeutige Set-/Nummer-Kombination
-        // lesbar war, testen wir einige plausible Textzeilen als Kartennamen.
-        if (ranked.length === 0) {
-          const nameCandidates = extractCardNameCandidates(rawText);
-          for (const name of nameCandidates) {
-            if (shouldIgnoreName(name)) continue;
-            const fuzzy = await lookupFuzzyCard(name);
-            if (!fuzzy) continue;
-            const printings = await getPrintings(fuzzy);
-            const candidateRanking = rankPrintings(printings, name, parsedMetadata).slice(0, 8);
-            if (candidateRanking.length > 0 && candidateRanking[0].score > (ranked[0]?.score ?? -1)) {
-              ranked = candidateRanking;
-            }
-          }
-        }
-
-        if (ranked.length === 0) {
-          stableRef.current = { id: "", count: 0 };
-          setCandidates([]);
-          setSelectedId(null);
-          schedule(380);
-          return;
-        }
-
-        const top = ranked[0];
-
-        // Ein gültiger Scryfall-Treffer über Set + Collector Number ist bereits
-        // eindeutig. Dafür ist kein zweiter OCR-Durchlauf nötig.
-        if (exactPrinting) {
-          stableRef.current = { id: top.card.id, count: 1 };
-          setCandidates(ranked);
-          setSelectedId(top.card.id);
-          setPaused(true);
-          return;
-        }
-
-        const stable = stableRef.current.id === top.card.id
-          ? { id: top.card.id, count: stableRef.current.count + 1 }
-          : { id: top.card.id, count: 1 };
-        stableRef.current = stable;
-
-        const stabilityBonus = stable.count >= 2 ? 5 : 0;
-        const adjusted = ranked.map((candidate, index) =>
-          index === 0
-            ? { ...candidate, score: Math.min(100, candidate.score + stabilityBonus) }
-            : candidate
-        );
-
-        setCandidates(adjusted);
-        setSelectedId(top.card.id);
-
-        const score = adjusted[0].score;
-        if (score >= HIGH_CONFIDENCE && stable.count >= 2) {
-          setPaused(true);
-        } else if (score >= MEDIUM_CONFIDENCE) {
-          setPaused(true);
-        } else {
-          schedule(420);
-        }
-      } catch (cause) {
-        console.error(cause);
-        schedule(600);
-      } finally {
-        scanningRef.current = false;
-      }
-    };
-
-    schedule(180);
-    return () => {
-      if (scanTimerRef.current !== null) window.clearTimeout(scanTimerRef.current);
-      scanTimerRef.current = null;
-    };
-  }, [error, open, paused, sets]);
-
-  if (!open) return null;
-
-  const resumeScanning = () => {
-    setCandidates([]);
-    setSelectedId(null);
-    setAddedMessage("");
-    stableRef.current = { id: "", count: 0 };
-    setPaused(false);
+  const undo = () => {
+    if (!last) return;
+    setScanned(current => current.filter(item => item.key !== last.key));
+    setNewest(null);
+    lastCardRef.current = null;
+    setNotice(`${last.card.name} wieder entfernt.`);
+    onScan(last.card, last.finish, -1).catch(cause => {
+      console.error("Karte nicht entfernt:", cause);
+      setNotice(`${last.card.name} konnte nicht aus der Sammlung entfernt werden.`);
+    });
   };
 
-  const addSelected = async () => {
-    if (!selected || adding) return;
-    setAdding(true);
-    try {
-      await onAdd(selected.card, finish);
-      if (navigator.vibrate) navigator.vibrate(80);
-      setAddedMessage(`${selected.card.name} wurde zur Sammlung hinzugefügt.`);
-      window.setTimeout(() => {
-        if (!cancelledRef.current) resumeScanning();
-      }, 1200);
-    } catch (cause) {
-      console.error(cause);
-      setError(cause instanceof Error ? cause.message : "Karte konnte nicht gespeichert werden.");
-    } finally {
-      setAdding(false);
-    }
+  const choose = (card: ScryfallCard) => {
+    holdRef.current();
+    add(card, finish);
   };
 
   const toggleTorch = async () => {
-    const stream = streamRef.current;
-    if (!stream) return;
-    const next = !torchOn;
-    if (await setTorch(stream, next)) setTorchOn(next);
+    if (streamRef.current && await setTorch(streamRef.current, !torchOn)) setTorchOn(!torchOn);
   };
+
+  const steps = [["Name", progress.name], ["Set", progress.setCode?.toUpperCase()], ["Nummer", progress.collectorNumber]] as const;
 
   return createPortal(
     <div ref={dialogRef} className="scanner-backdrop" role="dialog" aria-modal="true" aria-label="Kartenscanner">
       <div className="scanner-shell">
         <div className="scanner-camera">
           <video ref={videoRef} playsInline muted autoPlay />
-          <button className="scanner-close" type="button" onClick={onClose} aria-label="Scanner schließen">×</button>
-          {!paused && !error && <div className="scanner-sweep" aria-hidden="true" />}
-          {torchAvailable && (
-            <button className="scanner-torch secondary" type="button" onClick={() => void toggleTorch()}>
-              {torchOn ? "Licht aus" : "Licht an"}
-            </button>
+          {guide && !error && (
+            <div className={`scanner-guide${recognized ? " done" : ""}`} aria-hidden="true" style={{ left: guide.x, top: guide.y, width: guide.width, height: guide.height }} />
           )}
+        </div>
+
+        <div className="scanner-top">
+          {torchAvailable && (
+            <button className="secondary" type="button" aria-pressed={torchOn} onClick={() => void toggleTorch()}>{torchOn ? "Licht aus" : "Licht an"}</button>
+          )}
+          <button className="scanner-close" type="button" onClick={onClose} aria-label="Scanner schließen">×</button>
         </div>
 
         {error ? (
@@ -405,69 +320,48 @@ export default function CardScanner({ open, onClose, onAdd }: CardScannerProps) 
             <button className="secondary" type="button" onClick={onClose}>Schließen</button>
           </div>
         ) : (
-          <div className="scanner-panel">
-            {addedMessage && <div className="scanner-success">✓ {addedMessage}</div>}
-
-            {selected ? (
-              <div className="scanner-result">
-                <div className="scanner-result-main">
-                  {imageFor(selected.card) && (
-                    <img src={imageFor(selected.card)} alt={selected.card.name} />
-                  )}
+          <>
+            <ScanPile newest={newest} cards={scanned.map(({ key, card, finish: used }) => ({ key, name: card.name, image: smallImage(card), price: euroPriceFor(card, used) }))} />
+            <div className={`scanner-panel${last ? " with-pile" : ""}`}>
+              {choices.length > 0 && (
+                <div className="scanner-choices">
+                  <p>{progress.name}: Welche Version ist es?</p>
                   <div>
-                    <h3>{selected.card.name}</h3>
-                    <p>
-                      <strong>Set:</strong> {selected.card.set_name ?? selected.card.set.toUpperCase()} ({selected.card.set.toUpperCase()})
-                    </p>
-                    <p><strong>Nummer:</strong> {selected.card.collector_number}</p>
+                    {choices.map(card => (
+                      <button key={card.id} type="button" className="secondary" onClick={() => choose(card)} aria-label={`${card.set_name ?? card.set}, Nummer ${card.collector_number}`}>
+                        {smallImage(card) && <img src={smallImage(card)} alt="" loading="lazy" />}
+                        <span>{card.set.toUpperCase()} · {card.collector_number}</span>
+                      </button>
+                    ))}
                   </div>
                 </div>
+              )}
 
-                {candidates.length > 1 && (
-                  <label className="scanner-version-select">
-                    <span>Version</span>
-                    <select
-                      value={selected.card.id}
-                      onChange={event => setSelectedId(event.target.value)}
-                    >
-                      {candidates.map(candidate => (
-                        <option key={candidate.card.id} value={candidate.card.id}>
-                          {candidate.card.set_name ?? candidate.card.set.toUpperCase()} ({candidate.card.set.toUpperCase()}) · #{candidate.card.collector_number}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+              <div className="scanner-status" aria-live="polite">
+                {!ready ? <p>Texterkennung wird geladen …</p> : (
+                  <ul>
+                    {steps.map(([label, value]) => <li key={label} className={value ? "read" : ""}><small>{label}</small>{value ?? "…"}</li>)}
+                  </ul>
                 )}
+                {ready && notice && <p>{notice}</p>}
+                {ready && !notice && !progress.name && <p>{showTip ? "Nichts erkannt: Karte ganz in den Rahmen legen, Spiegelungen vermeiden." : last ? "Nächste Karte in den Rahmen legen." : "Karte in den Rahmen legen."}</p>}
+              </div>
 
-                <div className="scanner-finish-row">
-                  {finishOptions(selected.card).map(option => (
-                    <label key={option}>
-                      <input
-                        type="radio"
-                        name="scanner-finish"
-                        value={option}
-                        checked={finish === option}
-                        onChange={() => setFinish(option)}
-                      />
-                      {option === "foil" ? "Foil" : "Non-Foil"}
-                    </label>
+              <div className="scanner-actions">
+                <div className="scanner-finish" role="group" aria-label="Ausführung der nächsten Karten">
+                  {(["nonfoil", "foil"] as const).map(option => (
+                    <button key={option} type="button" aria-pressed={finish === option} onClick={() => setFinish(option)}>{option === "foil" ? "Foil" : "Normal"}</button>
                   ))}
                 </div>
-
-                <div className="scanner-result-actions">
-                  <button className="secondary" type="button" onClick={resumeScanning}>Neu scannen</button>
-                  <button type="button" onClick={() => void addSelected()} disabled={adding}>
-                    {adding ? "Speichern…" : "+1 zur Sammlung"}
-                  </button>
-                </div>
+                {last && (
+                  <>
+                    <button className="secondary" type="button" onClick={undo} aria-label={`${last.card.name} wieder entfernen`}>Rückgängig</button>
+                    <button className="primary" type="button" onClick={() => add(last.card, finish)} aria-label={`Noch ein Exemplar von ${last.card.name}`}>+1</button>
+                  </>
+                )}
               </div>
-            ) : (
-              <div className="scanner-hint">
-                <strong>Karte ins Kamerabild halten.</strong>
-                <span>Der gesamte sichtbare Bereich wird gescannt.</span>
-              </div>
-            )}
-          </div>
+            </div>
+          </>
         )}
       </div>
     </div>,
