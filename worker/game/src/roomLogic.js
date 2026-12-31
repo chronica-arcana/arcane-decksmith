@@ -2,7 +2,7 @@
  * Reine Raumlogik (ohne Cloudflare-Abhängigkeiten, daher in Node testbar):
  * Räume anlegen, Spieler aufnehmen und entfernen, „bereit“, Start, Ablauf, Sicht pro Spieler.
  *
- * Festlegungen: Standard = 2 Spieler, Commander = 2 bis 4 Spieler. Ein Raum läuft nach 24 Stunden ab.
+ * Festlegungen: Standard = 2 Spieler, Commander = 2 bis 4 Spieler; gegen Bots in beiden Formaten bis zu 3 Gegner. Ein Raum läuft nach 24 Stunden ab.
  * Verlässt der Gastgeber den Raum, wird der Raum geschlossen.
  */
 
@@ -13,6 +13,8 @@ export const FORMAT_LIMITS = {
   standard: { min: 2, max: 2 },
   commander: { min: 2, max: 4 }
 };
+/** So viele Bots können gleichzeitig gegen den Gastgeber spielen. */
+export const MAX_BOTS = 3;
 export const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 export const CODE_LENGTH = 6;
 
@@ -37,7 +39,7 @@ export function deckSummary(snapshot) {
   return { id: snapshot.deckId, name: snapshot.name, cardCount: snapshot.totalCards };
 }
 
-export function createRoom({ code, hostId, hostName, format, maxPlayers, deck, botDeck, now, ttlMs = ROOM_TTL_MS }) {
+export function createRoom({ code, hostId, hostName, format, maxPlayers, deck, botDecks = [], now, ttlMs = ROOM_TTL_MS }) {
   const room = {
     version: ROOM_VERSION,
     code,
@@ -49,11 +51,12 @@ export function createRoom({ code, hostId, hostName, format, maxPlayers, deck, b
     expiresAt: now + ttlMs,
     players: { [hostId]: { name: hostName, seat: 0, ready: false, deck, joinedAt: now } }
   };
-  // Bot-Gegner: spielt mit einem Deck des Gastgebers, ist immer bereit und besetzt den zweiten Platz.
-  if (botDeck) {
-    room.maxPlayers = 2;
-    room.players[`bot-${code}`] = { name: "Bot", seat: 1, ready: true, bot: true, deck: botDeck, joinedAt: now };
-  }
+  // Bot-Gegner: spielen mit Decks des Gastgebers, sind immer bereit und besetzen die Plätze nach ihm.
+  const bots = botDecks.slice(0, MAX_BOTS);
+  if (bots.length > 0) room.maxPlayers = bots.length + 1;
+  bots.forEach((bot, index) => {
+    room.players[`bot-${code}${index === 0 ? "" : `-${index + 1}`}`] = { name: bots.length === 1 ? "Bot" : `Bot ${index + 1}`, seat: index + 1, ready: true, bot: true, deck: bot, joinedAt: now };
+  });
   return room;
 }
 

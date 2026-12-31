@@ -153,12 +153,22 @@ describe("Sichten", () => {
 
 describe("Bot-Gegner", () => {
   it("besetzt den zweiten Platz, ist bereit und zählt als online", () => {
-    const room = createRoom({ code: "ABC234", hostId: "u1", hostName: "Ich", format: "commander", maxPlayers: 4, deck: { deckId: "a", name: "A", totalCards: 100 }, botDeck: { deckId: "b", name: "B", totalCards: 100 }, now: 0 });
+    const room = createRoom({ code: "ABC234", hostId: "u1", hostName: "Ich", format: "commander", maxPlayers: 4, deck: { deckId: "a", name: "A", totalCards: 100 }, botDecks: [{ deckId: "b", name: "B", totalCards: 100 }], now: 0 });
     expect(room.maxPlayers).toBe(2);
     const view = roomView(room, "u1", ["u1"]);
     const bot = view.players.find(player => player.bot);
     expect(bot).toMatchObject({ ready: true, online: true, seat: 1 });
     room.players.u1.ready = true;
     expect(canStart(room, "u1")).toEqual({ ok: true });
+  });
+
+  it("bis zu drei Bots, in beiden Formaten, mit eigenen Namen und Kennungen", () => {
+    const decks = ["b", "c", "d", "e"].map(id => ({ deckId: id, name: id, totalCards: 60 }));
+    for (const format of ["standard", "commander"]) {
+      const room = createRoom({ code: "ABC234", hostId: "u1", hostName: "Ich", format, deck: { deckId: "a", name: "A", totalCards: 60 }, botDecks: decks, now: 0 });
+      expect(room.maxPlayers).toBe(4);
+      const bots = roomView(room, "u1", ["u1"]).players.filter(player => player.bot);
+      expect(bots.map(bot => [bot.userId, bot.name, bot.seat, bot.deck.id])).toEqual([["bot-ABC234", "Bot 1", 1, "b"], ["bot-ABC234-2", "Bot 2", 2, "c"], ["bot-ABC234-3", "Bot 3", 3, "d"]]);
+    }
   });
 });

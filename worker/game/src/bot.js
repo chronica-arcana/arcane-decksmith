@@ -13,6 +13,32 @@ const { defOf, powerOf, toughnessOf, hasKeyword, cannotBlockReason, attackTarget
 export const BOT_PREFIX = "bot-";
 export const isBotId = userId => typeof userId === "string" && userId.startsWith(BOT_PREFIX);
 
+/** Pause vor einer Bot-Aktion: Passen geht schneller, alles andere (Land, Zauber, Angriff, Block) bekommt Zeit zum Nachvollziehen. */
+const PASS_DELAY_MS = 1200;
+const ACTION_DELAY_MS = 2600;
+const UNWATCHED_DELAY_MS = 150;
+
+/** Bei mehreren Bots teilen sie sich die Pause beim Passen, sonst wartet man auf jede Reaktion mehrfach. Ist kein Mensch mehr im Spiel, spielen sie schnell zu Ende. */
+export function botDelay(game, action) {
+  const living = game.seats.filter(id => !game.players[id].eliminated);
+  const bots = living.filter(isBotId).length;
+  if (bots === living.length) return UNWATCHED_DELAY_MS;
+  return action?.type === "pass" ? Math.round(PASS_DELAY_MS / Math.max(1, bots)) : ACTION_DELAY_MS;
+}
+
+/**
+ * Gegner in der Reihenfolge, in der der Bot sie angreift: wenig Leben und wenige ungetappte Kreaturen zuerst, bei Gleichstand der nächste in
+ * Zugreihenfolge. So greifen mehrere Bots nicht alle denselben Spieler an, nur weil er auf dem ersten Platz sitzt.
+ */
+export function rankOpponents(game, botId) {
+  const { seats, players } = game;
+  const at = seats.indexOf(botId);
+  const order = seats.map((_, i) => seats[(at + i) % seats.length]).slice(1).filter(id => !players[id].eliminated);
+  const guards = id => players[id].battlefield.filter(card => !game.cards[card].tapped && defOf(game, game.cards[card]).types.creature).length;
+  const score = new Map(order.map(id => [id, players[id].life + 3 * guards(id)]));
+  return order.sort((a, b) => score.get(a) - score.get(b));
+}
+
 const HOSTILE = new Set(["damage", "destroy", "exile", "bounce", "tap", "counterSpell"]);
 const FRIENDLY = new Set(["counters", "pump", "untap", "attach", "grantTemp"]);
 
@@ -73,7 +99,7 @@ function pickTarget(game, botId, options, intent, damage) {
   const kill = damage ? foeCards.filter(id => toughnessOf(game, game.cards[id]) - game.cards[id].damage <= damage) : [];
   const best = list => [...list].sort((a, b) => value(viewOf(game, b)) - value(viewOf(game, a)))[0];
   if (kill.length > 0) return best(kill);
-  if (foePlayers.length > 0 && (damage || foeCards.length === 0)) return foePlayers.sort((a, b) => game.players[a].life - game.players[b].life)[0];
+  if (foePlayers.length > 0 && (damage || foeCards.length === 0)) return rankOpponents(game, botId).find(id => foePlayers.includes(id)) ?? foePlayers[0];
   if (foeCards.length > 0) return best(foeCards);
   return foePlayers[0] ?? null;
 }
@@ -122,9 +148,9 @@ function mulliganDecision(game, botId) {
 
 function declareAttackers(game, botId) {
   const me = game.players[botId];
-  const opponents = game.seats.filter(id => id !== botId && !game.players[id].eliminated);
+  const opponents = rankOpponents(game, botId);
   if (opponents.length === 0) return { type: "pass" };
-  const target = [...opponents].sort((a, b) => game.players[a].life - game.players[b].life)[0];
+  const [target] = opponents;
   const foes = game.players[target].battlefield.map(id => game.cards[id]).filter(card => {
     const def = defOf(game, card);
     return def.types.creature && !card.tapped;

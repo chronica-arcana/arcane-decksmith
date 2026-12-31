@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { DragEvent, MouseEvent } from "react";
-import type { CardAbility, GameAction, GameCard, GameView, GameZone, PayRequirement, TargetOption } from "../../gameClient";
+import type { CardAbility, GameAction, GameCard, GamePlayer, GameView, GameZone, PayRequirement, TargetOption } from "../../gameClient";
 import { blockLimit } from "../../gameClient";
 import tableImage from "../../assets/game/table.webp";
 import ActionBar, { passInfo, type ActionBarProps } from "./ActionBar";
@@ -17,12 +17,14 @@ import ContextMenu, { type MenuItem } from "./ContextMenu";
 import FxLayer from "./FxLayer";
 import ManaCounter from "./ManaCounter";
 import MulliganScreen from "./MulliganScreen";
+import OpponentTabs from "./OpponentTabs";
 import PhaseStrip from "./PhaseStrip";
 import PlayerZone from "./PlayerZone";
 import FullscreenButton from "./FullscreenButton";
 import RotateHint from "./RotateHint";
 import ManaPick from "./ManaPick";
 import SettingsDialog from "./SettingsDialog";
+import { shownOpponent, turnKey, type ViewedOpponent } from "./shownOpponent";
 import { usesTouch } from "./touchInput";
 import "./battlefield.css";
 
@@ -46,7 +48,7 @@ type Targeting = { name: string; specs: TargetOption[]; picked: string[]; run: (
 
 /**
  * Battlefield: der Spielraum. Er füllt den ganzen Bildschirm (ohne Sammlung, Menü oder Seitenkopf der App) und zeigt eine einzige,
- * durchgehende Matte: Gegner oben (gespiegelt), Mitte mit Stapel und Kampf, dein Platz unten, darunter die Phasen.
+ * durchgehende Matte: ein Gegner oben (gespiegelt; bei mehreren immer der, der am Zug ist), Mitte mit Stapel und Kampf, dein Platz unten, darunter die Phasen.
  * Die Regeln setzt der Server durch: Karten, Mana, Ziele und Effekte folgen dem Kartentext; von Hand greifst du nur ein,
  * wenn ein Kartentext nicht automatisch umgesetzt werden kann.
  */
@@ -75,7 +77,9 @@ export default function Battlefield({
   const [zoneView, setZoneView] = useState<{ owner: string; zone: GameZone } | null>(null);
   const [discardPick, setDiscardPick] = useState<string[]>([]);
   const [attackPick, setAttackPick] = useState<string[]>([]);
-  const [attackTarget, setAttackTarget] = useState("");
+  const [viewed, setViewed] = useState<ViewedOpponent>(null);
+  /** Angriffsziel (Spieler, Planeswalker oder Schlacht); ohne eigene Wahl der gezeigte Gegner. */
+  const [attackChoice, setAttackChoice] = useState<ViewedOpponent>(null);
   const [blockPick, setBlockPick] = useState<string | null>(null);
   const [blockState, setBlockState] = useState<{ turn: number; map: Record<string, string[]> }>({ turn: -1, map: {} });
   // Die Auswahl gilt nur für diesen Zug und bleibt stehen, bis der Server den Block angenommen hat (bei Ablehnung geht sie nicht verloren).
@@ -171,7 +175,18 @@ export default function Battlefield({
   const canDrawNow = game.phase === "playing" && !me.eliminated && game.turn.active === game.you && step === "draw" && !game.turn.drawn && !game.turn.drawBlocked && game.stack.length === 0 && !game.choice && !game.manual;
   const beganAt = game.turn.beganAt ?? 0;
   const showCoin = game.phase === "playing" && game.turn.number === 1 && beganAt > 0 && coinDone !== beganAt && beganAt >= mountedAt - 4000 && Boolean(game.turn.first);
-  const target = attackTarget || livingOpponents[0]?.userId || "";
+  const shownId = shownOpponent(game, viewed);
+  const shown = opponents.find(player => player.userId === shownId);
+  const showOpponent = (id: string) => {
+    setViewed({ id, turn: turnKey(game) });
+    setAttackChoice(null); // das Angriffsziel folgt dem gezeigten Gegner
+  };
+  const target = (attackChoice?.turn === turnKey(game) && attackChoice.id) || (livingOpponents.find(player => player.userId === shownId) ?? livingOpponents[0])?.userId || "";
+  const setAttackTarget = (id: string) => {
+    const owner = opponents.find(player => player.userId === id || player.battlefield.some(card => card.id === id));
+    if (owner) showOpponent(owner.userId);
+    setAttackChoice({ id, turn: turnKey(game) });
+  };
   const awaitingMe = Boolean(game.combat?.awaiting.includes(game.you));
   const blocks = awaitingMe && blockState.turn === game.turn.number ? blockState.map : {};
   /** Angriffe auf mich, meine Planeswalker und von mir beschützte Schlachten. */
@@ -227,7 +242,14 @@ export default function Battlefield({
       payOrAct(state.run(picked));
       setTargeting(null);
       setZoneView(current => (current?.zone === "graveyard" ? null : current));
-    } else setTargeting({ ...state, picked });
+    } else {
+      setTargeting({ ...state, picked });
+      // Liegen Ziele nur bei einem anderen Gegner, wechselt der Tisch dorthin
+      const options = new Set(state.specs[picked.length].options);
+      const offers = (player: GamePlayer) => options.has(player.userId) || [...player.battlefield, ...player.graveyard].some(card => options.has(card.id));
+      const other = opponents.find(offers);
+      if (other && !(shown && offers(shown))) showOpponent(other.userId);
+    }
   };
   /** „Kein (weiteres) Ziel“: das aktuelle optionale Ziel – bei „up to X“ die ganze Gruppe – bleibt leer. */
   const skipTarget = () => {
@@ -686,10 +708,12 @@ export default function Battlefield({
 
   const frame = (children: React.ReactNode) =>
     createPortal(
-    <div className="room" data-opps={opponents.length} style={{ backgroundImage: `url(${tableImage})` }} role="region" aria-label="Spieltisch" onContextMenu={event => usesTouch() && event.preventDefault()}>
+    <div className="room" style={{ backgroundImage: `url(${tableImage})` }} role="region" aria-label="Spieltisch" onContextMenu={event => usesTouch() && event.preventDefault()}>
       <header className="room-top">
         <button type="button" className="secondary leave" aria-label="← Raum verlassen" onClick={onLeave}>←<span className="leave-text"> Raum verlassen</span></button>
-        <span className="room-title">{game.format === "commander" ? "Commander" : "Standard"}</span>
+        {opponents.length > 1 && game.phase !== "mulligan"
+          ? <OpponentTabs shownId={shownId} onShow={showOpponent} />
+          : <span className="room-title">{game.format === "commander" ? "Commander" : "Standard"}</span>}
         <div className="room-tools">
           <FullscreenButton />
           <button type="button" className="secondary" aria-pressed={logOpen} onClick={() => setLogOpen(open => !open)}>Verlauf</button>
@@ -753,11 +777,8 @@ export default function Battlefield({
       {frame(
         <>
           <main className="mat">
-            <div className={`mat-opps${opponents.length > 1 ? " multi" : ""}`} style={{ gridTemplateColumns: `repeat(${Math.max(1, opponents.length)}, minmax(0, 1fr))` }}>
-              {opponents.map(player => (
-                <PlayerZone key={player.userId} player={player} />
-              ))}
-            </div>
+            {/* Der Schlüssel lässt das Feld beim Wechsel neu einblenden */}
+            <div className="mat-opps">{shown && <PlayerZone key={shown.userId} player={shown} />}</div>
             <CenterZone />
             <ManaCounter />
             <PlayerZone player={me} />
