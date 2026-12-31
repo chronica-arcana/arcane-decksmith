@@ -41,8 +41,8 @@ function parsePayment(text, h) {
       const spec = h.groupSpec(m[2]);
       if (!spec) return null;
       out.extras.push({ kind: "sacrifice", n: numberOf(m[1]), what: "permanent", spec });
-    } else if ((m = part.match(/^tap (an|one|two|three|four) untapped (.+?) you control$/))) {
-      const spec = h.groupSpec(m[2]);
+    } else if ((m = part.match(/^tap (an|one|two|three|four) untapped (.+?) you control( with [a-z ]+)?$/))) {
+      const spec = h.groupSpec(`${m[2]}${m[3] ?? ""}`);
       if (!spec) return null;
       out.extras.push({ kind: "tap", n: numberOf(m[1]), what: "permanent", spec });
     } else return null;

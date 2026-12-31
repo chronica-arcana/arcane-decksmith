@@ -1,3 +1,4 @@
+import { fanEarly, fanTrigger } from "./fanText.js";
 import { describePopular, popularLine, popularSentence } from "./popularText.js";
 import { tapLine, tapSentence } from "./tapText.js";
 import { describeTap } from "./tapEffects.js";
@@ -1227,7 +1228,7 @@ function parseKnownSentence(raw, specs) {
   // Marker eines Permanents, das das Schlachtfeld verlassen hat
   if ((m = lower.match(/^put (those counters|its counters|~'s counters) on (target .+|that creature)$/))) {
     const t = m[2] === "that creature" ? (specs.length > 0 ? specs.length - 1 : null) : addTarget(specs, m[2]);
-    if (t !== null) return [{ type: "giveCounters", from: m[1] === "those counters" ? "subject" : "self", t }];
+    if (t !== null) return [{ type: "giveCounters", from: m[1] === "those counters" ? "subject" : m[1] === "its counters" ? "it" : "self", t }];
   }
   if ((m = lower.match(/^(you may )?put that number of \+1\/\+1 counters on (target .+)$/))) {
     const t = addTarget(specs, m[2]);
@@ -2136,7 +2137,11 @@ function parseKnownSentence(raw, specs) {
   if ((m = s.match(new RegExp(`^(?:Its controller |That player |You )?[Cc]reates? ${N} (?:(tapped and attacking|tapped) )?(\\d+)/(\\d+) ([A-Za-z ,]+?) creature tokens?(?: with ([a-z ,]+?))?$`, "i")))) {
     const entry = m[2] ? (/attacking/i.test(m[2]) ? { tapped: true, attacking: true } : { tapped: true }) : {};
     m = [m[0], m[1], m[3], m[4], m[5], m[6]];
-    const tokenKws = (m[5] ?? "").split(/,| and /).map(word => word.trim()).filter(word => KEYWORDS.includes(word));
+    const tokenWords = (m[5] ?? "").split(/,| and /).map(word => word.trim()).filter(Boolean);
+    const tokenKws = tokenWords.filter(word => KEYWORDS.includes(word));
+    // „with decayed“, „with changeling“: keine Engine-Schlüsselwörter, sondern Regeltext des Spielsteins
+    const tokenRules = tokenWords.filter(word => !KEYWORDS.includes(word)).map(word => word[0].toUpperCase() + word.slice(1));
+    if (tokenRules.length > 0 && parseCardText({ name: "~", typeLine: "Token Creature", oracleText: tokenRules.join("\n") }).notes.length > 0) return null;
     const forWho = /^Its controller /i.test(s) && specs.length > 0 ? { k: "controllerOf", t: 0 } : null;
     const n = num(m[1]);
     if (n === null) return null;
@@ -2146,7 +2151,7 @@ function parseKnownSentence(raw, specs) {
       .split(/[ ,]+/)
       .filter(word => word && !colors.has(word.toLowerCase()))
       .join(" ");
-    return [{ type: "token", n, p: Number(m[2]), th: Number(m[3]), name: name || "Token", ...(artifact ? { artifact: true } : {}), ...(forWho ? { forWho } : {}), ...(tokenKws.length ? { keywords: tokenKws } : {}), ...entry }];
+    return [{ type: "token", n, p: Number(m[2]), th: Number(m[3]), name: name || "Token", ...(artifact ? { artifact: true } : {}), ...(forWho ? { forWho } : {}), ...(tokenKws.length ? { keywords: tokenKws } : {}), ...(tokenRules.length ? { oracleText: tokenRules.join("\n") } : {}), ...entry }];
   }
 
   // Tutor: beliebige Karte (oder Kartentyp) auf die Hand oder oben auf die Bibliothek
@@ -2251,7 +2256,8 @@ function parseAbilityCost(text) {
   }
   const cost = { tap: false, sacrifice: false, mana: "" };
   let m;
-  for (const part of parts) {
+  // „Sacrifice ~ and a legendary artifact“: zwei Opfer
+  for (const part of parts.flatMap(item => (/^Sacrifice ~ and (?:an?|another) /.test(item) ? ["Sacrifice ~", item.replace("~ and ", "")] : [item]))) {
     const staple = stapleAbilityCost(part, COMMON_HELPERS);
     if (part === "{T}") cost.tap = true;
     else if (/^(\{[^}]+\})+$/.test(part)) cost.mana += part;
@@ -2988,8 +2994,8 @@ function knownEvent(word, condition) {
   if ((m = condition.match(/^~ or another (nontoken )?creature you control dies$/))) return { event: "creatureDies", scope: { owner: "you", another: false, ...(m[1] ? { nontoken: true } : {}) } };
   if ((m = condition.match(/^~ or another (nontoken )?([a-z]+) (?:creature )?you control dies$/)) && !["creature"].includes(m[2])) return { event: "creatureDies", scope: { owner: "you", another: false, subtype: m[2], ...(m[1] ? { nontoken: true } : {}) } };
   if ((m = condition.match(/^one or more (?:other )?creatures you control attack$/))) return { event: "youAttack", scope: { owner: "you", another: false } };
-  if ((m = condition.match(/^one or more ([a-z]+) you control attack$/)) && m[1] !== "creatures") return { event: "youAttack", attackerSubtype: m[1].replace(/s$/, ""), scope: { owner: "you", another: false } };
-  if ((m = condition.match(/^you attack with one or more ([a-z]+)$/))) return { event: "youAttack", attackerSubtype: m[1].replace(/s$/, ""), scope: { owner: "you", another: false } };
+  if ((m = condition.match(/^one or more ([a-z]+) you control attack$/)) && m[1] !== "creatures") return { event: "youAttack", attackerSubtype: singular(m[1]), scope: { owner: "you", another: false } };
+  if ((m = condition.match(/^you attack with one or more ([a-z]+)$/))) return { event: "youAttack", attackerSubtype: singular(m[1]), scope: { owner: "you", another: false } };
   if (/^~ or another creature dies$/.test(condition)) return { event: "creatureDies", scope: { owner: "any", another: false } };
   if (/^equipped creature dies$/.test(condition)) return { event: "equippedDies" };
   if (/^~ deals combat damage to (?:a player|an opponent)$/.test(condition)) return { event: "dealsCombatDamage" };
@@ -3008,6 +3014,7 @@ function knownEvent(word, condition) {
     return { event: "creatureDies", scope: { owner: "you", another: m[1] === "another", subtype: m[2] } };
   }
   if ((m = condition.match(/^another ([a-z]+) you control enters( the battlefield)?$/)) && !["creature", "nontoken"].includes(m[1])) {
+    if (m[1] === "permanent") return { event: "permanentEnters", scope: { owner: "you", another: true } };
     return { event: "creatureEnters", scope: { owner: "you", another: true, subtype: m[1] } };
   }
   if (/^a creature you control deals combat damage to a player$/.test(condition)) return { event: "creatureDealsCombatDamage", scope: { owner: "you", another: false } };
@@ -3068,7 +3075,7 @@ function knownEvent(word, condition) {
       return { event: "youAttack", attackerSpec: filter, scope: { owner: "you", another: false } };
     }
   }
-  return genericCastEvent(condition) ?? genericSubjectEvent(condition);
+  return genericCastEvent(condition) ?? genericSubjectEvent(condition) ?? fanTrigger(condition, { ...COMMON_HELPERS, parseCardFilter });
 }
 
 const MANA_HELPERS = {
@@ -3502,6 +3509,13 @@ export function parseCardText({ name, typeLine, oracleText }) {
         result.madness = { cost: spellMadness[1].replace(/\{X\}/gi, ""), life: 0, hasX: /\{X\}/i.test(spellMadness[1]) };
         continue;
       }
+      if (/^when you cycle ~, /i.test(line)) {
+        const inner = parseEffectText(line.replace(/^when you cycle ~, /i, ""));
+        if (inner.unparsed.length === 0) {
+          result.triggers.push({ event: "cycled", text: line, ...inner });
+          continue;
+        }
+      }
       if (/^storm$/i.test(line)) {
         result.storm = true;
         continue;
@@ -3580,6 +3594,11 @@ export function parseCardText({ name, typeLine, oracleText }) {
   }
 
   for (const line of lines) {
+    const early = fanEarly(line, result, { ...COMMON_HELPERS, parseAbilityCost });
+    if (early) {
+      if (Array.isArray(early)) lines.push(...early);
+      continue;
+    }
     // Schutz („Protection from red and from white“) – nur Farben werden automatisch beachtet.
     const protection = line.match(/^protection from ([a-z0-9, ]+)$/i);
     if (protection) {
@@ -3632,7 +3651,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
       result.attach = { p: result.attach?.p ?? 0, th: result.attach?.th ?? 0, grants: [...(result.attach?.grants ?? []), ...grants] };
       continue;
     }
-    const typedKw = line.match(/^(other )?(?!(?:tapped|untapped|attacking|blocking|white|blue|black|red|green|nontoken|token|multicolored|colorless)\b)(artifact|historic|legendary|[a-z]+s and [a-z]+s|[a-z]+) creatures you control have ([a-z, ]+?)(?:,? and ward \{\d+\})?\.?$/i) ?? line.match(/^(other )?([A-Za-z]+s and [A-Za-z]+s|[A-Z][a-z]+s) you control have ([a-z, ]+?)\.?$/);
+    const typedKw = line.match(/^(other )?(?!(?:other|tapped|untapped|attacking|blocking|white|blue|black|red|green|nontoken|token|multicolored|colorless)\b)(artifact|historic|legendary|[a-z]+s and [a-z]+s|[a-z]+) creatures you control have ([a-z, ]+?)(?:,? and ward \{\d+\})?\.?$/i) ?? line.match(/^(other )?([A-Za-z]+s and [A-Za-z]+s|[A-Z][a-z]+s) you control have ([a-z, ]+?)\.?$/);
     if (typedKw && !/^creatures?$/i.test(typedKw[2])) {
       const grants = typedKw[3].split(/,| and /).map(word => word.trim().toLowerCase()).filter(Boolean);
       if (grants.length > 0 && grants.every(word => KEYWORDS.includes(word))) {
@@ -4557,7 +4576,8 @@ export function parseCardText({ name, typeLine, oracleText }) {
     }
 
     // Auslöser
-    const trigger = line.match(/^(When|Whenever|At) (.+?), (.+)$/);
+    // „discards a noncreature, nonland card, …“: das erste Komma gehört noch zur Bedingung
+    const trigger = line.match(/^(When|Whenever|At) (.+? a noncreature, nonland card), (.+)$/) ?? line.match(/^(When|Whenever|At) (.+?), (.+)$/);
     if (trigger) {
       const condition = trigger[2].toLowerCase();
       const events = /^~ enters( the battlefield)? or attacks$/.test(condition)
