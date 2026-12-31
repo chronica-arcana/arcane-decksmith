@@ -5,6 +5,7 @@
 import { parseQuantity } from "./quantity.js";
 import { parseToll } from "./laterText.js";
 import { countWord, filterOf, lower } from "./popularText.js";
+import { describeGem, gemCondition, gemEarly, gemSentence, gemWhole } from "./gemText.js";
 
 const COUNT = "(an?|one|two|three|four|five|six|x)";
 const clean = raw => raw.trim().replace(/\.$/, "");
@@ -61,7 +62,7 @@ export function fanCondition(raw) {
   if (/^(?:it|that creature) had (?:one or more )?counters on it$/.test(t)) return fan("hadCounters");
   if (/^you didn't create a token this way$/.test(t)) return fan("nothingDone");
   if (/^~ has (?:one or more )?counters on it$/.test(t)) return fan("hasCounters");
-  return null;
+  return gemCondition(t);
 }
 
 /** Auslöser, die eine zusätzliche Prüfung (`only`) brauchen. */
@@ -128,7 +129,7 @@ export function fanEarly(line, result, h) {
     }
   }
   if ((m = s.match(/^you, planeswalkers you control, and (other )?creatures you control have hexproof$/))) return ["You have hexproof.", "Planeswalkers you control have hexproof.", `${m[1] ? "Other creatures" : "Creatures"} you control have hexproof.`];
-  return null;
+  return gemEarly(line, result, h);
 }
 
 export function fanSentence(raw, specs, h) {
@@ -360,7 +361,8 @@ export function fanSentence(raw, specs, h) {
     }
     return out;
   }
-  return null;
+  fail();
+  return gemWhole(s, h) ?? gemSentence(raw, specs, h);
 }
 
 export function describeFan(effect) {
@@ -386,6 +388,6 @@ export function describeFan(effect) {
     case "spareSome": return `Wähle bis zu ${effect.n} Kreaturen und zerstöre die übrigen.`;
     case "counterAimed": return "Der Zauber oder die Fähigkeit wird neutralisiert.";
     case "selfFromHand": return "Lege diese Karte aus der Hand aufs Schlachtfeld.";
-    default: return null;
+    default: return describeGem(effect);
   }
 }

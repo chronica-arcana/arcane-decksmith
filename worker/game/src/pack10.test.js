@@ -602,3 +602,301 @@ describe("Weitere Handlungen", () => {
     expect(kit.foe.life).toBe(20);
   });
 });
+
+describe("Massenwirkungen mit Ausnahmen", () => {
+  it("nur nicht verzauberte Kreaturen", () => {
+    const kit = setup([spell("Rath", "Destroy all creatures that aren't enchanted. They can't be regenerated."), BEAR, GIANT, { name: "Halo", type: "Enchantment — Aura", cost: "{G}", text: "Enchant creature\nEnchanted creature gets +1/+1." }]);
+    kit.put("u0", "Bear");
+    const giant = kit.put("u1", "Giant");
+    cast(kit, "Halo", { targets: [giant] });
+    cast(kit, "Rath");
+    expect([count(kit, "u0", "Bear"), count(kit, "u1", "Giant")]).toEqual([0, 1]);
+  });
+
+  it("legendäre Karten, Länder und Kommandeure bleiben", () => {
+    const kit = setup([spell("Blast", "Exile all nonland permanents that aren't legendary."), spell("Slash", "Destroy all creatures and planeswalkers except for commanders."), BEAR, { ...GIANT, name: "Hero", type: "Legendary Creature — Giant" }]);
+    kit.put("u1", "Bear");
+    const hero = kit.put("u1", "Hero");
+    cast(kit, "Blast");
+    expect(names(kit, "u1")).toEqual(["Hero"]);
+    expect(names(kit, "u0").length).toBe(8);
+    kit.card(hero).cmd = true;
+    cast(kit, "Slash");
+    expect(count(kit, "u1", "Hero")).toBe(1);
+  });
+
+  it("stärker als das Ziel, zwei Gruppen, X", () => {
+    const kit = setup([spell("Fell", "Destroy all creatures with power greater than target creature's power."), spell("Wake", "Destroy all creatures you don't control and all planeswalkers you don't control."), permanent("Deed", "{X}, Sacrifice this enchantment: Destroy each artifact, creature, and enchantment with mana value X or less."), BEAR, GIANT, ROCK]);
+    const bear = kit.put("u0", "Bear");
+    kit.put("u1", "Giant");
+    kit.put("u1", "Bear");
+    cast(kit, "Fell", { targets: [bear] });
+    expect(names(kit, "u1")).toEqual(["Bear"]);
+    cast(kit, "Wake");
+    expect([names(kit, "u1").length, count(kit, "u0", "Bear")]).toEqual([0, 1]);
+    kit.put("u1", "Rock");
+    kit.lands("u0", 4);
+    const deed = kit.put("u0", "Deed");
+    expect(activate(kit, "u0", deed, { x: 1 })).toMatchObject({ ok: true });
+    expect([count(kit, "u1", "Rock"), count(kit, "u0", "Bear")]).toEqual([0, 1]); // Bär hat Manawert 2
+  });
+
+  it("Farbe statt Untertyp und verzauberte Kreaturen", () => {
+    expect(parse("Destroy all white creatures.", "Sorcery").spell.effects[0].specs).toEqual([expect.objectContaining({ colors: ["W"] })]);
+    expect(parse("Destroy all enchanted creatures.", "Sorcery").spell.effects[0].specs).toEqual([expect.objectContaining({ enchanted: true })]);
+  });
+
+  it("alle Permanents eines Spielers auf die Hand, Exil bis zum Endsegment", () => {
+    const kit = setup([spell("Rebuke", "Return all nonland permanents target player controls to their owner's hand."), spell("Vanish", "Exile all nonland permanents target player controls. Return the exiled cards to the battlefield under their owner's control at the beginning of the next end step."), BEAR, GIANT]);
+    kit.put("u1", "Bear");
+    kit.put("u0", "Giant");
+    cast(kit, "Rebuke", { targets: ["u1"] });
+    expect([count(kit, "u1", "Bear", "hand"), count(kit, "u0", "Giant")]).toEqual([1, 1]);
+    cast(kit, "Vanish", { targets: ["u0"] });
+    expect(count(kit, "u0", "Giant", "exile")).toBe(1);
+    kit.until(game => game.turn.active === "u1");
+    expect(count(kit, "u0", "Giant")).toBe(1);
+  });
+
+  it("Marker in Höhe der eigenen Stärke und der eigenen Widerstandskraft je Kreatur", () => {
+    const kit = setup([creature("Oro", 2, 2, "At the beginning of combat on your turn, put X +1/+1 counters on each creature you control, where X is this creature's power.".replace("this creature", "Oro")), creature("Canopy", 3, 3, "At the beginning of combat on your turn, put a number of +1/+1 counters on each other creature you control equal to that creature's toughness."), BEAR]);
+    const oro = kit.put("u0", "Oro");
+    toCombat(kit);
+    kit.settle();
+    expect(kit.power(oro)).toBe(4);
+    const second = setup([creature("Canopy", 3, 3, "At the beginning of combat on your turn, put a number of +1/+1 counters on each other creature you control equal to that creature's toughness."), BEAR, GIANT]);
+    const [canopy, bear, giant] = ["Canopy", "Bear", "Giant"].map(name => second.put("u0", name));
+    toCombat(second);
+    second.settle();
+    expect([canopy, bear, giant].map(id => second.power(id))).toEqual([3, 4, 10]);
+  });
+});
+
+describe("Ziele: ein anderes, des betroffenen Spielers, nach Eigenschaften", () => {
+  it("„another target“ schließt die Quelle aus, „If you do“ gilt nur mit Ziel", () => {
+    const kit = setup([creature("Nurturer", 1, 1, "When Nurturer enters, return up to one other target permanent you control to its owner's hand. If you do, put a +1/+1 counter on Nurturer."), BEAR]);
+    const bear = kit.put("u0", "Bear");
+    const id = cast(kit, "Nurturer", {}, [[bear]]);
+    expect([count(kit, "u0", "Bear", "hand"), kit.card(id).counters["+1/+1"]]).toEqual([1, 1]);
+    const mage = parse("When ~ enters, return another target nonland permanent to its owner's hand.");
+    expect(mage.triggers[0].specs[0]).toMatchObject({ another: true });
+  });
+
+  it("nur Karten des getroffenen Spielers", () => {
+    const kit = setup([creature("Predator", 2, 2, "Whenever Predator deals combat damage to a player, destroy target creature that player controls."), BEAR, GIANT], { players: 3 });
+    const attacker = kit.put("u0", "Predator");
+    const bear = kit.put("u1", "Bear");
+    kit.card(bear).tapped = true;
+    kit.put("u2", "Giant");
+    let options = null;
+    swing(kit, [attacker], [choice => { options = [...choice.options]; return first(choice); }]);
+    if (options) expect(options).toEqual([bear]);
+    expect([count(kit, "u1", "Bear"), count(kit, "u2", "Giant")]).toEqual([0, 1]);
+  });
+
+  it("je Gegner bleibt offen statt falsch", () => {
+    expect(parse("When ~ enters, for each opponent, ~ deals 3 damage to up to one target creature that player controls.").triggers[0].unparsed).toHaveLength(1);
+  });
+
+  it("Summe aus Stärke und Widerstandskraft, ein- und mehrfarbig", () => {
+    const kit = setup([spell("Cut", "Destroy target creature with total power and toughness 5 or less."), spell("Price", "Destroy target monocolored creature."), BEAR, GIANT, creature("Gold", 1, 1, "", { cost: "{G}{W}" })]);
+    const bear = kit.put("u1", "Bear");
+    const giant = kit.put("u1", "Giant");
+    const gold = kit.put("u1", "Gold");
+    const cut = kit.put("u0", "Cut", "hand");
+    expect(kit.act("u0", { type: "cast", id: cut, targets: [giant] }).ok).toBe(false);
+    kit.cast(cut, { targets: [bear] });
+    const price = kit.put("u0", "Price", "hand");
+    expect(kit.act("u0", { type: "cast", id: price, targets: [gold] }).ok).toBe(false);
+    kit.cast(price, { targets: [giant] });
+    expect(names(kit, "u1")).toEqual(["Gold"]);
+  });
+
+  it("wer dir Schaden zufügt, wird zerstört; verletzte Träger ebenso", () => {
+    const kit = setup([permanent("Mercy", "Whenever a creature deals damage to you, destroy it."), BEAR, spell("Shock", "Shock deals 1 damage to target creature.", "{G}", "Instant"), { name: "Soup", type: "Artifact — Equipment", cost: "{1}", text: "Whenever equipped creature is dealt damage, destroy it.\nEquip {1}" }, GIANT]);
+    kit.put("u1", "Mercy");
+    const bear = kit.put("u0", "Bear");
+    swing(kit, [bear]);
+    expect(count(kit, "u0", "Bear")).toBe(0);
+    const giant = kit.put("u0", "Giant");
+    const soup = kit.put("u0", "Soup");
+    kit.card(soup).attachedTo = giant;
+    cast(kit, "Shock", { targets: [giant] });
+    expect([count(kit, "u0", "Giant"), count(kit, "u0", "Soup")]).toEqual([0, 1]);
+  });
+
+  it("Schutz vor Farblos", () => {
+    const kit = setup([creature("Giver", 1, 2, "{T}: Another target creature you control gains protection from colorless or from the color of your choice until end of turn."), BEAR, { name: "Ray", type: "Artifact", cost: "{1}", text: "{0}: Ray deals 3 damage to target creature." }]);
+    const giver = kit.put("u0", "Giver");
+    const bear = kit.put("u0", "Bear");
+    const ray = kit.put("u0", "Ray");
+    expect(activate(kit, "u0", giver, { targets: [bear] }, [["color:C"]])).toMatchObject({ ok: true });
+    expect(activate(kit, "u0", ray, { targets: [bear] }).ok).toBe(false);
+  });
+});
+
+describe("Rückblende, Stapel und Spielen von der Bibliothek", () => {
+  const DRAW = spell("Peek", "Draw a card.", "{G}", "Instant");
+  it("Snapcaster: normal bezahlt, danach ins Exil", () => {
+    const kit = setup([creature("Snap", 2, 1, "Flash\nWhen Snap enters, target instant or sorcery card in your graveyard gains flashback until end of turn. The flashback cost is equal to its mana cost."), DRAW]);
+    const peek = kit.put("u0", "Peek", "graveyard");
+    cast(kit, "Snap", {}, [[peek]]);
+    kit.cast(peek);
+    expect([count(kit, "u0", "Peek", "exile"), count(kit, "u0", "Peek", "graveyard")]).toEqual([1, 0]);
+  });
+
+  it("Past in Flames: alle Spontanzauber und Hexereien im Friedhof, nur in diesem Zug", () => {
+    const kit = setup([spell("Past", "Each instant and sorcery card in your graveyard gains flashback until end of turn. The flashback cost is equal to its mana cost."), DRAW, BEAR]);
+    const peek = kit.put("u0", "Peek", "graveyard");
+    const bear = kit.put("u0", "Bear", "graveyard");
+    cast(kit, "Past");
+    expect(kit.act("u0", { type: "cast", id: bear }).ok).toBe(false);
+    kit.cast(peek);
+    expect(count(kit, "u0", "Peek", "exile")).toBe(1);
+  });
+
+  it("Fact or Fiction: der Gegner teilt, du wählst", () => {
+    const kit = setup([spell("Fact", "Reveal the top five cards of your library. An opponent separates those cards into two piles. Put one pile into your hand and the other into your graveyard."), BEAR, GIANT, ROCK]);
+    const cards = ["Bear", "Giant", "Rock", "Bear", "Rock"].map(name => top(kit, "u0", name));
+    const asked = [];
+    cast(kit, "Fact", {}, [choice => { asked.push(choice.userId); return [cards[1]]; }, choice => { asked.push(choice.userId); return ["one"]; }]);
+    expect(asked).toEqual(["u1", "u0"]);
+    expect(names(kit, "u0", "hand")).toContain("Giant");
+    expect(cards.filter(id => kit.me.graveyard.includes(id))).toHaveLength(4);
+    expect(cards.some(id => kit.me.library.includes(id))).toBe(false);
+  });
+
+  it("Approach: erst an die siebte Stelle, beim zweiten Mal gewonnen", () => {
+    const text = "If this spell was cast from your hand and you've cast another spell named Approach this game, you win the game. Otherwise, put Approach into its owner's library seventh from the top and you gain 7 life.";
+    const kit = setup([spell("Approach", text), BEAR]);
+    const life = kit.me.life;
+    const id = cast(kit, "Approach");
+    expect([kit.me.library.at(-7), kit.me.life - life, kit.me.graveyard.includes(id)]).toEqual([id, 7, false]);
+    cast(kit, "Approach");
+    expect(kit.game.phase).not.toBe("playing");
+  });
+
+  it("Bolas's Citadel: Leben statt Mana, Länder umsonst", () => {
+    const kit = setup([{ name: "Citadel", type: "Artifact", cost: "{1}", text: "You may look at the top card of your library any time.\nYou may play lands and cast spells from the top of your library. If you cast a spell this way, pay life equal to its mana value rather than pay its mana cost." }, { ...GIANT, cost: "{B}{B}{B}{B}{B}", mv: 5 }]);
+    kit.put("u0", "Citadel");
+    const giant = top(kit, "u0", "Giant");
+    const life = kit.me.life;
+    kit.cast(giant);
+    expect([count(kit, "u0", "Giant"), kit.me.life]).toEqual([1, life - 5]);
+    const again = top(kit, "u0", "Giant");
+    kit.me.life = 3;
+    expect(kit.act("u0", { type: "cast", id: again }).ok).toBe(false);
+  });
+
+  it("Filter: nur Nichtkreaturen und nur ab Manawert 4", () => {
+    const kit = setup([permanent("Elsha", "You may cast noncreature spells from the top of your library. If you cast a spell this way, you may cast it as though it had flash."), ROCK, BEAR]);
+    kit.put("u0", "Elsha");
+    kit.put("u0", "Bear");
+    const bear = top(kit, "u0", "Bear");
+    expect(kit.act("u0", { type: "cast", id: bear }).ok).toBe(false);
+    const rock = top(kit, "u0", "Rock");
+    toCombat(kit);
+    kit.me.library.push(kit.me.library.splice(kit.me.library.indexOf(rock), 1)[0]);
+    expect(kit.act("u0", { type: "cast", id: rock })).toMatchObject({ ok: true }); // im Kampf, also wie mit Aufblitzen
+    expect(parse("You may play lands and cast spells with mana value 4 or greater from the top of your library.").topPlay).toMatchObject({ lands: true, cast: { filter: { mvMin: 4 } } });
+  });
+});
+
+describe("Zusatzauslöser, Kämpfe, Länder und Lebensverlust", () => {
+  it("Betreten verdoppelt nur für den richtigen Kartentyp", () => {
+    const kit = setup([permanent("Dean", "If a Wizard you control entering causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time."), creature("Wizard", 1, 1, "When Wizard enters, you gain 1 life."), creature("Cleric", 1, 1, "When Cleric enters, you gain 1 life.")]);
+    kit.put("u0", "Dean");
+    const life = kit.me.life;
+    cast(kit, "Wizard");
+    expect(kit.me.life).toBe(life + 2);
+    cast(kit, "Cleric");
+    expect(kit.me.life).toBe(life + 3);
+  });
+
+  it("Veyran: eigene Spontanzauber und Hexereien", () => {
+    const kit = setup([creature("Veyran", 2, 2, "Magecraft — Whenever you cast or copy an instant or sorcery spell, Veyran gets +1/+1 until end of turn.\nIf you casting or copying an instant or sorcery spell causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time."), spell("Nap", "You gain 1 life.")]);
+    const id = kit.put("u0", "Veyran");
+    cast(kit, "Nap");
+    expect(kit.power(id)).toBe(4);
+  });
+
+  it("zwei zusätzliche Kämpfe mit Enttappen", () => {
+    const kit = setup([spell("Throttle", "After this main phase, there are two additional combat phases.\nAt the beginning of each combat this turn, untap all creatures that attacked this turn."), BEAR]);
+    const bear = kit.put("u0", "Bear");
+    cast(kit, "Throttle");
+    const life = kit.game.players.u1.life;
+    const turn = kit.game.turn.number;
+    for (let i = 0; i < 3; i += 1) {
+      kit.until(game => game.turn.phase === "attackers" && game.stack.length === 0);
+      expect(kit.act("u0", { type: "declareAttackers", attackers: [{ id: bear, target: "u1" }] })).toMatchObject({ ok: true });
+      kit.until(game => game.turn.phase !== "attackers" && game.turn.phase !== "blockers" && game.turn.phase !== "damage" || (game.turn.phase === "attackers" && !game.combat?.attackers?.length));
+    }
+    expect([kit.game.players.u1.life, kit.game.turn.number]).toEqual([life - 6, turn]);
+  });
+
+  it("jeder darf ein zusätzliches Land spielen", () => {
+    const kit = setup([permanent("Rites", "Each player may play an additional land on each of their turns."), { name: "Wood", type: "Basic Land — Forest", text: "" }]);
+    kit.put("u1", "Rites");
+    const lands = [1, 2, 3].map(() => kit.put("u0", "Wood", "hand"));
+    expect(lands.map(id => kit.act("u0", { type: "playLand", id }).ok)).toEqual([true, true, false]);
+  });
+
+  it("der Lebensverlust des Zuges wiederholt sich", () => {
+    const kit = setup([permanent("Wound", "At the beginning of each end step, each opponent loses life equal to the life they lost this turn."), spell("Drain", "Target player loses 4 life.")]);
+    kit.put("u0", "Wound");
+    const life = kit.game.players.u1.life;
+    cast(kit, "Drain", { targets: ["u1"] });
+    kit.until(game => game.turn.active === "u1");
+    expect(kit.game.players.u1.life).toBe(life - 8);
+  });
+
+  it("halbes Leben als Schaden für alle", () => {
+    const kit = setup([spell("Half", "Half deals damage to each player equal to half that player's life total, rounded down.")]);
+    kit.me.life = 15;
+    kit.game.players.u1.life = 20;
+    cast(kit, "Half");
+    expect([kit.me.life, kit.game.players.u1.life]).toEqual([8, 10]);
+  });
+});
+
+describe("Beschränktes Mana und Verwandlungen", () => {
+  const source = (name, text) => ({ name, type: "Artifact", cost: "{1}", text });
+  const only = (cards, options) => newGame(cards, options);
+  it("nur für die genannten Zauber", () => {
+    const kit = only([source("Tablet", "{T}: Add {R}{R}. Spend this mana only to cast instant and sorcery spells."), spell("Bolt", "Bolt deals 3 damage to any target.", "{R}{R}", "Instant"), creature("Goblin", 2, 2, "", { cost: "{R}{R}" })]);
+    kit.put("u0", "Tablet");
+    const goblin = kit.put("u0", "Goblin", "hand");
+    expect(kit.act("u0", { type: "cast", id: goblin }).ok).toBe(false);
+    const bolt = kit.put("u0", "Bolt", "hand");
+    expect(kit.act("u0", { type: "cast", id: bolt, targets: ["u1"] })).toMatchObject({ ok: true });
+  });
+
+  it("nur für Kosten mit {X} und nur aus dem Exil", () => {
+    const kit = only([source("Rosheen", "{T}: Add {C}{C}{C}{C}. Spend this mana only on costs that contain {X}."), source("Tower", "{X}: You gain X life."), source("Mill", "{4}: You gain 1 life.")]);
+    kit.put("u0", "Rosheen");
+    const mill = kit.put("u0", "Mill");
+    const tower = kit.put("u0", "Tower");
+    expect(activate(kit, "u0", mill).ok).toBe(false);
+    const life = kit.me.life;
+    expect(activate(kit, "u0", tower, { x: 4 })).toMatchObject({ ok: true });
+    expect(kit.me.life).toBe(life + 4);
+    expect(parse("{T}: Add {R}{R}. Spend this mana only to cast spells from exile.").manaAbilities[0].spend).toEqual({ cast: { from: "exile" } });
+  });
+
+  it("Manländer mit Farbe, Untertyp und allen Kreaturentypen", () => {
+    const kit = setup([{ name: "Vault", type: "Land", text: "{1}: Vault becomes a 2/2 creature with all creature types until end of turn. It's still a land." }, { name: "Grove", type: "Land", text: "{1}: Grove becomes a 3/3 blue Elemental creature with flying until end of turn. It's still a land." }, permanent("King", "Elves you control get +1/+1.")]);
+    kit.put("u0", "King");
+    const vault = kit.put("u0", "Vault");
+    const grove = kit.put("u0", "Grove");
+    expect(activate(kit, "u0", vault)).toMatchObject({ ok: true });
+    expect(activate(kit, "u0", grove)).toMatchObject({ ok: true });
+    expect([kit.power(vault), kit.power(grove)]).toEqual([3, 3]);
+    expect(kit.def(grove).types).toMatchObject({ land: true, creature: true });
+    expect(kit.def(grove).typeLine).toMatch(/Elemental/);
+  });
+
+  it("unbekannte Zusätze werden nie still weggelassen", () => {
+    expect(parse("Other creatures you control get +1/+1 and have banana.").notes).toEqual(["Other creatures you control have banana."]);
+    expect(parse("Creatures you control have myriad.").shaping).toHaveLength(1);
+  });
+});

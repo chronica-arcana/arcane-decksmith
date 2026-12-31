@@ -399,6 +399,7 @@ const protectedFrom = (game, card, sourceColors, sourceDef = null, asSpell = Boo
     if (other?.attachedTo === card.id) protection.push(...(defOf(game, other).rules?.attach?.protection ?? []));
   }
   if (sourceColors.some(color => protection.includes(color))) return true;
+  if (sourceDef && sourceColors.length === 0 && card.tempProt?.includes("C")) return true; // „protection from colorless“
   // Verliehener Schutz („has protection from Dragons“) als Schlüsselwort
   return keywordsOfCard(game, card).some(word => {
     if (!word.startsWith("protection:")) return false;
@@ -1167,6 +1168,9 @@ function spendAllowed(game, card, spend, purpose) {
   if (!purpose) return false;
   const filter = purpose.ability ? spend.ability : spend.cast;
   if (!filter) return false;
+  if (spend.costX && purpose.ability && !purpose.costX) return false;
+  if (filter.commander && !purpose.card?.cmd) return false;
+  if (filter.from && (filter.from === "notHand" ? !purpose.zone || purpose.zone === "hand" : purpose.zone !== filter.from)) return false;
   if (filter.chosenType && !(card.chosenType && hasSubtype(purpose.def, card.chosenType))) return false;
   return castFilterOk(purpose.def, filter);
 }
@@ -3504,6 +3508,10 @@ function passesSpecFilter(game, id, spec, controller, src) {
   if (spec.modified && !isModified(game, card)) return false;
   if (spec.pumped && !(def.types.creature && powerOf(game, card) > (def.power ?? 0))) return false;
   if (spec.colorless && colorsOfDef(def).length > 0) return false;
+  if (spec.tones && (spec.tones === "many" ? colorsOfDef(def).length < 2 : colorsOfDef(def).length !== 1)) return false;
+  if (spec.enchanted !== undefined && spec.enchanted !== Object.values(game.cards).some(other => other.attachedTo === id && onBattlefield(game, other.id) && hasSubtype(defOf(game, other), "aura"))) return false;
+  if (spec.sumMax !== undefined && powerOf(game, card) + toughnessOf(game, card) > spec.sumMax) return false;
+  if (spec.either && ![powerOf(game, card), toughnessOf(game, card)].some(value => (spec.either.op === "gte" ? value >= spec.either.n : value <= spec.either.n))) return false;
   if (spec.landNonbasic && def.types.basicLand && !def.types.artifact && !def.types.enchantment) return false;
   if (spec.chosenType || spec.notChosenType) {
     // „of the chosen type“: Die Wahl steht auf der Quelle
@@ -4764,7 +4772,10 @@ const TRIGGER_CAUSES = {
   dying: new Set(["dies", "creatureDies"]),
   gain: new Set(["youGainLife", "w:firstGain"]),
   draw: new Set(["youDraw", "oppDraw", "anyDraw", "youDrawSecond", "youDrawNth"]),
-  hit: new Set(["dealsCombatDamage", "creaturesDealDamage"])
+  hit: new Set(["dealsCombatDamage", "creaturesDealDamage"]),
+  cast: new Set(["castSpell", "castKind", "castCreature", "castNoncreature", "castNth", "castSecond", "selfCast", "w:cast"]),
+  enter: new Set(["etb", "creatureEnters", "permanentEnters", "landEnters"]),
+  move: new Set(["etb", "creatureEnters", "permanentEnters", "landEnters", "dies", "creatureDies", "permanentDies", "permanentLeaves", "leaves"])
 };
 /** Wie oft löst diese Fähigkeit zusätzlich aus („that ability triggers an additional time“)? */
 function extraTriggers(game, item) {
@@ -4774,12 +4785,15 @@ function extraTriggers(game, item) {
   for (const id of game.players[item.controller]?.battlefield ?? []) {
     const doubler = game.cards[id];
     for (const rule of defOf(game, doubler).rules?.triggerDouble ?? []) {
-      if (rule.host) times += doubler.attachedTo === item.source ? 1 : 0;
+      if (rule.kit) times += source && game.seats.some(seat => game.players[seat].battlefield.some(other => game.cards[other].attachedTo === doubler.id && hasSubtype(defOf(game, game.cards[other]), "equipment"))) && (source.id === doubler.id || (source.attachedTo === doubler.id && hasSubtype(defOf(game, source), "equipment"))) ? 1 : 0;
+      else if (rule.host) times += doubler.attachedTo === item.source ? 1 : 0;
       else if (rule.sources) times += source && rule.sources.some(spec => FACT_TOOLS.fitsSpec(game, item.source, spec, item.controller, doubler)) ? 1 : 0;
       else {
         const { event, combat } = item.trigger;
         if (!(TRIGGER_CAUSES[rule.cause].has(event) || (rule.cause === "hit" && event === "w:damage" && combat && item.trigger.toWho))) continue;
         const cause = game.cards[item.subjectCard] ?? source;
+        if (rule.spell && !(cause && castFilterOk(defOf(game, cause), rule.spell))) continue;
+        if (rule.specs && !(cause && rule.specs.some(spec => FACT_TOOLS.fitsSpec(game, cause.id, spec, item.controller, doubler)))) continue;
         times += !rule.mine || cause?.owner === item.controller ? 1 : 0;
       }
     }
@@ -5046,7 +5060,7 @@ const MECH = {
     }
     fireDiscards(game, ids, by);
   },
-  drawCards: (...args) => drawCards(...args), lastCards: ctx => lastCards(ctx),
+  destroyCard: (...args) => destroyCard(...args), dealDamage: (...args) => dealDamage(...args), drawCards: (...args) => drawCards(...args), lastCards: ctx => lastCards(ctx),
   gameUses: (...args) => gameUses(...args), enteredThisTurn: (...args) => enteredThisTurn(...args),
   copyDef: (...args) => copyDef(...args), plainDef: (...args) => plainDef(...args), createCopyToken: (...args) => createCopyToken(...args), enterBattlefield: (...args) => enterBattlefield(...args),
   joinAttack: (...args) => joinAttack(...args), copyOnStack: (...args) => copyOnStack(...args),
@@ -6641,6 +6655,7 @@ function runEffect(game, rawEffect, ctx, rest) {
         addLog(game, `${nameOf(game, targetCard.id)} geht zurück auf die Hand (${name}).`);
         leaveTo(game, targetCard, "hand");
       }
+      ctx.didMay ??= Boolean(targetCard); // „Return up to one … If you do, …“
       return false;
     case "bounceOwnLand": {
       const options = controller.battlefield.filter(id => defOf(game, game.cards[id]).types.land);
@@ -7337,8 +7352,8 @@ function runEffect(game, rawEffect, ctx, rest) {
         userId: ctx.controller,
         kind: "cards",
         prompt: `${name}: Schutz vor welcher Farbe?`,
-        options: ["W", "U", "B", "R", "G"].map(color => `color:${color}`),
-        labels: { "color:W": "Weiß", "color:U": "Blau", "color:B": "Schwarz", "color:R": "Rot", "color:G": "Grün" },
+        options: [...(effect.colorless ? ["color:C"] : []), ...["W", "U", "B", "R", "G"].map(color => `color:${color}`)],
+        labels: { "color:W": "Weiß", "color:U": "Blau", "color:B": "Schwarz", "color:R": "Rot", "color:G": "Grün", ...(effect.colorless ? { "color:C": "Farblos" } : {}) },
         min: 1,
         max: 1,
         step: { type: "protectAll", artifact: effect.artifact, only: effect.self ? ctx.source : effect.t !== undefined ? ctx.targets[effect.t] : null },
@@ -9245,22 +9260,30 @@ function hasFlashFor(game, userId, def) {
 }
 
 /** „You may play lands / cast <Typ> spells from the top of your library“: darf die oberste Karte gespielt werden? */
-function topPlayOk(game, userId, card, zone) {
-  if (zone !== "library" || game.players[userId].library.at(-1) !== card.id) return false;
+const topPlayOk = (game, userId, card, zone) => topPlayRules(game, userId, card, zone).length > 0;
+/** „If you cast a spell this way, pay life equal to its mana value rather than pay its mana cost“ (Bolas's Citadel); `null`, wenn normal bezahlt wird. */
+function topToll(game, userId, card, zone) {
+  const rules = topPlayRules(game, userId, card, zone);
+  return rules.length > 0 && !defOf(game, card).types.land && rules.every(rule => rule.payLife) ? defOf(game, card).manaValue ?? 0 : null;
+}
+/** Eigene Karten, die das Spielen dieser obersten Bibliothekskarte erlauben. */
+function topPlayRules(game, userId, card, zone) {
+  if (zone !== "library" || game.players[userId].library.at(-1) !== card.id) return [];
   const def = defOf(game, card);
-  return game.players[userId].battlefield.some(id => {
+  return game.players[userId].battlefield.filter(id => {
     const source = game.cards[id];
     const rule = defOf(game, source).rules?.topPlay;
     if (!rule) return false;
     if (rule.whileAttached && !source.attachedTo) return false;
     if (rule.cond && !evalCondition(game, { controller: userId, source: source.id, targets: [] }, rule.cond)) return false;
-    if (def.types.land) return rule.lands;
+    if (def.types.land) return rule.lands && (!rule.landFilter || castFilterOk(def, rule.landFilter));
     if (!rule.cast) return false;
+    if (rule.cast.filter && !castFilterOk(def, rule.cast.filter)) return false;
     if (rule.cast.words && !rule.cast.words.some(word => (word in def.types ? def.types[word] : hasSubtype(def, word)))) return false;
     if (rule.cast.chosenType && !(source.chosenType && hasSubtype(def, source.chosenType))) return false;
     if (rule.cast.minPower !== undefined && !(def.types.creature && (def.power ?? 0) >= rule.cast.minPower)) return false;
     return true;
-  });
+  }).map(id => defOf(game, game.cards[id]).rules.topPlay);
 }
 
 /** Sieht ein Spieler die oberste Karte dieser Bibliothek (eigene Erlaubnis oder offen gespielt)? */
@@ -9346,10 +9369,11 @@ export function playOptions(game, userId, id) {
   const mainPhase = game.turn.active === userId && (game.turn.phase === "main1" || game.turn.phase === "main2") && game.stack.length === 0;
 
   if (def.types.land) {
-    const okNow = playing && (found.zone === "hand" || impulse || gyLand || fromTop) && game.priority === userId && mainPhase && !landBan(game, userId, found.zone, MECH) && game.turn.landsPlayed < 1 + (game.turn.extraLands ?? 0) + player.battlefield.reduce((sum, id) => sum + (defOf(game, game.cards[id]).rules?.extraLand ?? 0), 0);
+    const okNow = playing && (found.zone === "hand" || impulse || gyLand || fromTop) && game.priority === userId && mainPhase && !landBan(game, userId, found.zone, MECH) && game.turn.landsPlayed < 1 + (game.turn.extraLands ?? 0) + landBonus(game, player);
     return { kind: "land", ok: okNow };
   }
-  const instantSpeed = def.types.instant || hasFlashFor(game, userId, def);
+  const instantSpeed = def.types.instant || hasFlashFor(game, userId, def) || topPlayRules(game, userId, found.card, found.zone).some(rule => rule.flash);
+  const toll = topToll(game, userId, found.card, found.zone);
   const timingOk = playing && hasWindow(game, userId) && (instantSpeed || mainPhase || (free && !found.card.freeCast.sorcery)) && !castBlock(game, userId, def, found.zone);
   let affordable = false;
   const priceless = !def.manaCost && def.rules?.suspends && !free; // keine Manakosten (Ancestral Vision)
@@ -9357,8 +9381,9 @@ export function playOptions(game, userId, id) {
   const extras = [...(def.rules?.additionalCost ?? []), ...(gyRule?.extras ?? [])];
   if (timingOk && !priceless) {
     const tax = found.zone === "command" ? 2 * (player.cmdCasts[id] ?? 0) : 0;
-    affordable = planWithAlternatives(game, userId, def, { manaCost: free ? "" : gyRule?.mana ? gyRule.mana : flashbackOk ? def.rules.flashback : foretoldOk ? def.rules.foretell : hasFreeCast(game, userId, def, found.zone) ? "" : playPrice(found, userId, def), zone: found.zone, cardId: id, extraGeneric: tax - costReduction(game, def, userId, found.zone, { cardId: id }), pool: player.pool, sources: manaSources(game, userId, { def }) }).plan.ok;
+    affordable = planWithAlternatives(game, userId, def, { manaCost: free ? "" : gyRule?.mana ? gyRule.mana : flashbackOk ? def.rules.flashback : foretoldOk ? def.rules.foretell : toll !== null || hasFreeCast(game, userId, def, found.zone) ? "" : playPrice(found, userId, def), zone: found.zone, cardId: id, extraGeneric: tax - costReduction(game, def, userId, found.zone, { cardId: id }), pool: player.pool, sources: manaSources(game, userId, { def, card: found.card, zone: found.zone }) }).plan.ok;
     if (affordable && extras.length > 0 && !canPayExtras(game, userId, extras, id)) affordable = false;
+    if (toll > 0 && (player.life < toll || lifeLocked(game, userId))) affordable = false;
   }
   const spell = def.rules?.spell;
   return {
@@ -9399,7 +9424,7 @@ export function abilityOptions(game, userId, card) {
     if (okNow && ability.cost.crew && !pickCrew(game, userId, card.id, ability.cost.crew)) okNow = false;
     const price = okNow ? equipManaOf(game, userId, card, ability) : "";
     if (price) {
-      const sources = manaSources(game, userId, { def, ability: true }).filter(source => source.id !== card.id);
+      const sources = manaSources(game, userId, { def, ability: true, costX: /\{X\}/.test(ability.cost.mana ?? "") }).filter(source => source.id !== card.id);
       okNow = planPayment({ manaCost: price, pool: player.pool, sources }).ok;
     }
     return {
@@ -10075,6 +10100,10 @@ function tapManaAction(game, userId, action) {
 
 const playLandAction = (game, userId, action) => playFace(game, userId, action, () => playLandSide(game, userId, action));
 
+/** Zusätzliche Länder je Zug: eigene Karten und „Each player may play an additional land …“. */
+const landBonus = (game, player) => player.battlefield.reduce((sum, id) => sum + (defOf(game, game.cards[id]).rules?.extraLand ?? 0), 0) +
+  game.seats.flatMap(id => game.players[id].battlefield).reduce((sum, id) => sum + (defOf(game, game.cards[id]).rules?.extraLandAll ?? 0), 0);
+
 function playLandSide(game, userId, action) {
   if (game.priority !== userId) return fail("Du hast gerade keine Priorität.");
   const found = locate(game, userId, action.id);
@@ -10084,7 +10113,7 @@ function playLandSide(game, userId, action) {
   if (game.turn.active !== userId || (game.turn.phase !== "main1" && game.turn.phase !== "main2") || game.stack.length > 0) {
     return fail("Länder spielst du nur in deiner Hauptphase bei leerem Stapel.");
   }
-  const extraLands = (game.turn.extraLands ?? 0) + found.player.battlefield.reduce((sum, id) => sum + (defOf(game, game.cards[id]).rules?.extraLand ?? 0), 0);
+  const extraLands = (game.turn.extraLands ?? 0) + landBonus(game, found.player);
   if (landBan(game, userId, found.zone, MECH)) return fail("Ein Effekt verbietet dir gerade, Länder zu spielen.");
   if (game.turn.landsPlayed >= 1 + extraLands) return fail("Du hast in diesem Zug schon ein Land gespielt (mit „Manuell bewegen“ trotzdem möglich).");
   found.player[found.zone].splice(found.index, 1);
@@ -10173,7 +10202,7 @@ function castCard(game, userId, action, altRule) {
   }
   if (def.types.land) return fail("Länder werden mit „Land spielen“ gelegt.");
   if (!def.manaCost && def.rules?.suspends && !altRule && !free) return fail("Diese Karte hat keine Manakosten und kann so nicht gewirkt werden.");
-  const instantSpeed = altTiming(game, userId, found.card, altRule) ?? (def.types.instant || hasFlashFor(game, userId, def));
+  const instantSpeed = altTiming(game, userId, found.card, altRule) ?? (def.types.instant || hasFlashFor(game, userId, def) || topPlayRules(game, userId, found.card, found.zone).some(rule => rule.flash));
   const mainPhase = game.turn.active === userId && (game.turn.phase === "main1" || game.turn.phase === "main2") && game.stack.length === 0;
   if (altRule?.timing && !instantSpeed) return fail("Diese Wirkweise ist gerade nicht möglich.");
   if (!instantSpeed && !mainPhase && !(free && !found.card.freeCast?.sorcery)) {
@@ -10213,7 +10242,7 @@ function castCard(game, userId, action, altRule) {
   if (Array.isArray(action.targets) && specs.some(spec => spec.idle)) action = { ...action, targets: action.targets.map((id, index) => (specs[index]?.idle ? "" : id)) };
   if (specs.length > 0 && !targetsLegal(game, specs, action.targets, userId, { ...srcOfDef(def, found.card.id), x: isInt(action.x) ? clampInt(action.x, 0, 99) : 0 })) return fail("Wähle gültige Ziele für diesen Zauber.");
 
-  const x = isInt(action.x) && !(hasFreeCast(game, userId, def, found.zone) && !action.kicked && action.alt === undefined && /\{X\}/i.test(def.manaCost ?? "") && !def.rules?.freeWithCommander) ? clampInt(action.x, 0, 99) : 0; // ohne Manakosten gewirkt ist X = 0
+  const x = isInt(action.x) && topToll(game, userId, found.card, found.zone) === null && !(hasFreeCast(game, userId, def, found.zone) && !action.kicked && action.alt === undefined && /\{X\}/i.test(def.manaCost ?? "") && !def.rules?.freeWithCommander) ? clampInt(action.x, 0, 99) : 0; // ohne Manakosten gewirkt ist X = 0
   const tax = found.zone === "command" ? 2 * (player.cmdCasts[found.card.id] ?? 0) : 0;
   const extraCost = [...(altRule ? altExtras(def, altRule) : def.rules?.additionalCost ?? []), ...(gyRule?.extras ?? [])].map(item => (item.n === "X" ? { ...item, n: x } : action.payLife === true && item.orLife ? { kind: "life", n: item.orLife } : item)); // „pay X life“ bzw. „discard a card or pay 3 life“
   const extraPay = resolvePay(game, userId, extraCost, action.pay, found.card.id);
@@ -10231,8 +10260,10 @@ function castCard(game, userId, action, altRule) {
   const modeCost = modeList?.length > 1 && spellRules.escalate ? spellRules.escalate.repeat(modeList.length - 1) : modeList?.length > 1 && spellRules.entwine ? spellRules.entwine : "";
   if (modeCost && spellRules.entwine && modeList.length !== spellRules.modes.length) return fail("Entwine: Wähle einen Modus oder alle.");
   const tierCost = manyTargets + modeCost + (activeRules?.extraCost ?? "") + (kickTimes > 0 ? def.rules.kicker.repeat(kickTimes) : ""); // Tiered-Zusatzkosten bzw. (Multi-)Kicker
-  const cost = tierCost + (freeInfo || altLifeOk ? "" : altRule ? altMana(def, altRule) : gyRule?.mana ? gyRule.mana : flashback ? def.rules.flashback : foretold ? def.rules.foretell : evoked ? def.rules.evoke : overloaded ? def.rules.overload : mutating ? def.rules.mutate : hasFreeCast(game, userId, def, found.zone) ? "" : playPrice(found, userId, def)) + ward;
-  const alt = planWithAlternatives(game, userId, def, { manaCost: cost, x, extraGeneric: tax - altDiscount(game, altRule, extraPay.picks.flatMap(pick => pick.ids)) - costReduction(game, def, userId, found.zone, { cardId: found.card.id, targets: specs.length > 0 ? action.targets : [], kicked: kickTimes > 0 }) - wayDiscount(game, userId, altRule), zone: found.zone, cardId: found.card.id, targets: specs.length > 0 ? action.targets : [], kicked: kickTimes > 0, pool: player.pool, sources: chosenSources(freeSources(game, manaSources(game, userId, { def }), extraPay.picks), action).filter(source => !tapPaid.has(source.id)) });
+  const toll = freeInfo ? null : topToll(game, userId, found.card, found.zone);
+  if (toll > 0 && (lifeLocked(game, userId) || player.life < toll)) return fail(`Dafür musst du ${toll} Leben zahlen.`);
+  const cost = tierCost + (freeInfo || altLifeOk || toll !== null ? "" : altRule ? altMana(def, altRule) : gyRule?.mana ? gyRule.mana : flashback ? def.rules.flashback : foretold ? def.rules.foretell : evoked ? def.rules.evoke : overloaded ? def.rules.overload : mutating ? def.rules.mutate : hasFreeCast(game, userId, def, found.zone) ? "" : playPrice(found, userId, def)) + ward;
+  const alt = planWithAlternatives(game, userId, def, { manaCost: cost, x, extraGeneric: tax - altDiscount(game, altRule, extraPay.picks.flatMap(pick => pick.ids)) - costReduction(game, def, userId, found.zone, { cardId: found.card.id, targets: specs.length > 0 ? action.targets : [], kicked: kickTimes > 0 }) - wayDiscount(game, userId, altRule), zone: found.zone, cardId: found.card.id, targets: specs.length > 0 ? action.targets : [], kicked: kickTimes > 0, pool: player.pool, sources: chosenSources(freeSources(game, manaSources(game, userId, { def, card: found.card, zone: found.zone }), extraPay.picks), action).filter(source => !tapPaid.has(source.id)) });
   const plan = alt.plan;
   if (plan.ok && plan.lifeLoss && lifeLocked(game, userId)) return fail("Deine Lebenspunkte können sich gerade nicht ändern.");
   if (!plan.ok) {
@@ -10261,6 +10292,11 @@ function castCard(game, userId, action, altRule) {
   player[found.zone].splice(found.index, 1);
   const paidSacrifice = sacrificedBy(game, extraPay.picks);
   applyPay(game, userId, extraPay.picks, def.name); // erst danach: das Abwerfen verschiebt sonst die Position der Karte
+  if (toll > 0) {
+    player.life -= toll;
+    pushFx(game, { type: "damage", player: userId, amount: toll });
+    addLog(game, `${player.name} zahlt ${toll} Leben statt der Manakosten (${def.name}).`);
+  }
   if (altLifeOk) {
     player.life -= def.rules.altLife.life;
     addLog(game, `${player.name} zahlt ${def.rules.altLife.life} Leben statt der Manakosten (${def.name}).`);
@@ -10329,6 +10365,7 @@ function castCard(game, userId, action, altRule) {
     player.castsThisTurn = 0;
   }
   player.castsThisTurn += 1;
+  if (def.types.instant || def.types.sorcery) (player.castNames ??= {})[def.name] = (player.castNames[def.name] ?? 0) + 1; // „you've cast another spell named ~ this game“
   if (player.noncreatureTurn !== game.turn.number) {
     player.noncreatureTurn = game.turn.number;
     player.noncreatureCasts = 0;
@@ -10403,7 +10440,7 @@ function altCostOptions(game, userId, card, cost, rule = null) {
   const timing = playing && hasWindow(game, userId) && (altTiming(game, userId, card, rule) ?? (def.types.instant || hasFlashFor(game, userId, def) || mainPhase)) && !castBlock(game, userId, def, zone);
   const tax = zone === "command" ? 2 * (player.cmdCasts[card.id] ?? 0) : 0;
   const discount = rule?.reduceBy ? altDiscount(game, rule, payRequirements(game, userId, rule.extras, card.id)[0].options) : 0;
-  const ok = timing && planWithAlternatives(game, userId, def, { manaCost: cost, zone, cardId: card.id, extraGeneric: tax - discount - costReduction(game, def, userId, zone, { cardId: card.id }) - wayDiscount(game, userId, rule), pool: player.pool, sources: manaSources(game, userId, { def }) }).plan.ok;
+  const ok = timing && planWithAlternatives(game, userId, def, { manaCost: cost, zone, cardId: card.id, extraGeneric: tax - discount - costReduction(game, def, userId, zone, { cardId: card.id }) - wayDiscount(game, userId, rule), pool: player.pool, sources: manaSources(game, userId, { def, card, zone }) }).plan.ok;
   return { ok, cost };
 }
 
@@ -10562,7 +10599,7 @@ function activateAction(game, userId, action) {
   const abilityWard = ability.specs.length > 0 ? wardExtra(game, userId, action.targets) : "";
   const abilityMana = equipManaOf(game, userId, card, ability, action.targets) + abilityWard;
   if (abilityMana) {
-    const sources = chosenSources(freeSources(game, manaSources(game, userId, { def: defOf(game, card), ability: true }), extraPay.picks).filter(source => source.id !== card.id), action);
+    const sources = chosenSources(freeSources(game, manaSources(game, userId, { def: defOf(game, card), ability: true, costX: /\{X\}/.test(ability.cost.mana ?? "") }), extraPay.picks).filter(source => source.id !== card.id), action);
     const plan = planPayment({ manaCost: abilityMana, x, pool: player.pool, sources });
     if (!plan.ok) return fail(`Nicht genug Mana für ${describeCost(abilityMana, x)}${abilityWard ? " (inkl. Ward)" : ""}.`);
     tapSources(game, plan);

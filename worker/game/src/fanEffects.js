@@ -1,4 +1,6 @@
 /** Wirkungen zu fanText.js; `undefined`, wenn nicht zuständig. */
+import { gemHolds, gemStep, runGem } from "./gemEffects.js";
+
 const half = (n, round) => (round === "up" ? Math.ceil(n / 2) : Math.floor(n / 2));
 
 export function runFan(game, effect, ctx, rest, k) {
@@ -181,7 +183,7 @@ export function runFan(game, effect, ctx, rest, k) {
       k.addLog(game, `${player.name} legt ${k.nameOf(game, source.id)} aus der Hand aufs Schlachtfeld.`);
       return false;
     }
-    default: return undefined;
+    default: return runGem(game, effect, ctx, rest, k);
   }
 }
 
@@ -229,7 +231,7 @@ export function fanStep(game, step, ids, userId, ctx, k) {
     case "spareSome":
       for (const card of k.creatures(game)) if (!ids.includes(card.id)) k.runEffects(game, [{ type: "destroy", t: 0 }], { ...ctx, targets: [card.id] });
       return true;
-    default: return false;
+    default: return gemStep(game, step, ids, userId, ctx, k);
   }
 }
 
@@ -244,6 +246,7 @@ export function fanAmount(game, ctx, q, k) {
 }
 
 export function fanHolds(game, ctx, cond, k) {
+  if (cond.kind === "gem") return gemHolds(game, ctx, cond, k);
   if (cond.kind !== "fan") return undefined;
   const me = game.players[ctx.controller];
   const source = game.cards[ctx.source] ?? null;
