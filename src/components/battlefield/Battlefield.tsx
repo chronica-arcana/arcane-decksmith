@@ -24,7 +24,8 @@ import FullscreenButton from "./FullscreenButton";
 import RotateHint from "./RotateHint";
 import ManaPick from "./ManaPick";
 import SettingsDialog from "./SettingsDialog";
-import { shownOpponent, turnKey, type ViewedOpponent } from "./shownOpponent";
+import { useMedia } from "../../useMedia";
+import { ONE_FIELD, shownOpponent, turnKey, type ViewedOpponent } from "./shownOpponent";
 import { usesTouch } from "./touchInput";
 import "./battlefield.css";
 
@@ -48,7 +49,7 @@ type Targeting = { name: string; specs: TargetOption[]; picked: string[]; run: (
 
 /**
  * Battlefield: der Spielraum. Er füllt den ganzen Bildschirm (ohne Sammlung, Menü oder Seitenkopf der App) und zeigt eine einzige,
- * durchgehende Matte: ein Gegner oben (gespiegelt; bei mehreren immer der, der am Zug ist), Mitte mit Stapel und Kampf, dein Platz unten, darunter die Phasen.
+ * durchgehende Matte: Gegner oben (gespiegelt; mobil nur einer, immer der, der am Zug ist), Mitte mit Stapel und Kampf, dein Platz unten, darunter die Phasen.
  * Die Regeln setzt der Server durch: Karten, Mana, Ziele und Effekte folgen dem Kartentext; von Hand greifst du nur ein,
  * wenn ein Kartentext nicht automatisch umgesetzt werden kann.
  */
@@ -77,6 +78,7 @@ export default function Battlefield({
   const [zoneView, setZoneView] = useState<{ owner: string; zone: GameZone } | null>(null);
   const [discardPick, setDiscardPick] = useState<string[]>([]);
   const [attackPick, setAttackPick] = useState<string[]>([]);
+  const oneField = useMedia(ONE_FIELD);
   const [viewed, setViewed] = useState<ViewedOpponent>(null);
   /** Angriffsziel (Spieler, Planeswalker oder Schlacht); ohne eigene Wahl der gezeigte Gegner. */
   const [attackChoice, setAttackChoice] = useState<ViewedOpponent>(null);
@@ -708,10 +710,10 @@ export default function Battlefield({
 
   const frame = (children: React.ReactNode) =>
     createPortal(
-    <div className="room" style={{ backgroundImage: `url(${tableImage})` }} role="region" aria-label="Spieltisch" onContextMenu={event => usesTouch() && event.preventDefault()}>
+    <div className="room" data-opps={oneField ? 1 : opponents.length} style={{ backgroundImage: `url(${tableImage})` }} role="region" aria-label="Spieltisch" onContextMenu={event => usesTouch() && event.preventDefault()}>
       <header className="room-top">
         <button type="button" className="secondary leave" aria-label="← Raum verlassen" onClick={onLeave}>←<span className="leave-text"> Raum verlassen</span></button>
-        {opponents.length > 1 && game.phase !== "mulligan"
+        {oneField && opponents.length > 1 && game.phase !== "mulligan"
           ? <OpponentTabs shownId={shownId} onShow={showOpponent} />
           : <span className="room-title">{game.format === "commander" ? "Commander" : "Standard"}</span>}
         <div className="room-tools">
@@ -777,8 +779,10 @@ export default function Battlefield({
       {frame(
         <>
           <main className="mat">
-            {/* Der Schlüssel lässt das Feld beim Wechsel neu einblenden */}
-            <div className="mat-opps">{shown && <PlayerZone key={shown.userId} player={shown} />}</div>
+            {/* PC: alle Gegner nebeneinander; mobil nur der gezeigte (der Schlüssel lässt das Feld beim Wechsel neu einblenden) */}
+            <div className={`mat-opps${!oneField && opponents.length > 1 ? " multi" : ""}`} style={oneField ? undefined : { gridTemplateColumns: `repeat(${Math.max(1, opponents.length)}, minmax(0, 1fr))` }}>
+              {(oneField ? opponents.filter(player => player === shown) : opponents).map(player => <PlayerZone key={player.userId} player={player} />)}
+            </div>
             <CenterZone />
             <ManaCounter />
             <PlayerZone player={me} />

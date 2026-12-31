@@ -3,6 +3,7 @@ import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@t
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GameCard, GamePlayer, GameView } from "../../gameClient";
 import Battlefield from "./Battlefield";
+import { ONE_FIELD } from "./shownOpponent";
 
 afterEach(cleanup);
 
@@ -855,7 +856,10 @@ describe("Bedienung mit dem Finger", () => {
   });
 });
 
-describe("Mehrere Gegner: ein Feld, das dem Zug folgt", () => {
+describe("Mehrere Gegner", () => {
+  // `matchMedia` gibt es in jsdom nicht: ohne Ersatz gilt der PC
+  const mobile = () => vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === ONE_FIELD, addEventListener: () => undefined, removeEventListener: () => undefined }));
+  afterEach(() => vi.unstubAllGlobals());
   const four = (active: string, extra: Partial<GameView> = {}, turn = 3, mine: Partial<GamePlayer> = {}): GameView => ({
     ...view({ turn: { number: turn, active, phase: "main1", first: "me", landsPlayed: 0 }, ...extra }, mine),
     players: [player("me", "Ich", { battlefield: [creature("m1", "Bär")], ...mine }), ...[1, 2, 3].map(n => player(`b${n}`, `Bot ${n}`, { life: 40 - n, battlefield: [creature(`c${n}`, `Ork ${n}`, `b${n}`)] }))]
@@ -864,7 +868,15 @@ describe("Mehrere Gegner: ein Feld, das dem Zug folgt", () => {
   const places = () => screen.getAllByLabelText(/^Platz von/).map(node => node.getAttribute("aria-label"));
   const tabOf = (name: string) => within(screen.getByRole("group", { name: "Gegner anzeigen" })).getByRole("button", { name: new RegExp(`^${name},`) });
 
-  it("zeigt immer dein Feld und das des Gegners am Zug; in deinem Zug bleibt der letzte stehen", () => {
+  it("am PC liegen alle Felder gleichzeitig auf dem Tisch, ohne Leiste", () => {
+    render(show(four("b2")));
+    expect(places()).toEqual(["Platz von Bot 1", "Platz von Bot 2", "Platz von Bot 3", "Platz von Ich"]);
+    for (const n of [1, 2, 3]) expect(screen.getByRole("button", { name: new RegExp(`Ork ${n}`) })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Gegner anzeigen" })).toBeNull();
+  });
+
+  it("mobil: zeigt immer dein Feld und das des Gegners am Zug; in deinem Zug bleibt der letzte stehen", () => {
+    mobile();
     const { rerender } = render(show(four("b1")));
     expect(places()).toEqual(["Platz von Bot 1", "Platz von Ich"]);
     rerender(show(four("b2", {}, 4)));
@@ -877,6 +889,7 @@ describe("Mehrere Gegner: ein Feld, das dem Zug folgt", () => {
   });
 
   it("von Hand umschalten gilt bis zum nächsten Zug", () => {
+    mobile();
     const { rerender } = render(show(four("b1")));
     fireEvent.click(tabOf("Bot 3"));
     expect(places()[0]).toBe("Platz von Bot 3");
@@ -888,6 +901,7 @@ describe("Mehrere Gegner: ein Feld, das dem Zug folgt", () => {
   });
 
   it("wechselt zu dem Gegner, bei dem Ziele liegen, und lässt dessen Eintrag leuchten", () => {
+    mobile();
     const send = vi.fn();
     const bolt = card("z1", "Blitz", { play: { kind: "spell", ok: true, targets: [{ kind: "creature", options: ["c1", "c2"] }] } });
     render(<Battlefield game={four("me", {}, 3, { hand: [bolt] })} hostId="me" send={send} onRematch={vi.fn()} onLeave={vi.fn()} />);
@@ -901,6 +915,7 @@ describe("Mehrere Gegner: ein Feld, das dem Zug folgt", () => {
   });
 
   it("greift den gezeigten Gegner an; das Angriffsziel und das Feld bleiben gleich", () => {
+    mobile();
     const send = vi.fn();
     const game = four("me", { turn: { number: 3, active: "me", phase: "attackers", first: "me", landsPlayed: 0 } });
     render(<Battlefield game={game} hostId="me" send={send} onRematch={vi.fn()} onLeave={vi.fn()} />);
@@ -916,6 +931,7 @@ describe("Mehrere Gegner: ein Feld, das dem Zug folgt", () => {
   });
 
   it("überspringt Ausgeschiedene; bei einem Gegner gibt es keine Leiste", () => {
+    mobile();
     const game = four("me");
     game.players[3].eliminated = "Leben";
     render(show(game));

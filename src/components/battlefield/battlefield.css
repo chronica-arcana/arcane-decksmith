@@ -14,6 +14,8 @@
   background-size: cover; background-position: center; color: var(--ink); isolation: isolate;
 }
 .room::before { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(ellipse at 50% 50%, #1e3a2c55, transparent 65%), linear-gradient(#070a0dd0, #0a0d1099 45%, #070a0de0); }
+.room[data-opps="2"] { --cw0: clamp(66px, 11.4vh, 140px); }
+.room[data-opps="3"] { --cw0: clamp(62px, 10.8vh, 132px); }
 @media (max-width: 900px) { .room { --cw0: clamp(55px, 15vw, 80px); } }
 
 .room button, .room select, .room input { min-height: 0; font-size: 0.85rem; }
@@ -28,7 +30,7 @@
 /* Schmale Kopfleiste: nur Raum verlassen, Chat, Verlauf, Menü */
 .room-top { display: flex; gap: 10px; align-items: center; padding: 4px 10px; background: #070a0dcc; border-bottom: 1px solid #c9a24b55; flex: none; }
 .room-title { font-family: var(--font-fantasy); letter-spacing: 0.08em; color: var(--gold-bright); }
-/* Mehrere Gegner: Das Feld zeigt einen, die Leiste nennt alle */
+/* Mobil bei mehreren Gegnern: Das Feld zeigt einen, die Leiste nennt alle */
 .opp-tabs { display: flex; gap: 6px; min-width: 0; }
 .room .opp-tab { display: flex; gap: 8px; align-items: center; min-width: 0; padding: 3px 12px; border: 1px solid #ffffff2a; border-radius: 999px; background: #1a2026e6; color: var(--ink-dim); }
 .room .opp-tab[aria-pressed="true"] { border-color: var(--gold-bright); color: var(--ink); background: #2b2a1ce6; }
@@ -80,6 +82,16 @@
 .zone-opp .zone-dock { align-items: start; }
 .dock-right { display: flex; gap: 8px; align-items: flex-end; justify-content: flex-end; }
 .zone-opp .dock-right { align-items: flex-start; }
+/* PC mit mehreren Gegnern: Felder nebeneinander. HUD und Ablagen teilen sich eine Zeile, damit die Karten groß bleiben;
+   verdeckte Handkarten zählt schon das HUD, nur gezeigte bleiben sichtbar */
+.mat-opps.multi { gap: 10px; }
+.mat-opps.multi .zone-dock { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; }
+.mat-opps.multi .dock-center { order: 1; }
+.mat-opps.multi .fan-slot:has(.back-only) { display: none; }
+.mat-opps.multi .dock-center:not(:has(.gc:not(.back-only))) { display: none; }
+.mat-opps.multi .dock-right { --cw: clamp(40px, 6.4vh, 72px); gap: 4px; }
+.mat-opps.multi .pile-label, .mat-opps.multi .command-title, .mat-opps.multi .command-tax { display: none; }
+.mat-opps.multi .hud { min-width: 0; }
 @media (max-width: 900px) { .zone-dock { grid-template-columns: minmax(0, 1fr); } .dock-right { justify-content: flex-start; flex-wrap: wrap; } }
 
 /* HUD */

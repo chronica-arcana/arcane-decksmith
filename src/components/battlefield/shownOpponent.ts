@@ -1,5 +1,8 @@
 import type { GameView } from "../../gameClient";
 
+/** Handy und Tablet: Der Platz reicht nur für ein Gegnerfeld. Am PC liegen alle gleichzeitig auf dem Tisch. */
+export const ONE_FIELD = "(max-width: 900px), (max-height: 500px), (pointer: coarse)";
+
 /** Von Hand gewähltes Gegnerfeld; gilt nur bis zum nächsten Zug. */
 export type ViewedOpponent = { id: string; turn: string } | null;
 

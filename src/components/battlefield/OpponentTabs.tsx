@@ -2,7 +2,7 @@ import type { GamePlayer } from "../../gameClient";
 import { useBattlefield } from "./BattlefieldContext";
 
 /**
- * Leiste der Gegner in der Kopfzeile (nur bei mehreren): Der Tisch zeigt immer ein Gegnerfeld, hier sieht man die Lebenspunkte aller
+ * Leiste der Gegner in der Kopfzeile (nur mobil bei mehreren): Der Tisch zeigt dort ein Gegnerfeld, hier sieht man die Lebenspunkte aller
  * und wechselt von Hand. Wer am Zug ist, trägt einen goldenen Punkt; mögliche Ziele auf einem Feld lassen dessen Eintrag leuchten.
  */
 export default function OpponentTabs({ shownId, onShow }: { shownId: string; onShow: (userId: string) => void }) {
