@@ -58,12 +58,13 @@ const mentions = (value, t) => JSON.stringify(value) !== JSON.stringify(moveTarg
 const PLURAL_VERBS = "gain|get|have|deal|become|lose|mill|draw|discard|sacrifice|exile|scry|phase|fight|create|put|untap|return";
 /** „any number of target …“, „each of up to two target …“, „two target …“: Satz für ein Ziel lesen und je Ziel wiederholen. */
 export function manyTargets(s, specs, h) {
-  const m = s.match(/^(.*?)(?:each of )?(any number of|up to (?:two|three|four|five|six|x)|two|three|four)( other)? target (.+)$/i);
+  const m = s.match(/^(.*?)(?:each of )?(any number of|up to (?:two|three|four|five|six|x)|x|two|three|four)( other)? target (.+)$/i);
   if (!m || /\btarget\b/i.test(m[1]) || /\btarget\b/i.test(m[4]) || /divided|distribute|total|different|among|choose|same|single|exchange/i.test(s)) return null;
   const word = m[2].toLowerCase();
-  if (word === "up to x") return null;
-  const optional = /^(?:any|up)/.test(word);
-  const count = word.startsWith("any") ? 10 : numberOf(word.replace("up to ", ""));
+  const byX = /x$/.test(word);
+  if (byX && /where x|x or less|x or greater/i.test(s)) return null;
+  const optional = byX || /^(?:any|up)/.test(word);
+  const count = word.startsWith("any") ? 10 : byX ? 5 : numberOf(word.replace("up to ", ""));
   let rest = m[4].replace(/ and\/or /g, " or ");
   const cut = rest.search(/ (?:each|to (?:its|their)|until|gains?|gets?|you control|your opponents control|an opponent controls|with|from|can't|don't|on|into|onto|under|phase|lose|mill|draw|discard|sacrifice|have|become|,)\b|, /i);
   const noun = cut === -1 ? rest : rest.slice(0, cut);
@@ -78,7 +79,7 @@ export function manyTargets(s, specs, h) {
     specs.length = mark;
     return null;
   }
-  specs[mark] = { ...specs[mark], limitGroup: mark, ...(optional ? { optional: true } : {}) };
+  specs[mark] = { ...specs[mark], limitGroup: mark, ...(byX ? { limitQ: "X" } : {}), ...(optional ? { optional: true } : {}) };
   const out = inner.filter(effect => mentions(effect, mark));
   const once = inner.filter(effect => !mentions(effect, mark));
   const all = [...out];
@@ -282,6 +283,13 @@ export function laterCost(part, h) {
   if ((m = s.match(/^remove (\w+) ([a-z]+|[+-]\d+\/[+-]\d+) counters from ~$/)) && numberOf(m[1]) && m[2] !== "or") return [{ kind: "removeCounter", counter: m[2], n: numberOf(m[1]) }];
   if ((m = s.match(/^remove an? (?:([a-z]+|[+-]\d+\/[+-]\d+) )?counter from an? (creature|artifact|permanent|land|planeswalker) you control$/))) return [{ kind: "removeAnyCounter", n: 1, ...(m[1] ? { counter: m[1] } : {}), ...(m[2] === "permanent" ? {} : { among: m[2] }) }];
   if ((m = s.match(/^discard (an?|two|three) cards? at random$/))) return [{ kind: "discardRandom", n: numberOf(m[1]) }];
+  if (s === "exert ~") return [{ kind: "exertSelf", n: 1 }];
+  if ((m = s.match(/^put (an?|one|two|three) (-1\/-1|\+1\/\+1|[a-z]+) counters? on ~$/))) return [{ kind: "ownCounter", n: numberOf(m[1]), counter: m[2] }];
+  if ((m = s.match(/^untap (an?|two|three|four|five|fifteen) (tapped )(.+?)( you control| an opponent controls)$/))) {
+    const spec = h.groupSpec(m[3]);
+    if (!spec || spec.ctrl || spec.optional || m[4] !== " you control") return null;
+    return [{ kind: "untap", n: m[1] === "fifteen" ? 15 : numberOf(m[1]), what: "permanent", spec }];
+  }
   if (/^(?:discard|sacrifice|tap|return) /.test(s)) {
     if (/ you control$/.test(s) !== /^(?:tap|return)/.test(s) && !/owner's hand$/.test(s)) return null;
     const toll = parseToll(s, h);

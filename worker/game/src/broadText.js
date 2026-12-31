@@ -115,6 +115,7 @@ export function broadSentence(sentence, specs, h) {
   if ((m = outside().match(/^until (end of turn|your next turn), /))) [until, text] = [m[1], text.slice(m[0].length)];
   else if ((m = outside().match(/ until (end of turn|your next turn)$/))) [until, text] = [m[1], text.slice(0, -m[0].length)];
   else if ((m = outside().match(/ this turn$/))) [until, text] = ["end of turn", text.slice(0, -m[0].length)];
+  else if ((m = outside().match(/ for as long as (~ remains tapped|you control ~|~ remains on the battlefield)$/))) [until, text] = [/tapped/.test(m[1]) ? "tapped" : "while", text.slice(0, -m[0].length)];
   // „until end of turn“ mitten im Satz: „gains flying until end of turn and becomes blue“ bleibt unverstanden
   if (/until|this turn/.test(outside())) return null;
   if (h.quotesOwnName && /"/.test(text)) return null;
@@ -139,7 +140,7 @@ export function broadSentence(sentence, specs, h) {
   if (until === "forever" && (pred.p || pred.th || !pred.shape)) return (specs.length = mark), null;
   const variable = [pred.p, pred.th, pred.shape?.p, pred.shape?.th].some(value => value === "X" || value === "-X");
   if (quantity && !variable) return (specs.length = mark), null;
-  return [{ type: "alter", ...who, pred, until: { "end of turn": "eot", "your next turn": "myTurn", forever: "forever" }[until], ...(variable ? { p: "X" } : {}), ...(quantity ? { xRef: quantity } : {}) }];
+  return [{ type: "alter", ...who, pred, until: { "end of turn": "eot", "your next turn": "myTurn", forever: "forever", tapped: "tapped", while: "while" }[until], ...(variable ? { p: "X" } : {}), ...(quantity ? { xRef: quantity } : {}) }];
 }
 
 const WORDS = { flying: "Flugfähigkeit", trample: "Trampelschaden", haste: "Eile", vigilance: "Wachsamkeit", deathtouch: "Todesberührung", lifelink: "Lebensverknüpfung", "first strike": "Erstschlag", "double strike": "Doppelschlag", indestructible: "Unzerstörbarkeit", hexproof: "Fluchsicherheit", menace: "Bedrohlichkeit", reach: "Reichweite", unblockable: "Unblockbarkeit", "cant-block": "kann nicht blocken", "cant-attack": "kann nicht angreifen", "must-attack": "muss angreifen", "must-be-blocked": "muss geblockt werden" };

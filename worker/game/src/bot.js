@@ -6,9 +6,9 @@
  * Spielweise: einfache, solide Heuristiken (Länder legen, teuerste bezahlbare Zauber zuerst, feindliche Zauber auf Gegner, hilfreiche auf eigene
  * Karten, sichere Angriffe, gute Blocks, Mulligan bei zu wenig oder zu vielen Ländern).
  */
-import { _internals, gameView, missingBlock } from "./gameLogic.js";
+import { _internals, blockExcused, blockersNeeded, gameView, legalAttack, mayBlock, missingBlock } from "./gameLogic.js";
 
-const { defOf, powerOf, toughnessOf, hasKeyword, cannotBlockReason, attackTargetOwner, attackNeedsMet } = _internals;
+const { defOf, powerOf, toughnessOf, hasKeyword, cannotBlockReason, attackTargetOwner, attackNeedsMet, attackProblem, forcedAttackers } = _internals;
 
 export const BOT_PREFIX = "bot-";
 export const isBotId = userId => typeof userId === "string" && userId.startsWith(BOT_PREFIX);
@@ -146,24 +146,26 @@ function declareAttackers(game, botId) {
     if (canBlock.length === 0) return true;
     return canBlock.every(foe => powerOf(game, foe) < toughness) && power >= 2;
   });
-  if (chosen.length === 0) return { type: "pass" };
+  // Pflichtangreifer (Goad, „attacks each combat if able“) kommen immer mit
+  for (const id of forcedAttackers(game, botId)) if (!chosen.some(card => card.id === id)) chosen.push(game.cards[id]);
   // mindestens einen Verteidiger daheim lassen, wenn der Gegner Kreaturen hat und wir wenig Leben haben
   const foePower = game.players[target].battlefield.reduce((sum, id) => sum + (defOf(game, game.cards[id]).types.creature ? powerOf(game, game.cards[id]) : 0), 0);
-  const attackers = me.life <= foePower && chosen.length === ready.length && chosen.length > 1 ? chosen.slice(1) : chosen;
-  if (attackers.length === 1 && hasKeyword(game, attackers[0], "no-attack-alone")) return { type: "pass" };
-  return { type: "declareAttackers", attackers: attackers.map(card => ({ id: card.id, target })) };
+  const attackers = me.life <= foePower && chosen.length === ready.length && chosen.length > 1 && forcedAttackers(game, botId).length === 0 ? chosen.slice(1) : chosen;
+  const wish = attackers.map(card => ({ id: card.id, target: [target, ...opponents].find(id => !attackProblem(game, botId, card, id, attackers.length)) ?? target }));
+  const attack = legalAttack(game, botId, wish);
+  return attack ? { type: "declareAttackers", attackers: attack } : { type: "pass" };
 }
 
 function declareBlockers(game, botId) {
   const me = game.players[botId];
   const attackers = game.combat.attackers.filter(a => attackTargetOwner(game, a.target) === botId).map(a => game.cards[a.id]).filter(Boolean);
-  const blockers = me.battlefield.map(id => game.cards[id]).filter(card => defOf(game, card).types.creature && !card.tapped && !card.faceDown && !hasKeyword(game, card, "cant-block"));
+  const blockers = me.battlefield.map(id => game.cards[id]).filter(card => mayBlock(game, card));
   const used = new Set();
   const blocks = [];
   let incoming = attackers.reduce((sum, card) => sum + powerOf(game, card), 0);
   const order = [...attackers].sort((a, b) => powerOf(game, b) - powerOf(game, a));
   for (const attacker of order) {
-    if (hasKeyword(game, attacker, "menace")) continue;
+    if (blockersNeeded(game, attacker) > 1) continue;
     const aPower = powerOf(game, attacker);
     const aToughness = toughnessOf(game, attacker);
     const options = blockers.filter(blocker => {
@@ -182,7 +184,10 @@ function declareBlockers(game, botId) {
     }
   }
   if (blocks.length === 1 && hasKeyword(game, game.cards[blocks[0].blocker], "no-block-alone")) blocks.pop();
-  for (let must = missingBlock(game, botId, blocks); must; must = missingBlock(game, botId, blocks)) for (const blocker of must.blockers) blocks.push({ blocker, attacker: must.attacker });
+  for (let must = missingBlock(game, botId, blocks); must; must = missingBlock(game, botId, blocks)) {
+    if (blockExcused(game, blocks, must)) break;
+    for (const blocker of must.blockers) blocks.push({ blocker, attacker: must.attacker });
+  }
   return { type: "declareBlockers", blocks };
 }
 

@@ -544,7 +544,9 @@ describe("cardText: weitere Lücken (Kopieren, Skulk, Stufen, Einzelzeilen)", ()
     const two = parse("Sorcery", "Goad up to two target creatures.").spell;
     expect(two.effects).toHaveLength(2);
     expect(two.specs.every(spec => spec.optional)).toBe(true);
-    expect(parse("Sorcery", "Goad up to X target creatures.").spell.unparsed).toHaveLength(1);
+    const many = parse("Sorcery", "Goad up to X target creatures.").spell;
+    expect(many.unparsed).toHaveLength(0);
+    expect(many.specs.every(spec => spec.optional && spec.limitQ === "X")).toBe(true);
   });
 
   it("Mehrfach-Modi: „Choose two“, „one or more“, „both“ mit Kommandant, modaler Auslöser mit zwei Modi", () => {

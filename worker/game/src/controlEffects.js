@@ -8,6 +8,7 @@ function leaseHolds(game, card, k) {
   const source = game.cards[lease.source];
   if (lease.until === "myNextEnd") return true; // endet in `endLeases`
   if (!source || !k.onBattlefield(game, source.id)) return false;
+  if (lease.until === "tapped") return source.tapped && source.owner === lease.by;
   return lease.until === "remains" || source.owner === lease.by;
 }
 
@@ -66,7 +67,8 @@ export function runControl(game, effect, ctx, rest, k) {
       const from = what.of ? k.playersOf(game, what.of, ctx) : null;
       const cards = what.group ? k.permanents(game).filter(card => (!from || from.includes(card.owner)) && k.fits(game, card.id, what.group, me, source)) : [find(what)].filter(there);
       ctx.lastControlled = undefined;
-      const gone = ["youControl", "remains"].includes(effect.until) && (!there(source) || (effect.until === "youControl" && source.owner !== me));
+      if (what.group) ctx.lastGroup = cards.map(card => card.id);
+      const gone = ["youControl", "remains", "tapped"].includes(effect.until) && (!there(source) || (effect.until === "tapped" && !source.tapped) || (effect.until === "youControl" && source.owner !== me));
       for (const card of cards) {
         if (gone) break; // Die Bedingung endete schon vor der Auflösung: kein Wechsel (Regel 611.2b)
         const back = card.lease?.back ?? card.owner;

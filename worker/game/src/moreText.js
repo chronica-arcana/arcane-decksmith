@@ -5,6 +5,7 @@
  *
  * Unbekanntes ergibt überall `null` – der Satz bleibt dann unverstanden.
  */
+import { timingCondition } from "./limitText.js";
 import { attachQuantity, parseCondition, usesX } from "./quantity.js";
 
 const NUMBERS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
@@ -105,7 +106,11 @@ export function activationLimits(text, h, parseCondition) {
       const cond = parseCondition(part.trim().slice(3), phrase => h.parseTargetSpec(phrase));
       if (!cond) return null;
       conds.push(cond);
-    } else return null;
+    } else {
+      const cond = timingCondition(words, h);
+      if (!cond) return null;
+      conds.push(cond);
+    }
   }
   if (conds.length > 0) limits.activateIf = conds.length === 1 ? conds[0] : { kind: "allOf", conds };
   return { text: m[1], limits };

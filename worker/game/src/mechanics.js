@@ -9,6 +9,10 @@ import { faceHolds, runFace } from "./faces.js";
 import { controlStep, runControl } from "./controlEffects.js";
 import { replaceHolds, rollBest, runReplace } from "./replaceEffects.js";
 import { runCopy } from "./copyEffects.js";
+import { preventStep, runPrevent } from "./preventEffects.js";
+import { runCostNow, tallyAmount, tallyHolds } from "./discountEffects.js";
+import { runTap, tapStep } from "./tapEffects.js";
+import { limitStep, runLimit, timingHolds } from "./limitEffects.js";
 import { DUNGEONS } from "./dungeons.js";
 import { parseCardText } from "./cardText.js";
 import { keywordsOf, manaSourceOf } from "./cardFacts.js";
@@ -453,7 +457,7 @@ export function runMechanic(game, effect, ctx, rest, k) {
       k.runEffects(game, [{ type: "discover", n: upTo(effect, game, ctx, k) }, ...rest], { ...ctx, ...(effect.who ? { controller: k.playersOf(game, effect.who, ctx)[0] ?? ctx.controller } : {}) });
       return true;
     default:
-      return runFace(game, effect, ctx, rest, k) ?? runControl(game, effect, ctx, rest, k) ?? runCopy(game, effect, ctx, rest, k) ?? runReplace(game, effect, ctx, k) ?? runExtra(game, effect, ctx, rest, k);
+      return runFace(game, effect, ctx, rest, k) ?? runControl(game, effect, ctx, rest, k) ?? runCopy(game, effect, ctx, rest, k) ?? runReplace(game, effect, ctx, k) ?? runLimit(game, effect, ctx, rest, k) ?? runTap(game, effect, ctx, rest, k) ?? runCostNow(game, effect, ctx, k) ?? runPrevent(game, effect, ctx, rest, k) ?? runExtra(game, effect, ctx, rest, k);
   }
 }
 
@@ -476,10 +480,10 @@ export function mechanicStep(game, step, ids, userId, ctx, k) {
   const player = game.players[userId];
   const [id] = ids;
   const picked = game.cards[id];
-  if (controlStep(game, step, ids, ctx, k)) return undefined;
+  if (controlStep(game, step, ids, ctx, k) || limitStep(game, step, ids, k) || tapStep(game, step, ids, k) || preventStep(game, step, ids, ctx, k)) return undefined;
   switch (step.what) {
     case "untapPick":
-      for (const other of ids) game.cards[other].tapped = false;
+      for (const other of ids) k.untapCard(game, game.cards[other]);
       if (ids.length > 0) k.addLog(game, `${player.name} enttappt: ${ids.map(other => k.nameOf(game, other)).join(", ")}.`);
       return undefined;
     case "protector":
@@ -570,6 +574,8 @@ export function mechHolds(game, ctx, cond, k) {
   const me = game.players[ctx.controller];
   const source = ctx.source ? game.cards[ctx.source] : null;
   const it = ctx.subjectCard ? game.cards[ctx.subjectCard] : null;
+  if (["timing", "limitCount", "limitFact"].includes(cond.kind)) return Boolean(timingHolds(game, ctx, cond, k));
+  if (cond.kind === "tallyIs") return tallyHolds(game, ctx, cond, k);
   switch (cond.kind) {
     case "maxSpeed": return (me.speed ?? 0) >= 4;
     case "saddled": return source?.saddledTurn === game.turn.number;
@@ -603,6 +609,7 @@ export function mechHolds(game, ctx, cond, k) {
 /** Mengen der Mechaniken; `undefined`, wenn nicht zuständig. */
 export function mechAmount(game, ctx, q, k) {
   const me = game.players[ctx.controller];
+  if (q.kind === "tally") return tallyAmount(game, ctx, q, k);
   if (q.kind === "rolled") return Math.max(0, ctx.rolled ?? 0);
   if (q.kind === "votes") return ctx.votes?.[q.option] ?? 0;
   if (q.kind === "amplify") {
