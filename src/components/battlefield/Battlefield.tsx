@@ -247,10 +247,10 @@ export default function Battlefield({
   };
 
   /** Ziele und zusätzliche Kosten (Karten opfern/abwerfen) werden nacheinander gewählt; die Kosten-Auswahl geht als `pay` zum Server. */
-  const withPays = (specs: TargetOption[], pays: PayRequirement[] | undefined, build: (targets: string[], pay: string[]) => GameAction) => {
+  const withPays = (specs: TargetOption[], pays: PayRequirement[] | undefined, build: (targets: string[], pay: string[]) => GameAction, x = 0) => {
     const picks: TargetOption[] = (pays ?? [])
       .filter(item => !PAY_WITHOUT_PICK.has(item.kind))
-      .flatMap(item => Array.from({ length: typeof item.n === "number" ? item.n : 0 }, () => ({ kind: PAY_KINDS[item.kind] ?? "paySacrifice", options: item.options })));
+      .flatMap(item => Array.from({ length: typeof item.n === "number" ? item.n : item.n === "X" ? x : 0 }, () => ({ kind: PAY_KINDS[item.kind] ?? "paySacrifice", options: item.options })));
     return { specs: [...specs, ...picks], run: (picked: string[]) => build(picked.slice(0, specs.length), picked.slice(specs.length)) };
   };
 
@@ -288,11 +288,11 @@ export default function Battlefield({
       ...(x !== undefined ? { x } : {}),
       ...(targets.length > 0 ? { targets } : {}),
       ...(pay.length > 0 ? { pay } : {})
-    }));
+    }), x);
     startTargeting(card.name ?? "Zauber", flow.specs, flow.run);
   };
   const startActivate = (card: GameCard, ability: CardAbility, x?: number) => {
-    if (x === undefined && /\{X\}/i.test(ability.costLabel ?? "")) return setCastX({ id: card.id, name: card.name ?? "", value: 0, ability: ability.index });
+    if (x === undefined && (/\{X\}/i.test(ability.costLabel ?? "") || ability.pays?.some(pay => pay.n === "X"))) return setCastX({ id: card.id, name: card.name ?? "", value: 0, ability: ability.index });
     const flow = withPays(ability.targets, ability.pays, (targets, pay) => ({
       type: "activate",
       id: card.id,
@@ -300,7 +300,7 @@ export default function Battlefield({
       ...(x !== undefined ? { x } : {}),
       ...(targets.length > 0 ? { targets } : {}),
       ...(pay.length > 0 ? { pay } : {})
-    }));
+    }), x);
     startTargeting(card.name ?? "Fähigkeit", flow.specs, flow.run);
   };
 

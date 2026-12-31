@@ -19,7 +19,7 @@ export function singular(phrase) {
     .join(" ");
 }
 
-const REF = { its: "it", "~'s": "self", "that creature's": "it", "that permanent's": "it", "that card's": "it", "that spell's": "it", "that artifact's": "it", "the sacrificed creature's": "sacrificed", "the exiled creature's": "it", "the exiled card's": "it", "enchanted creature's": "attached", "equipped creature's": "attached" };
+const REF = { its: "it", "~'s": "self", "that creature's": "it", "that permanent's": "it", "that card's": "it", "that spell's": "it", "that artifact's": "it", "the sacrificed creature's": "sacrificed", "the exiled creature's": "exiled", "the exiled card's": "exiled", "enchanted creature's": "attached", "equipped creature's": "attached" };
 
 /**
  * @param {string} text Mengenangabe (ohne „where X is“/„equal to“)
@@ -248,6 +248,7 @@ function knownCondition(text, parseSpec) {
   if ((m = t.match(/^the player is your opponent and has (one|two|three|four|five|six|seven|\d+) or more cards in (?:hand|their hand)$/))) return { kind: "subjectOppHand", n: /^\d+$/.test(m[1]) ? Number(m[1]) : { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7 }[m[1]] };
   if ((m = t.match(/^you've cast (two|three|four|\d+) or more (noncreature )?spells this turn$/))) return { kind: "castCount", n: countOf(m[1]), noncreature: Boolean(m[2]) };
   if ((m = t.match(/^an opponent has (\w+) or more cards in their graveyard$/))) return countOf(m[1]) ? { kind: "oppGraveyard", n: countOf(m[1]) } : null;
+  if (/^it's your main phase$/.test(t)) return { kind: "allOf", conds: [{ kind: "yourTurn" }, { kind: "popular", what: "mainPhase" }] };
   if (/^it's your turn$/.test(t)) return { kind: "yourTurn" };
   if (/^it's not your turn$/.test(t)) return { kind: "notYourTurn" };
   return null;
@@ -271,7 +272,9 @@ export function parseCopyExceptions(text) {
     .replace(/\b(?:she|he)\b/g, "it")
     .replace(/\b(?:she's|he's)\b/g, "it's")
     .replace(/(other types) and (?:has|have) /, "$1, it has ");
-  const parts = normalized.split(/,\s*(?:and\s+)?|\s+and\s+(?=it|its|they)/).map(part => part.trim()).filter(Boolean);
+  // „a 4/4 Dragon creature with flying in addition to its other types“
+  const flat = normalized.replace(/ with ([a-z ]+?) in addition to its other types/, (all, word) => (KEYWORD_WORDS.includes(word) ? (mods.kws.push(word), " in addition to its other types") : all));
+  const parts = flat.split(/,\s*(?:and\s+)?|\s+and\s+(?=it|its|they)/).map(part => part.trim()).filter(Boolean);
   for (const part of parts) {
     let m;
     if (/^(?:it|they) (?:isn't|aren't) legendary$/.test(part)) mods.nonlegendary = true;
@@ -293,6 +296,8 @@ export function parseCopyExceptions(text) {
         else if (COLOR_WORDS[word]) mods.color = COLOR_WORDS[word];
         else if (word === "artifact") mods.artifact = true;
         else if (word === "legendary") mods.legendary = true;
+        else if (word === "enchantment") mods.enchantment = true;
+        else if (word === "creature") mods.addTypes = [...(mods.addTypes ?? []), word];
         else if (word !== "colorless") mods.addSubtypes.push(word);
       }
     } else if ((m = part.match(/^(?:it's|they're) (?:a|an) (\d+)\/(\d+) ((?:(?:white|blue|black|red|green) )*)([a-z]+)$/))) {

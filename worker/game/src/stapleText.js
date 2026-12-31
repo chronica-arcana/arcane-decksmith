@@ -101,6 +101,12 @@ export function stapleCost(line, result, h) {
 export function protectionRule(text, h) {
   const word = text.replace(/men$/, "man").replace(/(?<!zomb|faer)ies$/, "y").replace(/ves$/, "f").replace(/s$/, "");
   if (text === "everything") return { all: true };
+  if (text === "spells that are one or more colors") return { spells: true };
+  const value = text.match(/^mana value (\d+) or (greater|less)$/);
+  if (value) return { filter: value[2] === "greater" ? { mvMin: Number(value[1]) } : { mvMax: Number(value[1]) } };
+  if (text === "legendary creatures") return { filter: { legendary: true, anyTypes: ["creature"] } };
+  const kindred = text.match(/^([a-z]+) creatures$/);
+  if (kindred && h.isSubtype(kindred[1])) return { filter: { subtypes: [kindred[1]], anyTypes: ["creature"] } };
   if (text === "multicolored" || text === "colorless") return { [text]: true };
   return TYPES.includes(word) || h.isSubtype(word) ? { type: word } : null;
 }

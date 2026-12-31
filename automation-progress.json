@@ -1,9 +1,9 @@
 {
-  "measuredAt": "2026-12-31T00:55:32.661Z",
+  "measuredAt": "2026-12-31T08:46:24.411Z",
   "focus": {
     "cards": 545,
-    "automated": 519,
-    "rate": 95.2,
+    "automated": 520,
+    "rate": 95.4,
     "decks": [
       {
         "name": "FIC Counter Blitz (FINAL FANTASY X)",
@@ -11,7 +11,7 @@
       },
       {
         "name": "FIC Limit Break (FINAL FANTASY VII)",
-        "rate": 96
+        "rate": 97
       },
       {
         "name": "FIC Revival Trance (FINAL FANTASY VI)",
@@ -41,7 +41,7 @@
   },
   "all": {
     "cards": 2006,
-    "automated": 1432,
-    "rate": 71.4
+    "automated": 1477,
+    "rate": 73.6
   }
 }
