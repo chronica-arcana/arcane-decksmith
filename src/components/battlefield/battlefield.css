@@ -10,6 +10,7 @@
   --ink: #ece7d8; --ink-dim: #aaa493;
   --font-fantasy: "Cinzel", "Trajan Pro", "Palatino Linotype", Georgia, serif;
   position: fixed; inset: 0; z-index: 9000; display: flex; flex-direction: column; overflow: hidden;
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%; /* Safari vergrößert Text im Querformat sonst von selbst */
   background-size: cover; background-position: center; color: var(--ink); isolation: isolate;
 }
 .room::before { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(ellipse at 50% 50%, #1e3a2c55, transparent 65%), linear-gradient(#070a0dd0, #0a0d1099 45%, #070a0de0); }
@@ -407,13 +408,16 @@
   .room-top button { min-height: 30px; min-width: 38px; pointer-events: auto; }
   .room-title, .leave-text { display: none; }
   .room-notice { top: 38px; }
-  .phase-strip { grid-area: top; box-sizing: border-box; height: var(--top); flex-wrap: nowrap; gap: 14px; margin: 0; padding: 0 128px 0 48px; border: 0; border-bottom: 1px solid #c9a24b44; white-space: nowrap; overflow: hidden; }
+  .phase-strip { grid-area: top; box-sizing: border-box; height: var(--top); flex-wrap: nowrap; gap: 14px; margin: 0; padding: 0 172px 0 48px; border: 0; border-bottom: 1px solid #c9a24b44; white-space: nowrap; overflow: hidden; }
   .phase-list { flex-wrap: nowrap; gap: 12px; }
   .phase.auto, .phase-hint { display: none; }
   .phase-list:has(.phase-sub) .phase:not(.on) .phase-label { display: none; }
-  @media (max-width: 780px) { .phase:not(.on) .phase-label { display: none; } }
+  /* Der Knopf der nächsten Phase sitzt unten rechts, ihr Name bleibt trotzdem in der Leiste stehen */
+  .phase.next::after { content: attr(data-label); color: var(--gold-bright); }
+  .phase-list:has(.phase-sub) .phase.next::after { content: none; }
+  @media (max-width: 780px) { .phase:not(.on) .phase-label { display: none; } .phase.next::after { content: none; } }
   /* Weiter-Knopf für den Daumen unten rechts */
-  .room .phase-next { position: fixed; z-index: 42; right: max(6px, env(safe-area-inset-right, 0px)); bottom: var(--sb); width: 88px; min-height: 42px; padding: 0 4px; font-size: 0.76rem; line-height: 1.1; }
+  .room .phase-next { position: fixed; z-index: 42; right: max(6px, env(safe-area-inset-right, 0px)); bottom: var(--sb); width: 88px; min-height: 42px; padding: 0 4px; font-size: 0.76rem; line-height: 1.1; white-space: normal; }
 
   .mat:not(.mat-start) {
     display: grid; padding: 0; gap: 0 6px; overflow: hidden; overflow: clip; /* clip: auch nicht versehentlich verschiebbar */
@@ -515,12 +519,15 @@
 
   /* Starthand: alle sieben Karten und die Knöpfe ohne Scrollen */
   .mat-start { padding: var(--top) 0 max(4px, env(safe-area-inset-bottom, 0px)); justify-content: flex-start; }
-  .start-panel { box-sizing: border-box; padding: 6px 12px; gap: 5px; }
+  .start-panel { box-sizing: border-box; padding: 6px 12px; gap: 5px 12px; grid-template-columns: 1fr auto; align-items: center; }
+  .start-panel > * { grid-column: 1 / -1; }
+  .start-panel > h3 { grid-area: 1 / 1; }
+  .start-panel > .start-actions { grid-area: 1 / 2; }
   .start-panel > p.muted { font-size: 0.72rem; margin: 0; }
   .start-panel > h3, .start-panel > ul { margin-block: 0; }
   .start-panel > ul { display: flex; flex-wrap: wrap; gap: 0 26px; font-size: 0.7rem; }
-  .start-hand { grid-template-columns: repeat(7, minmax(0, 28dvh)); justify-content: center; padding: 2px 0; }
-  .start-actions button { min-height: 40px; }
+  .start-hand { grid-template-columns: repeat(7, minmax(0, max(28dvh, calc((100dvh - var(--top) - 124px) * 0.7)))); justify-content: center; padding: 2px 0; }
+  .start-actions button { min-height: 38px; }
 
   .modal-back { padding: 6px; }
   .modal { max-height: calc(100dvh - 12px); box-sizing: border-box; padding: 8px 12px; }

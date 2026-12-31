@@ -19,6 +19,7 @@ import ManaCounter from "./ManaCounter";
 import MulliganScreen from "./MulliganScreen";
 import PhaseStrip from "./PhaseStrip";
 import PlayerZone from "./PlayerZone";
+import FullscreenButton from "./FullscreenButton";
 import RotateHint from "./RotateHint";
 import ManaPick from "./ManaPick";
 import SettingsDialog from "./SettingsDialog";
@@ -690,6 +691,7 @@ export default function Battlefield({
         <button type="button" className="secondary leave" aria-label="← Raum verlassen" onClick={onLeave}>←<span className="leave-text"> Raum verlassen</span></button>
         <span className="room-title">{game.format === "commander" ? "Commander" : "Standard"}</span>
         <div className="room-tools">
+          <FullscreenButton />
           <button type="button" className="secondary" aria-pressed={logOpen} onClick={() => setLogOpen(open => !open)}>Verlauf</button>
           <button type="button" className="secondary menu-btn" aria-label="Weitere Aktionen" onClick={gameMenu}>⋯</button>
         </div>

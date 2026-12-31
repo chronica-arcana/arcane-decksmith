@@ -42,7 +42,7 @@ export default function PhaseStrip({ game, activeName, hint, detail, pass, onPas
           const done = (item.auto && !manualDraw) || currentIndex > index;
           const next = Boolean(pass && onPass && ((pass.next === "combat" && item.key === "combat") || (pass.next === "main2" && item.key === "main2") || (pass.next === "end" && item.key === "end")));
           return (
-            <li key={item.key} className={`phase${next ? " next" : ""}${on ? " on" : ""}${done ? " done" : ""}${item.auto && !manualDraw ? " auto" : ""}`} aria-current={on ? "step" : undefined}>
+            <li key={item.key} data-label={item.label} className={`phase${next ? " next" : ""}${on ? " on" : ""}${done ? " done" : ""}${item.auto && !manualDraw ? " auto" : ""}`} aria-current={on ? "step" : undefined}>
               <span className="phase-dot" aria-hidden="true" />
               {next && pass ? (
                 <button type="button" className="phase-next" title={pass.label} aria-label={pass.label} onClick={onPass}>
