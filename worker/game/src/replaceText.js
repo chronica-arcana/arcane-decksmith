@@ -44,7 +44,7 @@ const VICTIMS = [
   [/^an opponent or a permanent an opponent controls$/, { opp: true }],
   [/^(?:a permanent or player|a player or permanent)$/, {}],
   [/^(?:an opponent|a player or planeswalker an opponent controls)$/, { opp: true, player: true }],
-  [/^a player$/, { player: true }],
+  [/^(?:a player|a player or battle)$/, { player: true }],
   [/^(?:you|you or a permanent you control)$/, { mine: true }],
   [/^enchanted player$/, { hostPlayer: true }],
   [/^enchanted player or a permanent enchanted player controls$/, { hostPlayer: true, all: true }],

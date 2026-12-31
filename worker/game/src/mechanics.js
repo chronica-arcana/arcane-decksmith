@@ -12,6 +12,7 @@ import { runCopy } from "./copyEffects.js";
 import { preventStep, runPrevent } from "./preventEffects.js";
 import { runCostNow, tallyAmount, tallyHolds } from "./discountEffects.js";
 import { runTap, tapStep } from "./tapEffects.js";
+import { popularAmount, popularHolds, popularStep, runPopular } from "./popularEffects.js";
 import { limitStep, runLimit, timingHolds } from "./limitEffects.js";
 import { DUNGEONS } from "./dungeons.js";
 import { parseCardText } from "./cardText.js";
@@ -457,7 +458,7 @@ export function runMechanic(game, effect, ctx, rest, k) {
       k.runEffects(game, [{ type: "discover", n: upTo(effect, game, ctx, k) }, ...rest], { ...ctx, ...(effect.who ? { controller: k.playersOf(game, effect.who, ctx)[0] ?? ctx.controller } : {}) });
       return true;
     default:
-      return runFace(game, effect, ctx, rest, k) ?? runControl(game, effect, ctx, rest, k) ?? runCopy(game, effect, ctx, rest, k) ?? runReplace(game, effect, ctx, k) ?? runLimit(game, effect, ctx, rest, k) ?? runTap(game, effect, ctx, rest, k) ?? runCostNow(game, effect, ctx, k) ?? runPrevent(game, effect, ctx, rest, k) ?? runExtra(game, effect, ctx, rest, k);
+      return runFace(game, effect, ctx, rest, k) ?? runControl(game, effect, ctx, rest, k) ?? runCopy(game, effect, ctx, rest, k) ?? runReplace(game, effect, ctx, k) ?? runLimit(game, effect, ctx, rest, k) ?? runTap(game, effect, ctx, rest, k) ?? runCostNow(game, effect, ctx, k) ?? runPrevent(game, effect, ctx, rest, k) ?? runPopular(game, effect, ctx, rest, k) ?? runExtra(game, effect, ctx, rest, k);
   }
 }
 
@@ -480,7 +481,7 @@ export function mechanicStep(game, step, ids, userId, ctx, k) {
   const player = game.players[userId];
   const [id] = ids;
   const picked = game.cards[id];
-  if (controlStep(game, step, ids, ctx, k) || limitStep(game, step, ids, k) || tapStep(game, step, ids, k) || preventStep(game, step, ids, ctx, k)) return undefined;
+  if (controlStep(game, step, ids, ctx, k) || limitStep(game, step, ids, k) || tapStep(game, step, ids, k) || preventStep(game, step, ids, ctx, k) || popularStep(game, step, ids, userId, ctx, k)) return undefined;
   switch (step.what) {
     case "untapPick":
       for (const other of ids) k.untapCard(game, game.cards[other]);
@@ -602,7 +603,7 @@ export function mechHolds(game, ctx, cond, k) {
       return Boolean(def && !item.spliced?.some(entry => entry.source === ctx.source) && (cond.onto === "arcane" ? k.hasSubtype(def, "arcane") : def.types.instant || def.types.sorcery));
     }
     case "impending": return Boolean(source?.impending && source.counters.time > 0);
-    default: return faceHolds(game, ctx, cond) ?? replaceHolds(game, ctx, cond, k) ?? extraHolds(game, ctx, cond, k);
+    default: return faceHolds(game, ctx, cond) ?? replaceHolds(game, ctx, cond, k) ?? popularHolds(game, ctx, cond, k) ?? extraHolds(game, ctx, cond, k);
   }
 }
 
@@ -622,7 +623,7 @@ export function mechAmount(game, ctx, q, k) {
     const id = ringBearer(game, ctx.controller);
     return id ? Math.max(0, k.powerOf(game, game.cards[id])) : 0;
   }
-  return undefined;
+  return popularAmount(game, ctx, q, k);
 }
 
 /** Tempo: „Start your engines!“ setzt es auf 1, je eigenem Zug steigt es einmal, wenn ein Gegner Leben verliert (höchstens 4). */

@@ -96,7 +96,7 @@ function effectSubject(phrase, specs, h) {
   if (/^(?:another |up to one (?:other )?)?target /.test(phrase)) {
     const mark = specs.length;
     const t = h.addTarget(specs, phrase);
-    if (t === null || ![...NOUN_KINDS, "myCreature"].includes(specs[t].kind)) {
+    if (t === null || ![...NOUN_KINDS, "myCreature", "nonland"].includes(specs[t].kind)) {
       specs.length = mark;
       return null;
     }

@@ -281,7 +281,7 @@ function staticEffects(game, card) {
           // „gets +1/+1 for each …“: zählt mit gesperrter Rekursion (Zählfilter können Stärke abfragen)
           staticDepth += 1;
           try {
-            const n = evalQuantity(game, { controller: source.owner, source: source.id, targets: [] }, effect.perQ.q);
+            const n = evalQuantity(game, { controller: source.owner, source: source.id, targets: [], ...(effect.perQ.each ? { subjectCard: card.id } : {}) }, effect.perQ.q);
             result.p += effect.perQ.p * n;
             result.th += effect.perQ.th * n;
           } finally {
@@ -388,9 +388,9 @@ const colorsOfCard = (game, card) => colorsOfDef(defOf(game, card));
 /** Quelle eines Zaubers/einer Fähigkeit: Farben (für Schutz) und Karten-ID („another target“). */
 const srcOfDef = (def, id) => ({ colors: colorsOfDef(def), id, def });
 const srcOfCard = (game, card) => srcOfDef(defOf(game, card), card.id);
-const protectedFrom = (game, card, sourceColors, sourceDef = null) => {
+const protectedFrom = (game, card, sourceColors, sourceDef = null, asSpell = Boolean(sourceDef?.types.instant || sourceDef?.types.sorcery)) => {
   // „Protection from artifacts/Humans/everything“
-  if (sourceDef && (defOf(game, card).rules?.protectFrom ?? []).some(rule => rule.all || (rule.multicolored && sourceColors.length > 1) || (rule.colorless && sourceColors.length === 0) || (rule.type && (rule.type in sourceDef.types ? sourceDef.types[rule.type] : hasSubtype(sourceDef, rule.type))))) return true;
+  if (sourceDef && (defOf(game, card).rules?.protectFrom ?? []).some(rule => rule.all || (rule.filter && cardFilterOk(sourceDef, rule.filter)) || (rule.spells && asSpell && sourceColors.length > 0) || (rule.multicolored && sourceColors.length > 1) || (rule.colorless && sourceColors.length === 0) || (rule.type && (rule.type in sourceDef.types ? sourceDef.types[rule.type] : hasSubtype(sourceDef, rule.type))))) return true;
   const protection = [...(defOf(game, card).rules?.protection ?? [])];
   for (const id of game.players[card.owner]?.battlefield ?? []) {
     const other = game.cards[id];
@@ -429,11 +429,21 @@ function lastCards(ctx) {
   return [];
 }
 
+/** „It gains flying“: zuletzt erzeugte/übernommene Karte, sonst das Ziel, die auslösende Karte oder die Quelle selbst. */
+function itCards(game, ctx) {
+  if (ctx.madeTokens !== undefined || ctx.lastControlled) return lastCards(ctx);
+  const target = [...(ctx.targets ?? [])].reverse().find(id => game.cards[id] && onBattlefield(game, id));
+  if (target) return [target];
+  if (ctx.subjectCard) return [ctx.subjectCard];
+  return ctx.didMay !== false && ctx.source ? [ctx.source] : [];
+}
+
 /** „Whenever you put one or more counters on a creature“ und „whenever a +1/+1 counter is put on ~“; `n` = Anzahl („that many“). */
 function fireCountersPut(game, card, kind, n = 1) {
   if (game.phase !== "playing") return;
   const before = game.triggerQueue.length;
   notifyCountersPut(game, card, kind);
+  fireNthCounter(game, card, kind, n);
   for (const item of game.triggerQueue.slice(before)) item.damage = n;
 }
 
@@ -442,6 +452,15 @@ function notifyCountersPut(game, card, kind) {
   game.turn.counterPut = { ...(game.turn.counterPut ?? {}), [card.owner]: game.turn.number };
   fireGlobal(game, "countersPut", card);
   if (kind === "+1/+1") fireTriggers(game, card, "selfCounter");
+}
+
+/** „When the twelfth hour counter is put on ~“: auch, wenn mehrere Marken auf einmal darüber hinausgehen. */
+function fireNthCounter(game, card, kind, n) {
+  const now = card.counters?.[kind] ?? 0;
+  for (const trigger of defOf(game, card).rules?.triggers ?? []) {
+    if (trigger.event !== "nthCounter" || trigger.counter !== kind || now < trigger.n || now - n >= trigger.n) continue;
+    game.triggerQueue.push({ controller: card.owner, source: card.id, sourceName: defOf(game, card).name, trigger, subject: card.owner });
+  }
 }
 
 /** Ersatzeffekte wie Hardened Scales: „that many plus one +1/+1 counters“ für Kreaturen des Kontrolleurs. */
@@ -925,6 +944,10 @@ function enterBattlefield(game, card, paid = false) {
     if (!Array.isArray(kinds)) return kinds && def.types.creature;
     return kinds.some(kind => kind === "permanent" || (kind === "nonbasic land" ? def.types.land && !def.types.basicLand : def.types[kind]));
   }))) card.tapped = true;
+  if (gameUses(game, "entersUntapped", rules => rules.entersUntapped) && game.players[card.owner].battlefield.some(id => {
+    const rule = defOf(game, game.cards[id]).rules?.entersUntapped;
+    return rule && (rule === "permanent" || def.types[rule]);
+  })) (game.freshUntapped ??= []).push(card.id); // schlägt jedes „enters tapped“, auch das eines Effekts
   if (def.rules?.entersTapped) card.tapped = true;
   else if (def.rules?.entersTappedUnless && !entryConditionMet(game, card, def.rules.entersTappedUnless)) card.tapped = true;
   else if (def.rules?.shock) game.triggerQueue.push({ kind: "entry", entry: "shock", cardId: card.id, controller: card.owner, life: def.rules.shock.life });
@@ -1041,6 +1064,8 @@ function lessCost(cost, minus) {
   }
   return left.map(symbol => (/^\d+$/.test(symbol) ? String(Math.max(0, Number(symbol) - generic)) : symbol)).filter(symbol => symbol !== "0").map(symbol => `{${symbol}}`).join("");
 }
+/** „as though those creatures had haste“ (Thousand-Year Elixir): gilt nur für Fähigkeiten, nicht zum Angreifen. */
+const tooFresh = (game, card) => isSick(game, card) && !(gameUses(game, "readyAbilities", rules => rules.readyAbilities) && game.players[card.owner].battlefield.some(id => defOf(game, game.cards[id]).rules?.readyAbilities));
 const powerUpUsed = (card, ability) => Boolean((ability.powerUp || ability.onceEver) && card.poweredUp?.seq === card.sinceSeq && card.poweredUp.used.includes(ability.index));
 
 /** Eigene und verliehene aktivierte Fähigkeiten (verliehene hinten angehängt, Index fortlaufend). */
@@ -1362,7 +1387,7 @@ function manaSources(game, userId, purpose = null) {
   for (const id of game.players[userId].battlefield) {
     const card = game.cards[id];
     const def = defOf(game, card);
-    if (card.tapped || card.faceDown || isSick(game, card) || abilityLocked(game, userId, def) || cannotActivate(game, card, true) || manaTaxed(game, card, MECH)) continue;
+    if (card.tapped || card.faceDown || tooFresh(game, card) || abilityLocked(game, userId, def) || cannotActivate(game, card, true) || manaTaxed(game, card, MECH)) continue;
     const alts = manaAlternatives(game, card, purpose);
     if (alts.length === 0) continue;
     const cond = def.rules?.manaCond;
@@ -1376,6 +1401,12 @@ function manaSources(game, userId, purpose = null) {
   return sources;
 }
 
+/** Was schon als Zusatzkosten getappt oder (als Treasure) geopfert wird, kann nicht zugleich Mana geben. */
+function freeSources(game, sources, picks) {
+  const taken = new Set((picks ?? []).flatMap(({ item, ids }) => ids.filter(id => item.kind === "tap" || (game.cards[id]?.token && defOf(game, game.cards[id]).rules?.sacMana))));
+  return taken.size > 0 ? sources.filter(source => !taken.has(source.id)) : sources;
+}
+
 /** Hat der Spieler beim Wirken bestimmte Länder gewählt (`action.tap`), zahlen nur diese; sonst sucht das Spiel selbst die beste Zahlung. */
 function chosenSources(sources, action) {
   if (!Array.isArray(action?.tap) || action.tap.length === 0 || action.tap.length > 60) return sources;
@@ -1385,7 +1416,7 @@ function chosenSources(sources, action) {
 
 /** Kommandanten verlassen Spielzonen: Der Besitzer darf sie in die Kommandozone zurücklegen. */
 function offerCommanderReturn(game, card, to) {
-  if (!card.cmd || to === "command" || to === "battlefield" || to === "stack") return;
+  if (!card?.cmd || to === "command" || to === "battlefield" || to === "stack") return;
   const prompts = game.players[card.owner].prompts;
   if (!prompts.some(prompt => prompt.id === card.id)) prompts.push({ type: "commander", id: card.id });
 }
@@ -1437,7 +1468,7 @@ function lendCard(game, id, userId, home) {
 /** Zugende: nicht gewirkte Leihkarten gehen an ihren Besitzer zurück. */
 function returnLent(game) {
   for (const card of Object.values(game.cards)) {
-    if (!card.lent) continue;
+    if (!card.lent || (card.playUntil ?? -1) > game.turn.number) continue; // „until the end of your next turn“
     const { lent } = card;
     delete card.lent;
     const holder = game.players[card.owner];
@@ -1551,7 +1582,7 @@ function fireDiscards(game, ids, by = null) {
 
 /** Zuletzt bekannte Stärke und Widerstandskraft („When ~ dies, … equal to its power“). */
 function noteStats(game, card) {
-  if (defOf(game, card).types.creature) card.lastStats = { power: powerOf(game, card), toughness: toughnessOf(game, card) };
+  if (defOf(game, card).types.creature) card.lastStats = { power: powerOf(game, card), toughness: toughnessOf(game, card), ...(game.combat?.attackers?.some(entry => entry.id === card.id) ? { attacking: true } : {}) };
   else delete card.lastStats;
 }
 function toGraveyard(game, card, from = "battlefield") {
@@ -1738,6 +1769,7 @@ function startTurn(game, userId, { skipDraw = false } = {}) {
   const player = game.players[userId];
   game.turn.active = userId;
   delete player.attackTaxTurn; // „until your next turn“
+  delete player.guard;
   endLimits(game, "start", userId);
   endCosts(game, userId);
   game.turn.attackLog = {};
@@ -1885,7 +1917,7 @@ function payRequirements(game, userId, extras, selfId) {
 /** Beweise sammeln (Friedhofskarten) bzw. Teamwork (Kreaturen tappen): so wenige Karten wie möglich. */
 const autoPay = (game, userId, item, selfId) => (item.kind === "evidence" ? pickEvidence(game, userId, item.n, defOf, selfId) : pickCrew(game, userId, selfId, item.n, "team"));
 const canPayExtras = (game, userId, extras, selfId) =>
-  payRequirements(game, userId, extras, selfId).every(item => {
+  payRequirements(game, userId, extras.map(item => (item.n === "X" ? { ...item, n: 0 } : item)), selfId).every(item => {
     if (item.kind === "life") return !(lifeLocked(game, userId) && item.n > 0) && game.players[userId].life >= (item.n === "X" ? 0 : item.n); // Leben bis auf 0 zahlen ist erlaubt
     if (item.kind === "energy") return game.players[userId].energy >= item.n;
     if (item.kind === "exertSelf" || item.kind === "ownCounter") return true;
@@ -1992,7 +2024,7 @@ function applyPay(game, userId, picks, name, selfId) {
           if (card.counters[kind] <= 0) delete card.counters[kind];
         }
       } else if (card) {
-        card.counters[item.counter] -= item.n;
+        card.counters[item.counter] = (card.counters[item.counter] ?? 0) - item.n; // X = 0 ohne Marker
         if (card.counters[item.counter] <= 0) delete card.counters[item.counter];
       }
     } else if (item.kind === "exertSelf") {
@@ -2092,7 +2124,7 @@ function castBlock(game, userId, def, zone) {
 }
 
 /** „If you control a commander, you may cast ~ without paying its mana cost.“ */
-const hasFreeCast = (game, userId, def) => Boolean(def.rules?.freeWithCommander) && game.players[userId].battlefield.some(id => game.cards[id].cmd);
+const hasFreeCast = (game, userId, def, zone = null) => (zone === "hand" && gameUses(game, "freeHand", rules => rules.freeHand) && game.players[userId].battlefield.some(id => defOf(game, game.cards[id]).rules?.freeHand)) || Boolean(def.rules?.freeWithCommander) && game.players[userId].battlefield.some(id => game.cards[id].cmd);
 
 /**
  * Alle Kostenregeln anderer Karten, die für diesen Zauber gelten, je mit ihrer Häufigkeit: „Spells you cast from your graveyard
@@ -2491,6 +2523,9 @@ function nextPlanned(game) {
       return true;
     }
     game.turn.combats = (game.turn.combats ?? 0) + 1;
+    if (step === "combatUntapAll") {
+      for (const id of game.players[game.turn.active].battlefield) if (defOf(game, game.cards[id]).types.creature) untapCard(game, game.cards[id]);
+    }
     if (step === "combatUntap") untapAttackers(game); // „At the beginning of that combat, untap all creatures that attacked this turn“
     if (alive(game).length > 1 && (hasPotentialAttackers(game, game.turn.active) || hasCombatStart(game, game.turn.active))) {
       enterPhase(game, "attackers");
@@ -2734,7 +2769,7 @@ function resolveTop(game) {
   game.resolving = { cardId: item.cardId, targets: item.targets ?? [] };
   const controller = game.players[item.controller];
   if (item.kind === "ability") {
-    const ctx = { abilitySid: item.abilitySid, controller: item.controller, source: item.source, sourceName: item.sourceName, targets: item.targets ?? [], unparsed: item.unparsed ?? [], subject: item.subject, subjectCard: item.subjectCard, subjectCounters: item.subjectCounters, paidPower: item.paidPower, damage: item.damage, x: item.x, snap: { ...snapshotTargets(game, item.targets), ...item.paidSacrifice?.snap }, sacrificed: item.paidSacrifice?.id };
+    const ctx = { abilitySid: item.abilitySid, controller: item.controller, source: item.source, sourceName: item.sourceName, targets: item.targets ?? [], unparsed: item.unparsed ?? [], subject: item.subject, subjectCard: item.subjectCard, subjectCounters: item.subjectCounters, paidPower: item.paidPower, damage: item.damage, x: item.x, snap: { ...snapshotTargets(game, item.targets), ...item.paidSacrifice?.snap }, sacrificed: item.paidSacrifice?.id, ...(item.paidExile?.length ? { lastExiled: item.paidExile } : {}) };
     if ((item.specs?.length ?? 0) > 0 && !dropIllegal(game, item.specs, ctx, item.controller, item.source && game.cards[item.source] ? { ...srcOfCard(game, game.cards[item.source]), subject: item.subject, subjectCard: item.subjectCard } : undefined)) {
       addLog(game, `${item.sourceName}: Fähigkeit verpufft (Ziel nicht mehr gültig).`);
       return;
@@ -2953,7 +2988,7 @@ function canCopyOwn(game, userId, top) {
     }) || player.battlefield.some(id => {
       const card = game.cards[id];
       return top.source !== id && (defOf(game, card).rules?.activated ?? []).some(ability =>
-        hits(ability, card) && !(ability.cost.tap && (card.tapped || isSick(game, card))) && planPayment({ manaCost: ability.cost.mana, pool: player.pool, sources: manaSources(game, userId).filter(source => source.id !== id) }).ok);
+        hits(ability, card) && !(ability.cost.tap && (card.tapped || tooFresh(game, card))) && planPayment({ manaCost: ability.cost.mana, pool: player.pool, sources: manaSources(game, userId).filter(source => source.id !== id) }).ok);
     });
   } finally {
     game.priority = saved;
@@ -3028,6 +3063,8 @@ function settleLoop(game, random, now) {
 /** Warum kann `blocker` den Angreifer nicht blocken? (`null`, wenn er es kann.) */
 /** „You have hexproof/shroud“: darf `controller` diesen Spieler anvisieren? */
 function playerWarded(game, id, controller) {
+  const { guard } = game.players[id];
+  if (guard && (guard.until === "myTurn" || guard.turn === game.turn.number) && (guard.what === "shroud" || controller !== id)) return true;
   if (!gameUses(game, "playerGuard", rules => rules.playerGuard)) return false;
   return game.players[id].battlefield.some(cardId => {
     const guard = defOf(game, game.cards[cardId]).rules?.playerGuard;
@@ -3439,11 +3476,18 @@ function relatedTargets(game, rel, id, otherId) {
 }
 
 /** Zusätzliche Bedingungen einer Zielangabe („nonblack“, „tapped“, „an opponent controls“, „with power 4 or greater“ …). */
+/** „Modified“ (Regel 700.9): Marken, eigene Auren oder Ausrüstung. */
+const isModified = (game, card) => Object.values(card.counters ?? {}).some(n => n > 0) || game.seats.some(seat => game.players[seat].battlefield.some(id => {
+  const other = game.cards[id];
+  return other.attachedTo === card.id && (hasSubtype(defOf(game, other), "equipment") || (hasSubtype(defOf(game, other), "aura") && other.owner === card.owner));
+}));
 function passesSpecFilter(game, id, spec, controller, src) {
   const card = game.cards[id];
   const def = defOf(game, card);
   if (def.types.emblem) return false; // Embleme sind keine Permanents
   if (spec.another && src?.id === id) return false;
+  if (spec.modified && !isModified(game, card)) return false;
+  if (spec.pumped && !(def.types.creature && powerOf(game, card) > (def.power ?? 0))) return false;
   if (spec.colorless && colorsOfDef(def).length > 0) return false;
   if (spec.landNonbasic && def.types.basicLand && !def.types.artifact && !def.types.enchantment) return false;
   if (spec.chosenType || spec.notChosenType) {
@@ -3496,7 +3540,7 @@ function passesSpecFilter(game, id, spec, controller, src) {
   if (spec.nonColors?.length > 0 && colorsOfDef(def).some(color => spec.nonColors.includes(color))) return false;
   if (spec.colors?.length > 0 && !colorsOfDef(def).some(color => spec.colors.includes(color))) return false;
   if (spec.nonTypes?.some(type => def.types[type])) return false;
-  if (spec.anyTypes && !spec.anyTypes.some(type => def.types[type]) && !(spec.orSubtype && hasSubtype(def, spec.orSubtype))) return false;
+  if (spec.anyTypes && !spec.anyTypes.some(type => def.types[type]) && !(spec.orSubtype && [spec.orSubtype].flat().some(word => hasSubtype(def, word)))) return false;
   if (spec.types?.some(type => !def.types[type])) return false;
   if (spec.legendary === true && !def.types.legendary) return false;
   if (spec.legendary === false && def.types.legendary) return false;
@@ -3509,7 +3553,11 @@ function passesSpecFilter(game, id, spec, controller, src) {
 }
 
 /** Gültige Ziele (Karten-IDs, Spieler-IDs oder Stapel-IDs) für eine Zielangabe. */
-function validTargets(game, spec, controller, src = { colors: [], id: null }, { counting = false } = {}) {
+function validTargets(game, spec, controller, src = { colors: [], id: null }, options = {}) {
+  const found = targetsOf(game, spec, controller, src, options);
+  return spec.another && /^gy/.test(spec.kind) ? found.filter(id => id !== src?.id) : found; // „another target card from your graveyard“
+}
+function targetsOf(game, spec, controller, src = { colors: [], id: null }, { counting = false } = {}) {
   if (spec.idle) return [];
   const players = counting ? alive(game) : alive(game).filter(id => !playerWarded(game, id, controller) && !guardsOf(game, id).some(guard => guard.protect || (id !== controller && guard.hexColors?.some(color => src?.colors?.includes(color)))));
   const battlefield = [];
@@ -3519,7 +3567,7 @@ function validTargets(game, spec, controller, src = { colors: [], id: null }, { 
       const def = defOf(game, card);
       if (!counting && card.owner !== controller && keywordsOfCard(game, card).some(keyword => keyword === "hexproof" || keyword === "shroud")) continue; // Zählen ist kein Anvisieren
       if (!counting && card.owner !== controller && guardsOf(game, card.owner).some(guard => guard.ids?.includes(id) && guard.hexColors?.some(color => src?.colors?.includes(color)))) continue; // „hexproof from blue“
-      if ((src?.def || (src?.colors?.length ?? 0) > 0) && protectedFrom(game, card, src.colors ?? [], src.def)) continue;
+      if ((src?.def || (src?.colors?.length ?? 0) > 0) && protectedFrom(game, card, src.colors ?? [], src.def, src.def ? Boolean(src.def.types.instant || src.def.types.sorcery || (src.id && game.cards[src.id] && !onBattlefield(game, src.id) && hasSubtype(src.def, "aura"))) : undefined)) continue;
       battlefield.push({ id, def });
     }
   }
@@ -3539,7 +3587,7 @@ function validTargets(game, spec, controller, src = { colors: [], id: null }, { 
         pool = game.players[opponents[spec.oppIndex]]?.graveyard ?? [];
       }
       const filter = spec.filter.mvMaxQ ? { ...spec.filter, mvMax: evalQuantity(game, { controller, source: src?.id ?? null, targets: [] }, spec.filter.mvMaxQ) } : spec.filter;
-      return pool.filter(id => cardFilterOk(defOf(game, game.cards[id]), filter) && !(spec.diedThisTurn && game.cards[id].diedTurn !== game.turn.number));
+      return pool.filter(id => cardFilterOk(defOf(game, game.cards[id]), filter) && !(spec.belowSubject && !((defOf(game, game.cards[id]).manaValue ?? 0) < (game.cards[src?.subjectCard] ? defOf(game, game.cards[src.subjectCard]).manaValue ?? 0 : 0))) && !(spec.another && src?.id === id) && !(spec.diedThisTurn && game.cards[id].diedTurn !== game.turn.number));
     }
     case "gyLandAny": return game.seats.flatMap(id => game.players[id].graveyard).filter(id => defOf(game, game.cards[id]).types.land);
     case "gyInstSorcAny": return game.seats.flatMap(id => game.players[id].graveyard).filter(id => defOf(game, game.cards[id]).types.instant || defOf(game, game.cards[id]).types.sorcery);
@@ -3565,6 +3613,8 @@ function validTargets(game, spec, controller, src = { colors: [], id: null }, { 
       });
     }
     case "playerOrPlaneswalker": return [...players, ...pick(t => t.planeswalker)];
+    case "playerOrBattle": return [...players, ...pick(t => t.battle)];
+    case "opponentOrBattle": return [...players.filter(id => id !== controller), ...pick(t => t.battle)];
     case "opponentOrPlaneswalker": return [...players.filter(id => id !== controller), ...pick(t => t.planeswalker)];
     case "planeswalker": return pick(t => t.planeswalker);
     case "artifact": return pick(t => t.artifact);
@@ -4638,7 +4688,8 @@ function checkGraveyardLeaves(game) {
           if (trigger.event !== "gyLeave" || source.owner !== userId) continue;
           if (trigger.creatureOnly && !creatureLeft) continue;
           if (!onceAllowed(game, source, trigger)) continue;
-          game.triggerQueue.push({ controller: source.owner, source: source.id, sourceName: defOf(game, source).name, trigger, subject: userId });
+          const times = trigger.each ? left.filter(cardId => game.cards[cardId] && (!trigger.creatureOnly || defOf(game, game.cards[cardId]).types.creature)).length : 1;
+          for (let i = 0; i < times; i += 1) game.triggerQueue.push({ controller: source.owner, source: source.id, sourceName: defOf(game, source).name, trigger, subject: userId });
         }
       }
     }
@@ -4716,6 +4767,8 @@ function extraTriggers(game, item) {
 }
 
 function flushTriggers(game) {
+  for (const id of game.freshUntapped ?? []) if (onBattlefield(game, id)) game.cards[id].tapped = false;
+  delete game.freshUntapped;
   checkGraveyardLeaves(game);
   checkLifeLoss(game);
   while (game.triggerQueue.length > 0 && !game.choice) {
@@ -4776,13 +4829,18 @@ function flushTriggers(game) {
       unparsed: trigger.unparsed
     };
     if (trigger.modes) {
+      // „choose one that hasn't been chosen this turn“: schon gewählte Modi fallen weg
+      const seenKey = `${next.source}|${trigger.text}`;
+      const taken = trigger.fresh && game.modesTaken?.[seenKey]?.turn === game.turn.number ? game.modesTaken[seenKey].list : [];
+      const openModes = trigger.modes.map((_, index) => String(index)).filter(index => !taken.includes(index));
+      if (openModes.length === 0) continue;
       // Modaler Auslöser: erst den Modus wählen (bei „choose two“ zwei), dann ggf. Ziele
       const both = trigger.commanderPick && game.players[next.controller].battlefield.some(id => game.cards[id].cmd) ? trigger.commanderPick : null;
       openChoice(game, {
         userId: next.controller,
         kind: trigger.pick > 1 || both || trigger.range ? "cards" : "yesno",
         prompt: `${next.sourceName}: Wähle ${trigger.range ? `${trigger.range[0]} bis ${trigger.range[1]} Modi` : both ? "einen oder beide Modi" : "einen Modus"}.`,
-        options: trigger.modes.map((_, index) => String(index)),
+        options: openModes,
         labels: Object.fromEntries(trigger.modes.map((mode, index) => [String(index), mode.label])),
         min: trigger.range?.[0] ?? trigger.pick ?? 1,
         max: trigger.range?.[1] ?? both ?? trigger.pick ?? 1,
@@ -4942,6 +5000,7 @@ const FACT_TOOLS = {
 };
 /** Werkzeuge für mechanics.js. */
 const MECH = {
+  cardFilterOk: (def, filter) => cardFilterOk(def, filter), runSequence: (...args) => runSequence(...args),
   partyIds: (...args) => partyIds(...args),
   lifeLost: (game, id) => lifeLostThisTurn(game, id),
   inGroup: (game, group, id, owner, card) => inGroup(game, group, id, owner, card, MECH), tapCard: (...args) => tapCard(...args),
@@ -5006,7 +5065,10 @@ function refreshShapes(game) {
         : rule.scope === "host" ? source.attachedTo === card.id
         : rule.scope === "pair" ? Boolean(partnerOf(game, source)) && (source === card || partnerOf(game, source) === card)
         : (rule.scope === "all" || (rule.scope === "opp") === (source.owner !== card.owner)) && !(rule.scope === "youOther" && source === card);
-      if (applies && (!rule.spec || subjectMatches(game, card, rule.spec, source))) layers.push({ at: source.sinceSeq ?? 0, tag, shape: rule.shape, lend: rule.lend });
+      if (applies && (!rule.spec || subjectMatches(game, card, rule.spec, source))) {
+        if (rule.shape?.chosenType && !source.chosenType) continue;
+        layers.push({ at: source.sinceSeq ?? 0, tag, shape: rule.shape?.chosenType ? { ...rule.shape, subtypes: [source.chosenType] } : rule.shape, lend: rule.lend });
+      }
     }
     layers.push(...(card.layers ?? []).filter(layer => !layer.ring || layer.ring === card.owner));
     if (layers.length > 0) found.push([card, layers.sort((a, b) => a.at - b.at)]);
@@ -5142,8 +5204,13 @@ function evalQuantity(game, ctx, q) {
   switch (q.kind) {
     case "amount": value = evalAmount(game, ctx, q, FACT_TOOLS); break;
     case "stat": {
-      const card = q.ref === "self" ? source : q.ref === "sacrificed" ? (ctx.sacrificed ? game.cards[ctx.sacrificed] ?? null : itCard()) : q.ref === "attached" ? (source?.attachedTo ? game.cards[source.attachedTo] : null) : itCard();
+      const card = q.ref === "self" ? source : q.ref === "exiled" ? game.cards[ctx.lastExiled?.at(-1)] ?? itCard() : q.ref === "sacrificed" ? (ctx.sacrificed ? game.cards[ctx.sacrificed] ?? null : itCard()) : q.ref === "attached" ? (source?.attachedTo ? game.cards[source.attachedTo] : null) : itCard();
       value = statOf(card, q.stat, q.ref === "sacrificed" ? ctx.sacrificed : card?.id);
+      break;
+    }
+    case "attackedTimes": {
+      const card = ctx.subjectCard ? game.cards[ctx.subjectCard] : source;
+      value = card?.attackedTurn === game.turn.number ? card.attackCount ?? 1 : 0;
       break;
     }
     case "subjectCounters": value = Object.values(ctx.subjectCounters ?? {}).reduce((sum, n) => sum + Math.max(0, n), 0); break;
@@ -6036,7 +6103,10 @@ function runEffect(game, rawEffect, ctx, rest) {
       owner.exile.splice(owner.exile.indexOf(card.id), 1);
       game.players[returnTo].battlefield.push(card.id);
       card.owner = returnTo;
+      if (effect.counterKind) card.counters[effect.counterKind] = (card.counters[effect.counterKind] ?? 0) + 1;
       enterBattlefield(game, card);
+      if (effect.tapped) card.tapped = true;
+      ctx.lastControlled = card.id;
       addLog(game, `${nameOf(game, card.id)} wird exiliert und kommt sofort zurück (${name}).`);
       return false;
     }
@@ -6127,6 +6197,7 @@ function runEffect(game, rawEffect, ctx, rest) {
     }
     case "lookTopX":
       ctx.lookX = effect.n;
+      ctx.look = effect.n > 0 ? controller.library.slice(-effect.n).reverse() : [];
       ctx.looked = effect.n > 0 ? controller.library.slice(-effect.n).reverse() : [];
       return false;
     case "keepOneOnTop":
@@ -6303,7 +6374,8 @@ function runEffect(game, rawEffect, ctx, rest) {
         ctx
       });
     }
-    case "exileTops":
+    case "exileTops": {
+      const all = [];
       for (const id of playersOf(game, effect.who, ctx)) {
         const moved = [];
         for (let i = 0; i < effect.n && game.players[id].library.length > 0; i += 1) {
@@ -6311,9 +6383,11 @@ function runEffect(game, rawEffect, ctx, rest) {
           game.players[id].exile.push(moved.at(-1));
         }
         if (moved.length > 0) addLog(game, `${game.players[id].name} schickt ${moved.map(cardId => nameOf(game, cardId)).join(", ")} aus der Bibliothek ins Exil (${name}).`);
-        ctx.lastExiled = moved;
+        all.push(...moved);
       }
+      ctx.lastExiled = all;
       return false;
+    }
     case "giveCounter": {
       const to = game.cards[ctx.subjectCard];
       if (!sourceCard || !to || !onBattlefield(game, sourceCard.id) || !onBattlefield(game, to.id) || !(sourceCard.counters["+1/+1"] > 0)) return false;
@@ -6701,7 +6775,7 @@ function runEffect(game, rawEffect, ctx, rest) {
           if (effect.tapped && game.cards[tokenId]) game.cards[tokenId].tapped = true;
           if (effect.attacking && game.combat && game.cards[tokenId]) {
             // greift denselben Spieler an wie die Quelle, sonst den ersten Gegner (Regel 508.4: wird nicht „angreifend erklärt“)
-            const target = effect.attackWhom ?? game.combat.attackers.find(attacker => attacker.id === ctx.source)?.target ?? alive(game).find(id => id !== game.cards[tokenId].owner);
+            const target = effect.attackWhom ?? game.combat.attackers.find(attacker => attacker.id === ctx.source)?.target ?? game.combat.attackers.find(attacker => game.cards[attacker.id]?.owner === ctx.controller)?.target ?? alive(game).find(id => id !== game.cards[tokenId].owner);
             if (target) game.combat.attackers.push({ id: tokenId, target });
           }
           ctx.lastToken = tokenId;
@@ -6836,12 +6910,12 @@ function runEffect(game, rawEffect, ctx, rest) {
         });
       const group = newId(game, "f");
       for (const id of ids) {
-        if (!game.cards[id]) continue;
+        if (!game.cards[id] || (effect.each && defOf(game, game.cards[id]).types.land)) continue;
         if (game.cards[id].owner !== ctx.controller) lendCard(game, id, ctx.controller, "exile");
-        game.cards[id].freeCast = { by: ctx.controller, turn: game.turn.number, group };
+        game.cards[id].freeCast = { by: ctx.controller, turn: game.turn.number, group: effect.each ? newId(game, "f") : group };
       }
       ctx.freeGroup = group;
-      if (ids.length > 0) addLog(game, `${controller.name} darf ${ids.length === 1 ? nameOf(game, ids[0]) : "einen passenden Zauber"} in diesem Zug ohne Manakosten wirken (${name}).`);
+      if (ids.length > 0) addLog(game, `${controller.name} darf ${ids.length === 1 ? nameOf(game, ids[0]) : effect.each ? ids.map(id => nameOf(game, id)).join(", ") : "einen passenden Zauber"} in diesem Zug ohne Manakosten wirken (${name}).`);
       return false;
     }
     case "freeCastExile": {
@@ -7011,7 +7085,7 @@ function runEffect(game, rawEffect, ctx, rest) {
     }
     case "extraCombatUntap": {
       const plan = turnPlan(game);
-      if (ctx.extraAt !== undefined && plan[ctx.extraAt] === "combat") plan[ctx.extraAt] = "combatUntap";
+      if (ctx.extraAt !== undefined && plan[ctx.extraAt] === "combat") plan[ctx.extraAt] = effect.all ? "combatUntapAll" : "combatUntap";
       return false;
     }
     case "untapAttackers":
@@ -7756,7 +7830,9 @@ function runEffect(game, rawEffect, ctx, rest) {
     }
     case "ifCond": {
       const met = evalCondition(game, ctx, effect.cond);
-      ctx.lastIfMet = met;
+      // „If it was a creature card, …. If it was a land card, …. Otherwise, …“: „sonst“ heißt keins von allen
+      ctx.lastIfMet = met || (effect.cond.what === "itWas" && ctx.wasMet === true);
+      if (effect.cond.what === "itWas") ctx.wasMet = ctx.lastIfMet;
       if (!met) return false;
       for (let i = 0; i < effect.effects.length; i += 1) if (runEffect(game, effect.effects[i], ctx, [...effect.effects.slice(i + 1), ...rest])) return true;
       return false;
@@ -7780,7 +7856,8 @@ function runEffect(game, rawEffect, ctx, rest) {
       const until = game.turn.number + (effect.next ? Math.max(1, alive(game).length) : 0);
       for (const id of ctx.lastExiled ?? []) {
         const card = game.cards[id];
-        if (!card) continue;
+        if (!card || (effect.castOnly && defOf(game, card).types.land)) continue;
+        if (card.owner !== ctx.controller) lendCard(game, id, ctx.controller, "exile"); // Karte eines anderen Spielers (Ragavan)
         card.playUntil = until;
         card.playBy = ctx.controller;
       }
@@ -7788,11 +7865,11 @@ function runEffect(game, rawEffect, ctx, rest) {
       return false;
     }
     case "grantLast": {
-      for (const id of effect.many && ctx.lastGroup?.length ? ctx.lastGroup : lastCards(ctx)) if (game.cards[id] && onBattlefield(game, id)) game.cards[id].tk = [...(game.cards[id].tk ?? []), ...effect.kws];
+      for (const id of effect.many && ctx.lastGroup?.length ? ctx.lastGroup : itCards(game, ctx)) if (game.cards[id] && onBattlefield(game, id)) game.cards[id].tk = [...(game.cards[id].tk ?? []), ...effect.kws];
       return false;
     }
     case "delayedLast": {
-      for (const id of effect.many && ctx.lastGroup?.length ? ctx.lastGroup : lastCards(ctx)) {
+      for (const id of effect.t !== undefined ? [ctx.targets[effect.t]] : effect.many && ctx.lastGroup?.length ? ctx.lastGroup : lastCards(ctx)) {
         const card = game.cards[id];
         if (!card || !onBattlefield(game, id)) continue;
         if (effect.what === "sacrifice") card.sacEnd = true;
@@ -7866,7 +7943,10 @@ function runEffect(game, rawEffect, ctx, rest) {
           holder.shield = (holder.shield ?? 0) + n;
           addLog(game, `Die nächsten ${n} Schaden an ${game.players[id]?.name ?? nameOf(game, id)} werden in diesem Zug verhindert (${name}).`);
         } else if (effect.act === "damage") dealDamage(game, sourceCard, id, effect.n);
-        else if (effect.act === "destroy") destroyCard(game, card);
+        else if (effect.act === "destroy") {
+          destroyCard(game, card);
+          if (!onBattlefield(game, id)) ctx.destroyedCount = (ctx.destroyedCount ?? 0) + 1; // „for each permanent destroyed this way“
+        }
         else if (effect.act === "bounce") {
           addLog(game, `${nameOf(game, id)} kommt auf die Hand zurück (${name}).`);
           leaveTo(game, card, "hand");
@@ -8045,6 +8125,7 @@ function runEffect(game, rawEffect, ctx, rest) {
       if (sourceCard && onBattlefield(game, sourceCard.id)) {
         addLog(game, `${nameOf(game, sourceCard.id)} wird exiliert.`);
         leaveTo(game, sourceCard, "exile");
+        ctx.lastExiled = [sourceCard.id];
       }
       return false;
     case "untapSelf":
@@ -8531,6 +8612,11 @@ function chooseAction(game, userId, action, random, now) {
       break;
     }
     case "triggerMode": {
+      if (step.trigger.fresh) {
+        const key = `${step.base.source}|${step.trigger.text}`;
+        const before = game.modesTaken?.[key]?.turn === game.turn.number ? game.modesTaken[key].list : [];
+        game.modesTaken = { ...game.modesTaken, [key]: { turn: game.turn.number, list: [...before, ...ids] } };
+      }
       const mode = ids.length > 1 ? combineModes(step.trigger.modes, ids.map(Number)) : step.trigger.modes[Number(ids[0])];
       if (!mode) break;
       const base = { ...step.base, text: mode.label ?? ids.map(index => step.trigger.modes[Number(index)]?.label).join(" "), effects: mode.effects, specs: mode.specs, unparsed: mode.unparsed };
@@ -9077,6 +9163,10 @@ function chooseAction(game, userId, action, random, now) {
     }
     case "mechanic":
       mechanicStep(game, step, ids, userId, ctx, MECH);
+      if (ctx?.next) {
+        choice.queue = [...ctx.next, ...choice.queue]; // Folgefrage derselben Wirkung
+        delete ctx.next;
+      }
       break;
     default:
       break;
@@ -9214,7 +9304,7 @@ export function playOptions(game, userId, id) {
   const extras = [...(def.rules?.additionalCost ?? []), ...(gyRule?.extras ?? [])];
   if (timingOk && !priceless) {
     const tax = found.zone === "command" ? 2 * (player.cmdCasts[id] ?? 0) : 0;
-    affordable = planWithAlternatives(game, userId, def, { manaCost: free ? "" : gyRule?.mana ? gyRule.mana : flashbackOk ? def.rules.flashback : foretoldOk ? def.rules.foretell : hasFreeCast(game, userId, def) ? "" : playPrice(found, userId, def), zone: found.zone, cardId: id, extraGeneric: tax - costReduction(game, def, userId, found.zone, { cardId: id }), pool: player.pool, sources: manaSources(game, userId, { def }) }).plan.ok;
+    affordable = planWithAlternatives(game, userId, def, { manaCost: free ? "" : gyRule?.mana ? gyRule.mana : flashbackOk ? def.rules.flashback : foretoldOk ? def.rules.foretell : hasFreeCast(game, userId, def, found.zone) ? "" : playPrice(found, userId, def), zone: found.zone, cardId: id, extraGeneric: tax - costReduction(game, def, userId, found.zone, { cardId: id }), pool: player.pool, sources: manaSources(game, userId, { def }) }).plan.ok;
     if (affordable && extras.length > 0 && !canPayExtras(game, userId, extras, id)) affordable = false;
   }
   const spell = def.rules?.spell;
@@ -9244,7 +9334,7 @@ export function abilityOptions(game, userId, card) {
   const mainPhase = game.turn.active === userId && (game.turn.phase === "main1" || game.turn.phase === "main2") && game.stack.length === 0;
   return open.map(ability => {
     let okNow = playing && !(ability.anyPlayer === "opp" && mine) && !actBan(game, userId, ability, MECH) && tierOn(card, ability) && hasWindow(game, userId) && !splitSecondUp(game) && !(where === "battlefield" && (abilityLocked(game, userId, def) || cannotActivate(game, card))) && (!ability.sorcery || mainPhase) && (ability.timing !== "cast" || mainPhase || def.types.instant || hasFlashFor(game, userId, def)) && ability.effects.length + ability.unparsed.length > 0;
-    if (okNow && ability.cost.tap && (card.tapped || isSick(game, card))) okNow = false;
+    if (okNow && ability.cost.tap && (card.tapped || tooFresh(game, card))) okNow = false;
     if (okNow && ability.cost.loyalty !== undefined) {
       okNow = card.loyaltyTurn !== game.turn.number && (card.counters.loyalty ?? 0) + ability.cost.loyalty >= 0;
     }
@@ -10070,7 +10160,7 @@ function castCard(game, userId, action, altRule) {
   if (Array.isArray(action.targets) && specs.some(spec => spec.idle)) action = { ...action, targets: action.targets.map((id, index) => (specs[index]?.idle ? "" : id)) };
   if (specs.length > 0 && !targetsLegal(game, specs, action.targets, userId, { ...srcOfDef(def, found.card.id), x: isInt(action.x) ? clampInt(action.x, 0, 99) : 0 })) return fail("Wähle gültige Ziele für diesen Zauber.");
 
-  const x = isInt(action.x) ? clampInt(action.x, 0, 99) : 0;
+  const x = isInt(action.x) && !(hasFreeCast(game, userId, def, found.zone) && !action.kicked && action.alt === undefined && /\{X\}/i.test(def.manaCost ?? "") && !def.rules?.freeWithCommander) ? clampInt(action.x, 0, 99) : 0; // ohne Manakosten gewirkt ist X = 0
   const tax = found.zone === "command" ? 2 * (player.cmdCasts[found.card.id] ?? 0) : 0;
   const extraCost = [...(altRule ? altExtras(def, altRule) : def.rules?.additionalCost ?? []), ...(gyRule?.extras ?? [])].map(item => (item.n === "X" ? { ...item, n: x } : action.payLife === true && item.orLife ? { kind: "life", n: item.orLife } : item)); // „pay X life“ bzw. „discard a card or pay 3 life“
   const extraPay = resolvePay(game, userId, extraCost, action.pay, found.card.id);
@@ -10088,8 +10178,8 @@ function castCard(game, userId, action, altRule) {
   const modeCost = modeList?.length > 1 && spellRules.escalate ? spellRules.escalate.repeat(modeList.length - 1) : modeList?.length > 1 && spellRules.entwine ? spellRules.entwine : "";
   if (modeCost && spellRules.entwine && modeList.length !== spellRules.modes.length) return fail("Entwine: Wähle einen Modus oder alle.");
   const tierCost = manyTargets + modeCost + (activeRules?.extraCost ?? "") + (kickTimes > 0 ? def.rules.kicker.repeat(kickTimes) : ""); // Tiered-Zusatzkosten bzw. (Multi-)Kicker
-  const cost = tierCost + (freeInfo || altLifeOk ? "" : altRule ? altMana(def, altRule) : gyRule?.mana ? gyRule.mana : flashback ? def.rules.flashback : foretold ? def.rules.foretell : evoked ? def.rules.evoke : overloaded ? def.rules.overload : mutating ? def.rules.mutate : hasFreeCast(game, userId, def) ? "" : playPrice(found, userId, def)) + ward;
-  const alt = planWithAlternatives(game, userId, def, { manaCost: cost, x, extraGeneric: tax - altDiscount(game, altRule, extraPay.picks.flatMap(pick => pick.ids)) - costReduction(game, def, userId, found.zone, { cardId: found.card.id, targets: specs.length > 0 ? action.targets : [], kicked: kickTimes > 0 }) - wayDiscount(game, userId, altRule), zone: found.zone, cardId: found.card.id, targets: specs.length > 0 ? action.targets : [], kicked: kickTimes > 0, pool: player.pool, sources: chosenSources(manaSources(game, userId, { def }), action).filter(source => !tapPaid.has(source.id)) });
+  const cost = tierCost + (freeInfo || altLifeOk ? "" : altRule ? altMana(def, altRule) : gyRule?.mana ? gyRule.mana : flashback ? def.rules.flashback : foretold ? def.rules.foretell : evoked ? def.rules.evoke : overloaded ? def.rules.overload : mutating ? def.rules.mutate : hasFreeCast(game, userId, def, found.zone) ? "" : playPrice(found, userId, def)) + ward;
+  const alt = planWithAlternatives(game, userId, def, { manaCost: cost, x, extraGeneric: tax - altDiscount(game, altRule, extraPay.picks.flatMap(pick => pick.ids)) - costReduction(game, def, userId, found.zone, { cardId: found.card.id, targets: specs.length > 0 ? action.targets : [], kicked: kickTimes > 0 }) - wayDiscount(game, userId, altRule), zone: found.zone, cardId: found.card.id, targets: specs.length > 0 ? action.targets : [], kicked: kickTimes > 0, pool: player.pool, sources: chosenSources(freeSources(game, manaSources(game, userId, { def }), extraPay.picks), action).filter(source => !tapPaid.has(source.id)) });
   const plan = alt.plan;
   if (plan.ok && plan.lifeLoss && lifeLocked(game, userId)) return fail("Deine Lebenspunkte können sich gerade nicht ändern.");
   if (!plan.ok) {
@@ -10357,6 +10447,7 @@ function pickCrew(game, userId, vehicleId, need, mode) {
   return best ? best.chosen.map(item => item.id) : null;
 }
 
+const MANA_EFFECTS = new Set(["mana", "manaAny", "manaMix", "manaChoice"]);
 function activateAction(game, userId, action) {
   const player = game.players[userId];
   if (!hasWindow(game, userId)) return fail("Du hast gerade keine Priorität.");
@@ -10379,7 +10470,7 @@ function activateAction(game, userId, action) {
   if (ability.sorcery && !mainPhase) return fail("Diese Fähigkeit geht nur in deiner Hauptphase bei leerem Stapel.");
   if (ability.timing === "cast" && !mainPhase && !def.types.instant && !hasFlashFor(game, userId, def)) return fail("Das geht nur, wenn du die Karte auch wirken dürftest.");
   if (game.stack.length >= MAX_STACK) return fail("Der Stapel ist voll.");
-  if (ability.cost.tap && (card.tapped || isSick(game, card))) return fail(card.tapped ? "Die Karte ist bereits getappt." : "Diese Kreatur ist noch beschwörungsmüde.");
+  if (ability.cost.tap && (card.tapped || tooFresh(game, card))) return fail(card.tapped ? "Die Karte ist bereits getappt." : "Diese Kreatur ist noch beschwörungsmüde.");
   if (ability.cost.loyalty !== undefined && game.seats.some(id => game.players[id].battlefield.some(other => defOf(game, game.cards[other]).rules?.noLoyalty))) return fail("Loyalitätsfähigkeiten sind gerade gesperrt.");
   if (ability.cost.loyalty !== undefined) {
     if (card.loyaltyTurn === game.turn.number) return fail("Pro Zug darf nur eine Loyalitätsfähigkeit je Planeswalker benutzt werden.");
@@ -10391,7 +10482,7 @@ function activateAction(game, userId, action) {
   if (ability.activateIf && !evalCondition(game, { controller: userId, source: card.id, targets: [] }, ability.activateIf)) return fail("Die Bedingung dieser Fähigkeit ist nicht erfüllt („Activate only if …“).");
   if (ability.cost.mill && player.library.length < ability.cost.mill) return fail("Deine Bibliothek hat nicht genug Karten zum Millen.");
 
-  const x = /\{X\}/i.test(ability.cost.mana ?? "") && isInt(action.x) ? clampInt(action.x, 0, 99) : 0;
+  const x = (/\{X\}/i.test(ability.cost.mana ?? "") || ability.cost.extra?.some(item => item.n === "X")) && isInt(action.x) ? clampInt(action.x, 0, 99) : 0;
   const extraPay = resolvePay(game, userId, ability.cost.extra?.map(item => (item.n === "X" ? { ...item, n: x } : item)), action.pay, card.id);
   if (extraPay.error) return fail(extraPay.error);
   let crewed = [];
@@ -10404,7 +10495,7 @@ function activateAction(game, userId, action) {
   const abilityWard = ability.specs.length > 0 ? wardExtra(game, userId, action.targets) : "";
   const abilityMana = equipManaOf(game, userId, card, ability, action.targets) + abilityWard;
   if (abilityMana) {
-    const sources = chosenSources(manaSources(game, userId, { def: defOf(game, card), ability: true }).filter(source => source.id !== card.id), action);
+    const sources = chosenSources(freeSources(game, manaSources(game, userId, { def: defOf(game, card), ability: true }), extraPay.picks).filter(source => source.id !== card.id), action);
     const plan = planPayment({ manaCost: abilityMana, x, pool: player.pool, sources });
     if (!plan.ok) return fail(`Nicht genug Mana für ${describeCost(abilityMana, x)}${abilityWard ? " (inkl. Ward)" : ""}.`);
     tapSources(game, plan);
@@ -10463,10 +10554,12 @@ function activateAction(game, userId, action) {
     card.counters.loyalty = (card.counters.loyalty ?? 0) + ability.cost.loyalty;
     card.loyaltyTurn = game.turn.number;
   }
-  if (ability.special) {
+  // Mana-Fähigkeiten (Regel 605) benutzen den Stapel nicht: Das Mana ist sofort da
+  const givesMana = ability.cost.loyalty === undefined && ability.specs.length === 0 && !(ability.unparsed?.length > 0) && ability.effects.some(effect => MANA_EFFECTS.has(effect.type));
+  if (ability.special || givesMana) {
     // Besondere Aktion (Morph, Suspend, Plot): wirkt sofort und benutzt nicht den Stapel
     addLog(game, `${player.name}: ${def.name} – ${(ability.summary || ability.text).replace(/ \(.*\)$/, "")}`);
-    runEffects(game, ability.effects, { controller: userId, source: card.id, sourceName: def.name, targets: action.targets ?? [], unparsed: [], x });
+    runEffects(game, ability.effects, { controller: userId, source: card.id, sourceName: def.name, targets: givesMana ? [] : action.targets ?? [], unparsed: [], x, snap: { ...paidSacrifice?.snap }, sacrificed: paidSacrifice?.id });
     game.priority = userId;
     game.passed = [];
     return ok();
@@ -10486,6 +10579,7 @@ function activateAction(game, userId, action) {
     activated: true,
     x,
     paidSacrifice,
+    paidExile: extraPay.picks.filter(pick => ["exileGrave", "exileHand"].includes(pick.item.kind)).flatMap(pick => pick.ids),
     paidPower: extraPay.picks.filter(pick => pick.item.kind === "tap").flatMap(pick => pick.ids).reduce((sum, id) => sum + Math.max(0, powerOf(game, game.cards[id])), 0)
   });
   game.priority = userId;
