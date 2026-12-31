@@ -2,6 +2,8 @@
  * Kartenpaket 9: Einzeltexte der meistgespielten Karten, wo möglich als allgemeine Satzform.
  * `popularSentence` ist die letzte Station in cardText.js; `h.sentence` liest Teilsätze mit allen anderen Modulen.
  */
+import { describeFan, fanCondition, fanSentence } from "./fanText.js";
+
 const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 export const countWord = word => (/^\d+$/.test(word) ? Number(word) : NUM[word] ?? null);
 const KEYWORDS = ["flying", "trample", "haste", "vigilance", "deathtouch", "lifelink", "first strike", "double strike", "indestructible", "hexproof", "menace", "reach"];
@@ -35,6 +37,13 @@ function filterOf(phrase, h) {
   if (!words.every(word => /^(?:non-?)?(?:creature|artifact|enchantment|land|planeswalker|instant|sorcery|battle|permanent|historic|legendary|nonlegendary|white|blue|black|red|green|basic|colorless)$/.test(word) || h.isSubtype(word.replace(/^non-/, "")))) return null;
   const basic = words.includes("basic");
   const colorless = words.includes("colorless");
+  // „Hero or enchantment card“: das Hauptwort ist selbst ein Kartentyp, also gilt jede Seite für sich
+  const sides = parts[1].split(/,? (?:and\/or|or) |, /);
+  const isType = word => /^(?:creature|artifact|enchantment|land|planeswalker|instant|sorcery|battle)$/.test(word);
+  if (sides.length > 1 && isType(sides.at(-1)) && sides.some(side => !isType(side) && h.isSubtype(side))) {
+    const anyOf = sides.map(side => filterOf(`${side} card${parts[2] ?? ""}`, h));
+    return anyOf.every(Boolean) ? { anyOf } : null;
+  }
   const filter = h.parseCardFilter(`${parts[1].replace(/\b(?:basic|colorless) /g, "")} card${parts[2] ?? ""}`);
   if (!filter || (parts[2] && filter.mvMax === undefined && filter.mvMin === undefined && filter.powerMax === undefined && filter.powerMin === undefined)) return null;
   return { ...filter, ...(basic ? { basic: true } : {}), ...(colorless ? { colorless: true } : {}) };
@@ -63,10 +72,18 @@ export function popularCondition(raw) {
   if (/^(?:a creature is destroyed|that creature dies|a permanent is destroyed) this way$/.test(t)) return { kind: "popular", what: "destroyedWay" };
   if ((m = t.match(/^you control (\w+) or more (artifact|creature|permanent)s with the same name as one another$/)) && countWord(m[1])) return { kind: "popular", what: "sameName", type: m[2], n: countWord(m[1]) };
   if ((m = t.match(/^you control (\w+) or more permanents you don't own$/)) && countWord(m[1])) return { kind: "popular", what: "borrowed", n: countWord(m[1]) };
-  return null;
+  return fanCondition(t);
 }
 
 export function popularSentence(raw, specs, h) {
+  const mark = specs.length;
+  const found = topSentence(raw, specs, h);
+  if (found) return found;
+  specs.length = mark;
+  return fanSentence(raw, specs, h);
+}
+
+function topSentence(raw, specs, h) {
   const s = lower(raw);
   const mark = specs.length;
   const fail = () => {
@@ -407,7 +424,7 @@ export function describePopular(effect) {
     case "keepPerType": return "Jeder Gegner behält je Kartentyp ein Permanent und opfert den Rest.";
     case "repeatX": return `X-mal: ${effect.effects.map(describePopular).filter(Boolean).join(" ")}`;
     case "popCounter": return `Lege ${effect.n}× ${effect.kind} auf ein eigenes Permanent.`;
-    default: return null;
+    default: return describeFan(effect);
   }
 }
 export { filterOf, lower };

@@ -197,7 +197,7 @@ function leaveEvent(condition, h) {
     const from = m[5] || /library/.test(m[4] ?? "") ? { from: "library" } : /other than/.test(m[4] ?? "") ? { notFrom: "battlefield" } : {};
     return { event: "w:graveyard", sub: { any: true }, who: { your: "you", "an opponent's": "opp" }[m[3]] ?? "any", ...(filter ? { filter } : {}), ...from, ...(m[1] === "a" ? {} : { batch: true }) };
   }
-  if ((m = condition.match(/^(.+?) (dies?|leaves? the battlefield|(?:is|are) put into (?:a|(your|an opponent's)) graveyard(?: from the battlefield)?|dies or is put into exile from the battlefield|(?:is|are) put into exile from the battlefield)$/))) {
+  if ((m = condition.match(/^(.+?) (dies?|leaves? the battlefield|(?:is|are) put into (?:a|(your|an opponent's)) graveyard(?: from the battlefield)?|dies or is put into exile(?: from the battlefield)?|(?:is|are) put into exile from the battlefield)$/))) {
     const sub = watchSubject(m[1], h);
     if (!sub) return null;
     const to = /^leaves?/.test(m[2]) ? {} : /^dies or/.test(m[2]) ? { to: "graveyardOrExile" } : /exile/.test(m[2]) ? { to: "exile" } : { to: "graveyard" };

@@ -52,6 +52,10 @@ const KEYWORD_RULES = [
   [/^cascade$/i, (m, result) => {
     result.cascade = (result.cascade ?? 0) + 1;
   }],
+  [/^decayed$/i, (m, result) => {
+    result.decayed = true;
+    return ["~ can't block.", "Whenever ~ attacks, sacrifice it at end of combat."];
+  }],
   [/^riot$/i, (m, result) => result.triggers.push(trigger("etb", "Riot", [{ type: "either", options: [{ effects: [{ type: "counters", n: 1, kind: "+1/+1", self: true }] }, { effects: [{ type: "keepGrant", kws: ["haste"] }] }] }], "Riot: +1/+1-Marker oder Eile."))],
   [/^unleash$/i, (m, result) => {
     result.triggers.push(trigger("etb", "Unleash", [{ type: "may", effects: [{ type: "counters", n: 1, kind: "+1/+1", self: true }] }], "Unleash: Du darfst einen +1/+1-Marker auf die Karte legen; damit kann sie nicht blocken."));

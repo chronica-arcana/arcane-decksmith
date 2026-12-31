@@ -40,18 +40,37 @@ function parseAmount(text, helpers) {
   return alts.length > 0 ? { alts } : null;
 }
 
+/** „a Dragon spell or an Omen spell“, „instant, sorcery, Demon, and Spirit spells“, „spells from exile“: eine der Möglichkeiten genügt. */
+function castWords(text, helpers) {
+  if (/^spells$/.test(text)) return {};
+  if (/^your commander$/.test(text)) return { commander: true };
+  let m;
+  if ((m = text.match(/^(?:spells|a spell) from (exile|your graveyard|a graveyard|anywhere other than your hand)$/))) return { from: { exile: "exile", "your graveyard": "graveyard", "a graveyard": "graveyard" }[m[1]] ?? "notHand" };
+  if (/^spells with mana value (\d+) or greater or spells with \{x\} in their mana costs$/i.test(text)) return { anyOf: [{ mvMin: Number(text.match(/\d+/)[0]) }, { hasX: true }] };
+  const list = text.replace(/ spells?(?= or |$)/g, "").split(/,? and\/or |,? or |,? and |, /).map(word => word.replace(/^an? /, "").trim());
+  if (list.length < 2 && !/^(?:legendary|historic|[a-z]+)$/.test(list[0])) return null;
+  const filters = list.map(word => helpers.castFilter(`${word} spell`));
+  return filters.every(Boolean) ? (filters.length === 1 ? filters[0] : { anyOf: filters }) : null;
+}
+
 /** „Spend this mana only to cast creature spells or activate abilities of creatures.“ */
 function parseSpend(text, helpers) {
   const spend = {};
   if (/^activate (?:abilities|an ability)$/.test(text)) return { ability: {} };
-  const parts = text.split(/ or (?:to )?(?=activate |cast )/);
+  // Kosten mit {X}, gleich ob Zauber oder Fähigkeit
+  if (/^on costs that contain \{x\}$/i.test(text)) return { cast: { hasX: true }, ability: {}, costX: true };
+  const parts = text.split(/,? (?:or|and)(?:\/or)? (?:to )?(?=activate |cast )/);
   for (const part of parts) {
     const cast = part.match(/^cast (.+)$/);
+    if (/^activate (?:abilities|an ability)$/.test(part)) {
+      spend.ability = {};
+      continue;
+    }
     const use = part.match(/^activate (?:abilities|an ability) of (.+?)(?: sources?)?( of the chosen type)?$/);
     if (cast) {
       const words = cast[1].replace(/ spells$/, " spell").replace(/^an? /, "");
       if (/^creature spell of the chosen type$/.test(words)) spend.cast = { anyTypes: ["creature"], chosenType: true };
-      else spend.cast = helpers.castFilter(words);
+      else spend.cast = castWords(cast[1], helpers) ?? helpers.castFilter(words);
       if (!spend.cast) return null;
     } else if (use) {
       const filter = use[2] ? { anyTypes: ["creature"], chosenType: true } : helpers.castFilter(`${use[1].replace(/^an? /, "").replace(/(?<!s)s$/, "")} spell`);
@@ -83,7 +102,7 @@ export function parseManaLine(effectText, helpers) {
     else if ((m = text.match(/^you gain (\d+) life$/))) out.gain = Number(m[1]);
     else if (text === "~ doesn't untap during your next untap step") out.freeze = true;
     else if (/^when you next cast a creature spell this turn, that creature enters with (an|two|three) additional \+1\/\+1 counters? on it$/.test(text)) continue; // `manaRider`
-    else if ((m = text.match(/^spend this mana only to (.+)$/))) {
+    else if ((m = text.match(/^spend this mana only (?:to )?((?:cast|activate|on costs) .+)$/))) {
       // „…, and that spell can't be countered“: gilt für den Zauber, der damit bezahlt wird
       const sure = m[1].match(/^(.+?),? and that spell can't be countered$/);
       if (sure) out.rider = { sure: true };

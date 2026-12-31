@@ -1,4 +1,6 @@
 /** Wirkungen zu popularText.js; `undefined`, wenn nicht zuständig. */
+import { fanAmount, fanHolds, fanStep, runFan } from "./fanEffects.js";
+
 const COLOR_NAMES = { W: "Weiß", U: "Blau", B: "Schwarz", R: "Rot", G: "Grün", C: "Farblos" };
 
 export function runPopular(game, effect, ctx, rest, k) {
@@ -40,6 +42,7 @@ export function runPopular(game, effect, ctx, rest, k) {
       const pool = effect.from === "hand" ? player.hand : effect.from === "graveyard" ? player.graveyard : (ctx.look ? ctx.look.filter(id => player.library.includes(id)) : (ctx.milledIds ?? []).filter(id => player.graveyard.includes(id)));
       const x = ctx.lookX ?? ctx.x ?? 0;
       const filter = Object.fromEntries(Object.entries(effect.filter).map(([key, value]) => [key, value === "X" ? x : value]));
+      if (effect.mvMaxQ) filter.mvMax = k.evalQuantity(game, ctx, effect.mvMaxQ);
       const options = pool.filter(id => k.cardFilterOk(k.defOf(game, game.cards[id]), filter) && !(effect.to === "battlefield" && effect.filter.anyTypes === undefined && ["instant", "sorcery"].some(type => k.defOf(game, game.cards[id]).types[type])));
       const n = Math.min(effect.n === "X" ? (effect.xRef ? k.evalQuantity(game, ctx, effect.xRef) : ctx.x ?? 0) : effect.n, options.length);
       ctx.didMay = false;
@@ -183,7 +186,7 @@ export function runPopular(game, effect, ctx, rest, k) {
       const late = (ctx.unable ?? []).filter(id => !game.players[id].eliminated);
       return k.runSequence(game, [...late.flatMap(id => [{ type: "setActor", player: id }, ...effect.effects]), { type: "setActor", player: orig }], ctx, rest);
     }
-    default: return undefined;
+    default: return runFan(game, effect, ctx, rest, k);
   }
 }
 
@@ -209,7 +212,7 @@ export function popularAmount(game, ctx, q, k) {
       return all ? typed : words.length > 0 && words.some(word => k.hasSubtype(theirs, word));
     }).length;
   }
-  return undefined;
+  return fanAmount(game, ctx, q, k);
 }
 
 /** Farben nacheinander verteilen: je Farbe eine Zahl, der Rest geht an die letzte. */
@@ -272,12 +275,12 @@ export function popularStep(game, step, ids, userId, ctx, k) {
     case "popCounter":
       k.putCounters(game, game.cards[ids[0]], step.kind, step.n);
       return true;
-    default: return false;
+    default: return fanStep(game, step, ids, userId, ctx, k);
   }
 }
 
 export function popularHolds(game, ctx, cond, k) {
-  if (cond.kind !== "popular") return undefined;
+  if (cond.kind !== "popular") return fanHolds(game, ctx, cond, k);
   // „it“: das Ziel des vorigen Satzes, sonst die eben exilierte, die auslösende oder die eigene Karte
   const it = game.cards[ctx.targets?.[0]] ?? game.cards[ctx.lastExiled?.at(-1)] ?? game.cards[ctx.subjectCard] ?? game.cards[ctx.source] ?? null;
   const me = game.players[ctx.controller];
