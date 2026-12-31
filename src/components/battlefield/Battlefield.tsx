@@ -385,7 +385,7 @@ export default function Battlefield({
               if (!Number.isInteger(count) || count < 1) return;
               kicked = count;
             }
-            const flow = withPays(kickCard.play?.targets ?? [], kickCard.play?.pays, (targets, pay) => ({ type: "cast", id: kickCard.id, kicked, ...(targets.length ? { targets } : {}), ...(pay.length ? { pay } : {}) }));
+            const flow = withPays(kickCard.kicker?.targets ?? kickCard.play?.targets ?? [], kickCard.play?.pays, (targets, pay) => ({ type: "cast", id: kickCard.id, kicked, ...(targets.length ? { targets } : {}), ...(pay.length ? { pay } : {}) }));
             startTargeting(kickCard.name ?? "", flow.specs, flow.run);
           }
         });

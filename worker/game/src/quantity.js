@@ -15,7 +15,7 @@ export function singular(phrase) {
   return phrase
     .trim()
     .split(" ")
-    .map((word, index, words) => (index === words.length - 1 ? word === "plains" ? word : word.replace(/ies$/, "y").replace(/(?<!s)s$/, "") : word))
+    .map((word, index, words) => (index === words.length - 1 ? word === "plains" ? word : word.replace(/(?<!zomb|faer)ies$/, "y").replace(/(?<!s)s$/, "") : word))
     .join(" ");
 }
 

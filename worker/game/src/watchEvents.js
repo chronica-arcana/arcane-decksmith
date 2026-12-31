@@ -160,8 +160,8 @@ function castEvent(condition, h) {
   if ((c = rest.match(/^(.+?spell|spell) (?:from anywhere other than (?:your|their) hand)$/))) [out.notZone, rest] = ["hand", c[1]];
   else if ((c = rest.match(/^(.+?spell|spell) from (?:your |a |their )?(hand|graveyard|exile)$/))) [out.zone, rest] = [c[2], c[1]];
   if ((c = rest.match(/^(.+?spell|spell) that targets (only )?(~|an? .+)$/))) {
-    if (c[2] && c[3] !== "~") return null;
-    const target = watchSubject(c[3].replace(/^a permanent or player$/, "?"), h);
+    if (c[2] && c[3] !== "~" && !/^an? single /.test(c[3])) return null;
+    const target = watchSubject(c[3].replace(/^an? single /, "a ").replace(/^a permanent or player$/, "?"), h);
     if (!target) return null;
     out.targets = target;
     if (c[2]) out.onlyTarget = true;
@@ -230,8 +230,25 @@ const PLAYER_EVENTS = {
   "you lose life for the first time each turn": ["w:firstLoss"]
 };
 
+/** Aktivierte Fähigkeiten (keine Manafähigkeiten): die Engine meldet nur Fähigkeiten, die auf den Stapel gehen. */
+function abilityEvent(condition, h) {
+  let m;
+  if ((m = condition.match(/^(you|an opponent|a player) activates? an (?:ability(?: that isn't a mana ability)?|(loyalty) ability)$/))) return { event: "w:ability", who: WHO[m[1]], ...(m[2] ? { act: m[2] } : {}) };
+  if ((m = condition.match(/^you activate an ability of (.+?)(?: that isn't a mana ability)?$/))) {
+    const sub = watchSubject(m[1], h);
+    return sub ? { event: "w:ability", who: "you", ...withSub(sub) } : null;
+  }
+  if ((m = condition.match(/^an ability of (.+?) is activated$/))) {
+    const sub = watchSubject(m[1], h);
+    return sub ? { event: "w:ability", ...withSub(sub) } : null;
+  }
+  return null;
+}
+
 function playerEvent(condition, h) {
   let m;
+  const ability = abilityEvent(condition, h);
+  if (ability) return ability;
   if (PLAYER_EVENTS[condition]) {
     const list = PLAYER_EVENTS[condition].map(event => ({ event, who: "you" }));
     return list.length === 1 ? list[0] : { multi: list };

@@ -99,7 +99,7 @@ export function stapleCost(line, result, h) {
 
 /** Schutz vor Typen, Untertypen, allem („Protection from Humans“, „from artifacts“, „from everything“); `null`, wenn unbekannt. */
 export function protectionRule(text, h) {
-  const word = text.replace(/men$/, "man").replace(/ies$/, "y").replace(/ves$/, "f").replace(/s$/, "");
+  const word = text.replace(/men$/, "man").replace(/(?<!zomb|faer)ies$/, "y").replace(/ves$/, "f").replace(/s$/, "");
   if (text === "everything") return { all: true };
   if (text === "multicolored" || text === "colorless") return { [text]: true };
   return TYPES.includes(word) || h.isSubtype(word) ? { type: word } : null;
