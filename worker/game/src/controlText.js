@@ -8,6 +8,8 @@
 const DURATIONS = [
   [/ until end of turn$/, "eot"],
   [/ until the end of your next turn$/, "myNextEnd"],
+  [/ for as long as you control ~ and ~ remains tapped$/, "tapped"],
+  [/ for as long as ~ remains tapped$/, "tapped"],
   [/ for as long as you control ~$/, "youControl"],
   [/ for as long as ~ remains on the battlefield$/, "remains"],
   [/ for as long as (?:it|that creature) is enchanted$/, "enchanted"]

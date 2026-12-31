@@ -1,9 +1,9 @@
 {
-  "measuredAt": "2026-12-30T23:38:20.516Z",
+  "measuredAt": "2026-12-31T00:55:32.661Z",
   "focus": {
     "cards": 545,
-    "automated": 517,
-    "rate": 94.9,
+    "automated": 519,
+    "rate": 95.2,
     "decks": [
       {
         "name": "FIC Counter Blitz (FINAL FANTASY X)",
@@ -23,7 +23,7 @@
       },
       {
         "name": "TRC Federation Fleet",
-        "rate": 97
+        "rate": 98
       },
       {
         "name": "TRC Klingon Fury",
@@ -35,13 +35,13 @@
       },
       {
         "name": "TRC We Are the Borg",
-        "rate": 97
+        "rate": 98
       }
     ]
   },
   "all": {
     "cards": 2006,
-    "automated": 1409,
-    "rate": 70.2
+    "automated": 1432,
+    "rate": 71.4
   }
 }

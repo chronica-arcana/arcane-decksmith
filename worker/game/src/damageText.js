@@ -53,7 +53,7 @@ export function parties(phrase, specs, h) {
     const t = h.addTarget(specs, text);
     return t === null || specs[t].kind === "spell" ? null : [{ k: "target", t }];
   }
-  if (/^(?:each|all) |^(?:other )?(?:[a-z-]+ )*[a-z-]+s\b/.test(text)) {
+  if (!/^you (?:and|or) /.test(text) && /^(?:each|all) |^(?:other )?(?:[a-z-]+ )*[a-z-]+s\b/.test(text)) {
     const mark = specs.length;
     const group = groups(text, h);
     if (group) return group;

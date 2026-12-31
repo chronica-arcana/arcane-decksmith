@@ -4,6 +4,7 @@
  *
  * Unbekanntes ergibt überall `null`/`false` – der Satz bleibt dann unverstanden.
  */
+import { limitCondition } from "./limitText.js";
 import { replaceCondition } from "./replaceText.js";
 import { KEYWORDS } from "./cardFacts.js";
 import { addAlt } from "./keywordText.js";
@@ -379,7 +380,7 @@ export function mechEvent(condition, h) {
 export function mechCondition(text) {
   let m;
   const t = text.trim().toLowerCase();
-  const face = faceCondition(t) ?? extraCondition(t, text => parseQuantity(text, () => null)) ?? replaceCondition(t, CONDITION_HELPERS);
+  const face = faceCondition(t) ?? extraCondition(t, text => parseQuantity(text, () => null)) ?? replaceCondition(t, CONDITION_HELPERS) ?? limitCondition(t, CONDITION_HELPERS);
   if (face) return face;
   if (t === "the gift was promised") return { kind: "gifted" };
   if (t === "the gift wasn't promised") return { kind: "not", cond: { kind: "gifted" } };

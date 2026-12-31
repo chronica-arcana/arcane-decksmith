@@ -36,7 +36,9 @@ const ZONE_LABELS: Record<GameZone, string> = {
 const MANA_NAMES: Record<string, string> = { W: "Weiß", U: "Blau", B: "Schwarz", R: "Rot", G: "Grün", C: "Farblos" };
 
 /** Zusätzliche Kosten → Beschriftung der Auswahl (siehe TARGET_LABELS in ActionBar). */
-const PAY_KINDS: Record<string, string> = { discard: "payDiscard", tap: "payTap", removeAnyCounter: "payCounter", exileHand: "payExileHand", exileGrave: "payExileGrave", return: "payReturn", reveal: "payReveal", behold: "payReveal", blight: "payBlight", exileOwn: "payExileOwn" };
+const PAY_KINDS: Record<string, string> = { discard: "payDiscard", tap: "payTap", removeAnyCounter: "payCounter", exileHand: "payExileHand", exileGrave: "payExileGrave", return: "payReturn", reveal: "payReveal", behold: "payReveal", blight: "payBlight", exileOwn: "payExileOwn", untap: "payUntap" };
+/** Kosten ohne Kartenwahl: zahlt der Server selbst. */
+const PAY_WITHOUT_PICK = new Set<string>(["life", "removeCounter", "energy", "exertSelf", "ownCounter", "discardRandom"]);
 
 type Menu = { x: number; y: number; items: MenuItem[] } | null;
 type Targeting = { name: string; specs: TargetOption[]; picked: string[]; run: (targets: string[]) => GameAction };
@@ -247,7 +249,7 @@ export default function Battlefield({
   /** Ziele und zusätzliche Kosten (Karten opfern/abwerfen) werden nacheinander gewählt; die Kosten-Auswahl geht als `pay` zum Server. */
   const withPays = (specs: TargetOption[], pays: PayRequirement[] | undefined, build: (targets: string[], pay: string[]) => GameAction) => {
     const picks: TargetOption[] = (pays ?? [])
-      .filter(item => item.kind !== "life" && item.kind !== "removeCounter" && item.kind !== "energy")
+      .filter(item => !PAY_WITHOUT_PICK.has(item.kind))
       .flatMap(item => Array.from({ length: typeof item.n === "number" ? item.n : 0 }, () => ({ kind: PAY_KINDS[item.kind] ?? "paySacrifice", options: item.options })));
     return { specs: [...specs, ...picks], run: (picked: string[]) => build(picked.slice(0, specs.length), picked.slice(specs.length)) };
   };
@@ -347,6 +349,12 @@ export default function Battlefield({
   const cardItems = (card: GameCard): MenuItem[] => {
     const items: MenuItem[] = [];
     const stackItem = game.stack.find(item => item.card?.id === card.id);
+    // „Any player may activate this ability“: auch auf Karten der anderen
+    if (card.owner !== game.you && canAct && !targeting) {
+      for (const ability of card.abilities ?? []) {
+        if (!ability.manual) items.push({ label: `Fähigkeit: ${ability.text}`, disabled: !ability.ok, main: ability.ok, onClick: () => startActivate(card, ability) });
+      }
+    }
     if (card.owner === game.you && canAct && !stackItem && !targeting) {
       const zone = zoneOf(card);
       const moves = (zones: GameZone[]) =>
@@ -566,6 +574,7 @@ export default function Battlefield({
         });
         if (next.length >= limit) setBlockPick(null);
       } else if (usesTouch()) inspect(card);
+      else if (canAct && !game.choice && !game.manual && card.abilities?.some(ability => ability.ok && !ability.manual)) cardMenu(card, event.clientX, event.clientY);
       return;
     }
     if (discarding && zone === "hand") {
