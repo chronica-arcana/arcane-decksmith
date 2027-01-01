@@ -28,6 +28,9 @@ export const MANA_VALUE_OPTIONS = ["0", "1", "2", "3", "4", "5", "6", "7+"];
 
 const SINGLE_COLORS = ["W", "U", "B", "R", "G"];
 
+/** Angaben, die zum Filtern reichen (Karten der Sammlung und Angebote anderer Spieler). */
+export type FilterableCard = Pick<CardRecord, "name" | "set" | "setName" | "typeLine" | "oracleText" | "colors" | "manaValue">;
+
 export type CardFilterState = {
   colors: Set<string>;
   types: Set<string>;
@@ -65,7 +68,7 @@ export function primaryTypeGroup(typeLine: string | undefined): string {
   return "Sonstiges";
 }
 
-export function cardMatchesColorFilter(card: CardRecord, filters: Set<string>): boolean {
+export function cardMatchesColorFilter(card: FilterableCard, filters: Set<string>): boolean {
   if (filters.size === 0) return true;
 
   const colors = card.colors ?? [];
@@ -79,12 +82,12 @@ export function cardMatchesColorFilter(card: CardRecord, filters: Set<string>): 
   return false;
 }
 
-export function manaValueBucket(card: CardRecord): string {
+export function manaValueBucket(card: FilterableCard): string {
   const mv = Math.max(0, Math.floor(Number.isFinite(card.manaValue) ? card.manaValue : 0));
   return mv >= 7 ? "7+" : String(mv);
 }
 
-export function cardMatchesQuery(card: CardRecord, query: string): boolean {
+export function cardMatchesQuery(card: FilterableCard, query: string): boolean {
   const normalized = query.trim().toLowerCase();
   if (!normalized) return true;
 
@@ -93,7 +96,7 @@ export function cardMatchesQuery(card: CardRecord, query: string): boolean {
     .includes(normalized);
 }
 
-export function cardMatchesFilters(card: CardRecord, query: string, filters: CardFilterState): boolean {
+export function cardMatchesFilters(card: FilterableCard, query: string, filters: CardFilterState): boolean {
   if (!cardMatchesQuery(card, query)) return false;
   if (!cardMatchesColorFilter(card, filters.colors)) return false;
   if (filters.types.size > 0 && !filters.types.has(primaryTypeGroup(card.typeLine))) return false;
@@ -102,10 +105,6 @@ export function cardMatchesFilters(card: CardRecord, query: string, filters: Car
   return true;
 }
 
-export function filterCards(
-  cards: CardRecord[],
-  query: string,
-  filters: CardFilterState
-): CardRecord[] {
+export function filterCards<T extends FilterableCard>(cards: T[], query: string, filters: CardFilterState): T[] {
   return cards.filter(card => cardMatchesFilters(card, query, filters));
 }

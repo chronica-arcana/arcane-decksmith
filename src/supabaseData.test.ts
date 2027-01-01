@@ -103,4 +103,18 @@ describe("loadFilteredMarketPage", () => {
     expect(await loadFilteredMarketPage({ accept: () => false })).toMatchObject({ listings: [], hasMore: false });
     expect(ranges()).toHaveLength(2);
   });
+
+  it("prüft nachgeladene Angaben nur für Angebote, die den ersten Filter bestehen", async () => {
+    rangeResult = { data: [row(1), row(2), row(3)], error: null };
+    const seen: string[] = [];
+    const page = await loadFilteredMarketPage({
+      accept: listing => listing.id !== "id1",
+      refine: async listings => {
+        seen.push(...listings.map(listing => listing.id));
+        return listings.filter(listing => listing.id === "id3");
+      }
+    });
+    expect(seen).toEqual(["id2", "id3"]);
+    expect(page.listings.map(listing => listing.id)).toEqual(["id3"]);
+  });
 });

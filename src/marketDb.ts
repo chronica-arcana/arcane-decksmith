@@ -87,20 +87,32 @@ export async function loadFilteredMarketPage(options: {
   search?: string;
   cursor?: MarketCursor | null;
   accept: ((listing: MarketListing) => boolean) | null;
+  /** Zweite Prüfung mit Angaben, die erst nachgeladen werden müssen (Farbe, Manawert). */
+  refine?: ((listings: MarketListing[]) => Promise<MarketListing[]>) | null;
 }): Promise<MarketPage> {
-  const { accept, search } = options;
-  if (!accept) return loadMarketPage({ search, cursor: options.cursor });
+  const { accept, refine, search } = options;
+  if (!accept && !refine) return loadMarketPage({ search, cursor: options.cursor });
 
   const listings: MarketListing[] = [];
   let cursor = options.cursor ?? null;
   let hasMore = true;
   for (let page = 0; page < FILTER_MAX_PAGES && hasMore && listings.length < MARKET_PAGE_SIZE; page += 1) {
     const next = await loadMarketPage({ search, cursor, pageSize: FILTER_PAGE_SIZE });
-    listings.push(...next.listings.filter(accept));
+    const passed = accept ? next.listings.filter(accept) : next.listings;
+    listings.push(...(refine && passed.length > 0 ? await refine(passed) : passed));
     hasMore = next.hasMore;
     cursor = next.cursor ?? cursor;
   }
   return { listings, cursor, hasMore };
+}
+
+/** Alle Sets, aus denen es Angebote gibt (für die Set-Auswahl im Filter). */
+export async function loadMarketSets(): Promise<Array<{ set: string; setName?: string }>> {
+  const client = requireClient();
+  const rows = await fetchAllRows<{ set: string; setName: string | null }>((from, to) =>
+    client.from("market_listings").select("set:data->>set,setName:data->>setName").order("id").range(from, to)
+  );
+  return [...new Map(rows.map(row => [row.set.toLowerCase(), { set: row.set, ...(row.setName ? { setName: row.setName } : {}) }])).values()];
 }
 
 /** Schreibt Angebote gebündelt (Upsert-Batches mit Retry). */

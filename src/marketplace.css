@@ -52,7 +52,8 @@
 
 .market-searchbar { margin-top: 4px; }
 
-.market-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.market-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.market-searchbar + .icon-toolbar { margin: 12px 0 10px; }
 .market-filters label {
   display: flex;
   align-items: center;

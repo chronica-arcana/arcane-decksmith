@@ -994,6 +994,7 @@ function Main({
                     <MarketplacePage
                       uid={uid}
                       collection={collection}
+                      decks={decks}
                       myListings={myListings}
                       displayName={displayName}
                       loadError={marketError}

@@ -27,7 +27,7 @@ function Chips({ legend, options, active, onToggle }: { legend: string; options:
 /** Kartenfilter als Fenster über den Karten; Änderungen wirken sofort. */
 export default function CardFilterDialog({ cards, filters, onChange, resultLabel, canReset, onReset, onClose, before, after }: {
   /** Karten, aus denen die Set-Auswahl gebildet wird. */
-  cards: CardRecord[];
+  cards: Array<Pick<CardRecord, "set" | "setName">>;
   filters: CardFilterState;
   onChange: (filters: CardFilterState) => void;
   resultLabel: string;
