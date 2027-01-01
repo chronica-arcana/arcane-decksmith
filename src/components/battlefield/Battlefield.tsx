@@ -15,6 +15,7 @@ import ChoiceDialog from "./ChoiceDialog";
 import CardSheet from "./CardSheet";
 import ContextMenu, { type MenuItem } from "./ContextMenu";
 import FxLayer from "./FxLayer";
+import TargetArrows from "./TargetArrows";
 import ManaCounter from "./ManaCounter";
 import MulliganScreen from "./MulliganScreen";
 import OpponentTabs from "./OpponentTabs";
@@ -23,6 +24,7 @@ import PlayerZone from "./PlayerZone";
 import FullscreenButton from "./FullscreenButton";
 import RotateHint from "./RotateHint";
 import ManaPick from "./ManaPick";
+import ReportDialog from "./ReportDialog";
 import SettingsDialog from "./SettingsDialog";
 import { useMedia } from "../../useMedia";
 import { ONE_FIELD, shownOpponent, turnKey, type ViewedOpponent } from "./shownOpponent";
@@ -59,6 +61,8 @@ export default function Battlefield({
   send,
   onRematch,
   onLeave,
+  onReport,
+  confirmation,
   notice
 }: {
   game: GameView;
@@ -67,6 +71,9 @@ export default function Battlefield({
   onRematch: () => void;
   /** Raum verlassen (Bestätigung übernimmt der Aufrufer). */
   onLeave: () => void;
+  /** „Karte spielt falsch“: schickt Karte und Spielsituation an den Betreiber. */
+  onReport?: (cardId: string, note: string) => void;
+  confirmation?: string;
   notice?: string;
 }) {
   const me = game.players.find(player => player.userId === game.you);
@@ -93,6 +100,7 @@ export default function Battlefield({
   const [dropKey, setDropKey] = useState<string | null>(null);
   const [targeting, setTargeting] = useState<Targeting | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [reporting, setReporting] = useState<GameCard | null>(null);
   const [chooseMana, setChooseManaState] = useState(() => {
     try {
       return localStorage.getItem("ad-choose-mana") === "1";
@@ -288,7 +296,7 @@ export default function Battlefield({
     if (action.type === "cast") cost = (action.altLife ? "" : action.alt !== undefined ? card.altCosts?.find(item => item.index === action.alt)?.cost ?? "" : action.kicked ? `${card.manaCost ?? ""}${(card.kicker?.cost ?? "").repeat(typeof action.kicked === "number" ? action.kicked : 1)}` : action.evoke ? card.evoke?.cost ?? "" : action.overload ? card.overload?.cost ?? "" : action.mutate ? card.mutate?.cost ?? "" : card.manaCost ?? "").replace(/\{X\}/gi, () => `{${action.x ?? 0}}`);
     else if (action.type === "cycle") cost = card.cycle?.cost ?? "";
     else if (action.type === "foretell") cost = "{2}";
-    else cost = (card.abilities?.find(ability => ability.index === action.index)?.costLabel ?? "").replace(/\{T\}/g, "").replace(/\{X\}/gi, () => `{${action.x ?? 0}}`);
+    else cost = (card.abilities?.find(ability => ability.index === action.index)?.costLabel ?? "").replace(/\{T\}|−\{X\}/g, "").replace(/\{X\}/gi, () => `{${action.x ?? 0}}`);
     const sources = me.battlefield.filter(item => item.mana && !item.tapped && !item.sick && item.id !== (action.type === "activate" ? action.id : ""));
     if (!/\{[^}]+\}/.test(cost) || sources.length === 0) return act(action);
     setPayPick({ action, name: card.name ?? "Karte", cost });
@@ -371,7 +379,11 @@ export default function Battlefield({
     if (usesTouch()) inspect(card);
     else setMenu({ x, y, items: [{ label: "Groß ansehen", onClick: () => setPinnedId(card.id) }, ...cardItems(card)] });
   };
-  const cardItems = (card: GameCard): MenuItem[] => {
+  const cardItems = (card: GameCard): MenuItem[] => [
+    ...playItems(card),
+    ...(onReport && card.name ? [{ label: "Karte spielt falsch …", onClick: () => setReporting(card) }] : [])
+  ];
+  const playItems = (card: GameCard): MenuItem[] => {
     const items: MenuItem[] = [];
     const stackItem = game.stack.find(item => item.card?.id === card.id);
     // „Any player may activate this ability“: auch auf Karten der anderen
@@ -724,10 +736,21 @@ export default function Battlefield({
       </header>
       {children}
       {notice && <div className="room-notice" role="alert">{notice}</div>}
+      {confirmation && <div className="room-notice good" role="status">{confirmation}</div>}
       {logOpen && <LogDrawer log={game.log} onClose={() => setLogOpen(false)} />}
       <CardPreview card={previewCard} />
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       {sheet && <CardSheet key={sheet.id} card={allCards.get(sheet.id) ?? sheet} items={game.choice ? [] : cardItems(allCards.get(sheet.id) ?? sheet)} onClose={() => setSheet(null)} />}
+      {reporting && (
+        <ReportDialog
+          card={reporting}
+          onClose={() => setReporting(null)}
+          onSend={note => {
+            onReport?.(reporting.id, note);
+            setReporting(null);
+          }}
+        />
+      )}
       <RotateHint onLeave={onLeave} />
     </div>,
     document.body
@@ -808,6 +831,7 @@ export default function Battlefield({
             />
           </main>
 
+          <TargetArrows stack={game.stack} you={game.you} />
           <FxLayer fx={game.fx ?? []} />
 
           {showCoin && game.turn.first && <CoinFlip players={game.players} firstId={game.turn.first} onDone={() => setCoinDone(beganAt)} />}

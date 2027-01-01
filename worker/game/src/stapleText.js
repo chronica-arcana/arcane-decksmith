@@ -210,6 +210,7 @@ export function stapleLine(line, result, h) {
     if (!spec || same === units.length > 0) return false;
     return push("manaBonus", { spec, ...(same ? { same: true } : { units }), all: m[1] !== "you tap" });
   }
+  if (/^whenever a land's ability causes you to add one or more mana of the chosen color, add an additional one mana of that color$/.test(s)) return push("manaBonus", { spec: { kind: "land" }, chosen: true, all: false });
   if (/^whenever you tap a permanent for \{C\}, add an additional \{C\}$/.test(s)) return push("manaBonus", { spec: { kind: "permanent" }, units: ["C"], onlyFor: "C", all: false });
   if ((m = s.match(/^if you tap a (permanent|land|creature) for mana, it produces (twice|three times) as much of that mana instead$/))) return push("manaBonus", { spec: { kind: m[1] }, mult: m[2] === "twice" ? 2 : 3, all: false });
 

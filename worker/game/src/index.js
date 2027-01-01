@@ -17,7 +17,9 @@ import { DurableObject } from "cloudflare:workers";
 import { AuthError, authenticate, verifySupabaseJwt } from "../../supabase-auth.js";
 import { validateDeckForRoom } from "./deckValidation.js";
 import { fetchScryfallFacts } from "./cardFacts.js";
-import { botDelay, botToAct, nextBotAction, isBotId } from "./bot.js";
+import { actAsBot, botDelay, botToAct, nextBotAction, isBotId } from "./bot.js";
+import { fetchPrecon, preconFile } from "./preconDeck.js";
+import { addReport, describeSituation, isOwner, reportedCard } from "./reportLogic.js";
 import { GAME_VERSION, abortGame, applyAction, createGame, gameView, joinGame, playerLeft, splitGame } from "./gameLogic.js";
 import {
   RateLimiter,
@@ -100,8 +102,29 @@ export class History extends DurableObject {
   async list() {
     return (await this.ctx.storage.get("entries")) ?? [];
   }
+
+  // Meldungen „Karte spielt falsch“: liegen alle in einem gemeinsamen Objekt (siehe reportsOf)
+  async addReport(entry) {
+    const result = addReport((await this.ctx.storage.get("reports")) ?? [], entry);
+    if (!result.ok) return result;
+    await this.ctx.storage.put("reports", result.reports);
+    return { ok: true };
+  }
+
+  /** `userId`: nur die Meldungen dieses Kontos; `null`: alle (Betreiber). */
+  async listReports(userId) {
+    const reports = (await this.ctx.storage.get("reports")) ?? [];
+    return (userId === null ? reports : reports.filter(entry => entry.by === userId)).map(({ by, ...entry }) => entry);
+  }
+
+  async removeReport(id, userId) {
+    const reports = (await this.ctx.storage.get("reports")) ?? [];
+    await this.ctx.storage.put("reports", reports.filter(entry => entry.id !== id || (userId !== null && entry.by !== userId)));
+  }
 }
 
+/** Kontokennungen sind UUIDs, der Name kann also mit keinem Konto zusammenfallen. */
+const reportsOf = env => env.HISTORY.get(env.HISTORY.idFromName("meldungen"));
 const historyOf = (env, userId) => env.HISTORY.get(env.HISTORY.idFromName(userId));
 
 // ---------------------------------------------------------------------------
@@ -136,6 +159,14 @@ export class GameRoom extends DurableObject {
   async init({ code, hostId, hostName, format, maxPlayers, deck, botDecks }) {
     if (this.room && !isExpired(this.room, Date.now())) return { ok: false, error: "exists" };
     if (this.room) await this.closeRoom("Der Raum ist abgelaufen.");
+    // Fertige Decks holt der Raum selbst: Das Lesen der großen Deckdatei braucht mehr Rechenzeit, als der einfache Worker hat
+    for (const [index, entry] of (botDecks ?? []).entries()) {
+      if (!entry.precon) continue;
+      const result = await fetchPrecon(entry.precon, { base: this.env.MTGJSON_BASE || undefined });
+      if (!result.ok) return { ok: false, error: "precon", message: result.error };
+      botDecks[index] = result.snapshot;
+    }
+    if (this.room) return { ok: false, error: "exists" }; // während des Ladens vergeben
     // ROOM_TTL_SECONDS ist nur für Tests gedacht (Standard: 24 Stunden).
     const ttlSeconds = Number(this.env.ROOM_TTL_SECONDS);
     const ttlMs = ttlSeconds > 0 ? ttlSeconds * 1000 : undefined;
@@ -252,19 +283,22 @@ export class GameRoom extends DurableObject {
     const backup = structuredClone(this.game);
     const attempt = action => {
       try {
-        return action ? applyAction(this.game, botId, action, { random: randomUnit }) : { ok: false };
+        if (applyAction(this.game, botId, action, { random: randomUnit }).ok) return true;
       } catch (error) {
         console.error("Fehler im Bot-Zug:", error);
-        return { ok: false };
       }
-    };
-    let result = attempt(nextBotAction(this.game, botId));
-    if (!result.ok) {
       this.game = structuredClone(backup);
-      result = attempt({ type: "pass" });
+      return false;
+    };
+    let done = null;
+    try {
+      done = actAsBot(() => this.game, botId, attempt);
+    } catch (error) {
+      console.error("Fehler bei der Wahl des Bot-Zugs:", error);
+      this.game = structuredClone(backup);
+      attempt({ type: "pass" });
     }
-    if (!result.ok) {
-      this.game = backup;
+    if (!done) {
       this.botFailures += 1;
       console.error("Bot konnte nicht handeln, Versuch", this.botFailures);
     } else this.botFailures = 0;
@@ -449,6 +483,23 @@ export class GameRoom extends DurableObject {
           break;
         }
         await this.afterGameChange();
+        break;
+      }
+      case "report": {
+        if (!this.game?.players[attachment.userId]) {
+          this.send(socket, { type: "error", message: "Melden geht nur in einem laufenden Spiel." });
+          break;
+        }
+        const view = gameView(this.game, attachment.userId);
+        const card = reportedCard(view, parsed.message.cardId);
+        if (!card) {
+          this.send(socket, { type: "error", message: "Diese Karte ist nicht mehr zu sehen." });
+          break;
+        }
+        const result = await reportsOf(this.env).addReport({
+          id: crypto.randomUUID(), by: attachment.userId, at: Date.now(), card, note: parsed.message.note, situation: describeSituation(view, isBotId)
+        });
+        this.send(socket, result.ok ? { type: "reported", card } : { type: "error", message: result.error });
         break;
       }
       case "sync":
@@ -659,6 +710,12 @@ async function createRoomApi(env, auth, body) {
   if (!Array.isArray(botDeckIds) || botDeckIds.length > MAX_BOTS) throw new ApiError(400, `Es sind höchstens ${MAX_BOTS} Bots möglich.`);
   const checked = new Map();
   for (const id of new Set(botDeckIds)) {
+    const precon = preconFile(id);
+    if (precon) {
+      if (format !== "commander") throw new ApiError(400, "Fertige Decks gibt es nur für Commander.");
+      checked.set(id, { precon });
+      continue;
+    }
     const botResult = await checkDeck(env, auth, id, format);
     if (!botResult.ok) throw invalidDeck(botResult);
     checked.set(id, botResult.snapshot);
@@ -683,6 +740,10 @@ async function createRoomApi(env, auth, body) {
       botDecks
     });
     if (init.ok) return { status: 201, data: { code, expiresAt: init.expiresAt } };
+    if (init.error === "precon") {
+      await lobby.release(auth.userId, code);
+      throw new ApiError(422, init.message);
+    }
     await lobby.release(auth.userId, code); // Code schon vergeben → nächster Versuch
   }
   throw new ApiError(503, "Es konnte kein freier Raumcode vergeben werden. Bitte erneut versuchen.");
@@ -759,6 +820,17 @@ async function handleApi(request, env, url) {
 
     if (method === "GET" && path === "/api/history") {
       return reply({ entries: await historyOf(env, auth.userId).list() });
+    }
+
+    if (path === "/api/reports" && method === "GET") {
+      const all = isOwner(env, auth.userId);
+      return reply({ all, you: auth.userId, entries: await reportsOf(env).listReports(all ? null : auth.userId) });
+    }
+    if (path === "/api/reports/done" && method === "POST") {
+      const body = await readBody(request);
+      if (typeof body.id !== "string") throw new ApiError(400, "Meldung fehlt.");
+      await reportsOf(env).removeReport(body.id, isOwner(env, auth.userId) ? null : auth.userId);
+      return reply({ ok: true });
     }
 
     const infoMatch = path.match(/^\/api\/rooms\/([A-Za-z0-9]+)$/);

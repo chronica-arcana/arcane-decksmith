@@ -238,6 +238,8 @@ export function runReplace(game, effect, ctx, k) {
     return false;
   }
   if (effect.type !== "turnReplace") return undefined;
+  // Was schon im Friedhof liegt, bleibt dort; die Regel gilt erst ab jetzt
+  if (effect.rule.on === "graveyard") for (const seat of game.seats) for (const id of game.players[seat].graveyard) if (game.cards[id]) game.cards[id].inGrave = true;
   game.turnReplace = [...(game.turnReplace ?? []).filter(item => item.turn === game.turn.number), { rule: effect.rule, owner: ctx.controller, source: ctx.source ?? null, turn: game.turn.number }];
   k.addLog(game, `${ctx.sourceName ?? "Effekt"}: Ein Ersatzeffekt gilt bis zum Zugende.`);
   return false;

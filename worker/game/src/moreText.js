@@ -19,7 +19,7 @@ const OTHER_COUNT = /\b(?:discard|reveal|search|sacrifice|exile|return|destroy|r
 /** Meint „that much/that many“ in diesem Auslöser die Zahl des Ereignisses? */
 export const countsEvent = (events, text) => {
   const at = text.search(/\bthat (?:much|many)\b/i);
-  return at !== -1 && events.every(event => COUNTED_EVENTS.has(event.event)) && !OTHER_COUNT.test(text.slice(0, at).replace(/^.*?(?:you may|if you do,?|when you do,?)\s*$/i, "").replace(/\b(?:it|~|you|that player|target opponent|they)\b/gi, "").replace(/\b(?:gain|lose|draw|mill|create|exile|discard|look at)s?\s*$/i, ""));
+  return at !== -1 && events.every(event => COUNTED_EVENTS.has(event.event) || (event.batch && ["w:discard", "permanentEnters"].includes(event.event))) && !OTHER_COUNT.test(text.slice(0, at).replace(/^.*?(?:you may|if you do,?|when you do,?)\s*$/i, "").replace(/\b(?:it|~|you|that player|target opponent|they)\b/gi, "").replace(/\b(?:gain|lose|draw|mill|create|exile|discard|look at)s?\s*$/i, ""));
 };
 
 const THIRD = { have: "has", do: "does", fight: "fights", discard: "discards", draw: "draws" };

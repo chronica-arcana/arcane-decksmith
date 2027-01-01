@@ -5,6 +5,7 @@
 import { parseQuantity } from "./quantity.js";
 import { parseToll } from "./laterText.js";
 import { countWord, filterOf, lower } from "./popularText.js";
+import { peakCondition, peakEarly, peakTrigger } from "./peakText.js";
 import { describeGem, gemCondition, gemEarly, gemSentence, gemWhole } from "./gemText.js";
 
 const COUNT = "(an?|one|two|three|four|five|six|x)";
@@ -62,7 +63,7 @@ export function fanCondition(raw) {
   if (/^(?:it|that creature) had (?:one or more )?counters on it$/.test(t)) return fan("hadCounters");
   if (/^you didn't create a token this way$/.test(t)) return fan("nothingDone");
   if (/^~ has (?:one or more )?counters on it$/.test(t)) return fan("hasCounters");
-  return gemCondition(t);
+  return gemCondition(t) ?? peakCondition(t);
 }
 
 /** Auslöser, die eine zusätzliche Prüfung (`only`) brauchen. */
@@ -78,7 +79,7 @@ export function fanTrigger(condition, h) {
   if (condition === "you play another land") return { event: "landPlayed", scope: { owner: "you", another: true } };
   if ((m = condition.match(/^an opponent casts a noncreature spell with mana value less than ~'s power$/))) return { event: "castSpell", castFilter: { nonTypes: ["creature"] }, scope: scope("opp"), only: { mvBelowPower: true } };
   if ((m = condition.match(/^you attack with one or more non-([a-z]+) creatures$/)) && h.isSubtype(m[1])) return { event: "youAttack", attackerSpec: { nonSubtypes: [m[1]] }, scope: scope("you") };
-  return null;
+  return peakTrigger(condition, h);
 }
 
 /** Ganze Zeilen vor allen anderen Regeln: neue Zeile(n), `true` (erledigt) oder `null`. */
@@ -129,7 +130,7 @@ export function fanEarly(line, result, h) {
     }
   }
   if ((m = s.match(/^you, planeswalkers you control, and (other )?creatures you control have hexproof$/))) return ["You have hexproof.", "Planeswalkers you control have hexproof.", `${m[1] ? "Other creatures" : "Creatures"} you control have hexproof.`];
-  return gemEarly(line, result, h);
+  return gemEarly(line, result, h) ?? peakEarly(line, result, h);
 }
 
 export function fanSentence(raw, specs, h) {

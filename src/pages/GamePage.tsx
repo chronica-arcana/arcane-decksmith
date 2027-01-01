@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import HistoryPanel from "../components/game/HistoryPanel";
 import DeckPicker, { type DeckPickerResult } from "../components/game/DeckPicker";
+import BotDeckPicker from "../components/game/BotDeckPicker";
+import ReportsPanel from "../components/game/ReportsPanel";
 import GameRoomPanel from "../components/game/GameRoomPanel";
 import { getSession } from "../auth";
 import { loadDecks } from "../db";
@@ -12,6 +14,7 @@ import {
   type RoomFormat,
   type RoomInfo
 } from "../gameClient";
+import { BotDeckError, resolveBotDecks } from "../botDecks";
 import { sortDecks } from "../deckOverview";
 import type { DeckRecord } from "../types";
 import "../components/game/game.css";
@@ -145,7 +148,7 @@ function Lobby({
     setError("");
   };
 
-  const describe = (cause: unknown) => (cause instanceof GameApiError ? cause.message : "Die Aktion ist fehlgeschlagen.");
+  const describe = (cause: unknown) => (cause instanceof GameApiError || cause instanceof BotDeckError ? cause.message : "Die Aktion ist fehlgeschlagen.");
 
   /** Betritt den Raum; wer schon in einem anderen ist, landet dort. */
   const enter = async (request: () => Promise<{ code: string }>) => {
@@ -165,14 +168,16 @@ function Lobby({
   const create = () => {
     const { deckId } = deck;
     if (!deckId || !deck.ok || !botsReady) return;
-    const botDeckIds = chosenBots.flatMap(item => item.deckId ?? []);
-    void enter(() => api.createRoom({
-      format,
-      deckId,
-      ...(format === "commander" && !withBot ? { maxPlayers } : {}),
-      // `botDeckId` für einen Spielserver, der noch keine mehreren Bots kennt
-      ...(withBot ? { botDeckId: botDeckIds[0], botDeckIds } : {})
-    }));
+    void enter(async () => {
+      const botDeckIds = withBot ? await resolveBotDecks(chosenBots.flatMap(item => item.deckId ?? [])) : [];
+      return api.createRoom({
+        format,
+        deckId,
+        ...(format === "commander" && !withBot ? { maxPlayers } : {}),
+        // `botDeckId` für einen Spielserver, der noch keine mehreren Bots kennt
+        ...(withBot ? { botDeckId: botDeckIds[0], botDeckIds } : {})
+      });
+    });
   };
 
   const join = () => {
@@ -269,7 +274,7 @@ function Lobby({
             {withBot && [0, 1, 2].map(index => (
               // Auch verborgene Auswahlen bleiben erhalten, wenn man die Anzahl ändert
               <div key={index} hidden={index >= botCount}>
-                <DeckPicker label={botCount === 1 && index === 0 ? "Deck des Bots" : `Deck von Bot ${index + 1}`} decks={decks} format={format} api={api} onChange={result => setBotDecks(current => current.map((item, i) => (i === index ? result : item)))} />
+                <BotDeckPicker label={botCount === 1 && index === 0 ? "Deck des Bots" : `Deck von Bot ${index + 1}`} decks={decks} format={format} api={api} onChange={result => setBotDecks(current => current.map((item, i) => (i === index ? result : item)))} />
               </div>
             ))}
           </>
@@ -287,6 +292,7 @@ function Lobby({
       </div>
 
       <HistoryPanel api={api} />
+      <ReportsPanel api={api} />
     </section>
   );
 }

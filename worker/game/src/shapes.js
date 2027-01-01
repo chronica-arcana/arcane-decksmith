@@ -55,6 +55,7 @@ export function deriveDef(base, layers) {
       def = { ...def, power: shape.p, toughness: shape.th, powerText: String(shape.p), toughnessText: String(shape.th) };
       if (def.rules?.dynamicPT) def.rules = { ...def.rules, dynamicPT: undefined };
     }
+    if (shape.thOnly !== undefined) def = { ...def, toughness: shape.thOnly, toughnessText: String(shape.thOnly) };
     def.typeLine = `${words.join(" ")}${subs.length ? ` — ${subs.join(" ")}` : ""}`;
   }
   for (const { lend } of layers) {

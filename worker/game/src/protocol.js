@@ -44,6 +44,11 @@ export function parseClientMessage(raw) {
       return { ok: true, message: { type: "sync" } };
     case "rematch":
       return { ok: true, message: { type: "rematch" } };
+    case "report": {
+      if (typeof data.cardId !== "string" || data.cardId.length === 0 || data.cardId.length > 80) return { ok: false, error: "Welche Karte meinst du?" };
+      const note = typeof data.note === "string" ? data.note.trim().slice(0, 500) : "";
+      return { ok: true, message: { type: "report", cardId: data.cardId, note } };
+    }
     case "game":
       if (!data.action || typeof data.action !== "object" || Array.isArray(data.action) || typeof data.action.type !== "string") {
         return { ok: false, error: "Ungültige Spielaktion." };

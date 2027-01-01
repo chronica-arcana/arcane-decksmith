@@ -9,6 +9,7 @@ name: Deploy Spiel-Worker
 #               SUPABASE_ANON_KEY      (bereits vorhanden; der öffentliche anon-Schlüssel)
 #   Variables:  SITE_URL               (bereits vorhanden, z. B. https://arcane-decksmith.vercel.app)
 #               GAME_ALLOWED_ORIGINS   (optional: kommagetrennte Liste statt SITE_URL, z. B. zusätzlich http://localhost:5173)
+#               GAME_OWNER_USER_IDS    (optional: Konto-ID(s), die alle Meldungen „Karte spielt falsch“ sehen)
 #   Optional:   SUPABASE_JWT_SECRET    (Secret, nur bei einem Supabase-Projekt mit altem HS256-Schlüssel)
 
 on:
@@ -50,5 +51,6 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           ALLOWED_ORIGINS: ${{ vars.GAME_ALLOWED_ORIGINS || vars.SITE_URL }}
+          OWNER_USER_IDS: ${{ vars.GAME_OWNER_USER_IDS }}
           SUPABASE_JWT_SECRET: ${{ secrets.SUPABASE_JWT_SECRET }}
         run: bash scripts/deploy.sh

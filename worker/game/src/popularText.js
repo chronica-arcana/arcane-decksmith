@@ -2,6 +2,7 @@
  * Kartenpaket 9: Einzeltexte der meistgespielten Karten, wo möglich als allgemeine Satzform.
  * `popularSentence` ist die letzte Station in cardText.js; `h.sentence` liest Teilsätze mit allen anderen Modulen.
  */
+import { describePeak, peakSentence } from "./peakText.js";
 import { describeFan, fanCondition, fanSentence } from "./fanText.js";
 
 const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
@@ -80,7 +81,10 @@ export function popularSentence(raw, specs, h) {
   const found = topSentence(raw, specs, h);
   if (found) return found;
   specs.length = mark;
-  return fanSentence(raw, specs, h);
+  const fan = fanSentence(raw, specs, h);
+  if (fan) return fan;
+  specs.length = mark;
+  return peakSentence(raw, specs, h);
 }
 
 function topSentence(raw, specs, h) {
@@ -424,7 +428,7 @@ export function describePopular(effect) {
     case "keepPerType": return "Jeder Gegner behält je Kartentyp ein Permanent und opfert den Rest.";
     case "repeatX": return `X-mal: ${effect.effects.map(describePopular).filter(Boolean).join(" ")}`;
     case "popCounter": return `Lege ${effect.n}× ${effect.kind} auf ein eigenes Permanent.`;
-    default: return describeFan(effect);
+    default: return describeFan(effect) ?? describePeak(effect);
   }
 }
 export { filterOf, lower };

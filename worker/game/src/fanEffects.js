@@ -1,5 +1,6 @@
 /** Wirkungen zu fanText.js; `undefined`, wenn nicht zuständig. */
 import { gemHolds, gemStep, runGem } from "./gemEffects.js";
+import { peakOnly, peakAmount, peakHolds, peakStep, runPeak } from "./peakEffects.js";
 
 const half = (n, round) => (round === "up" ? Math.ceil(n / 2) : Math.floor(n / 2));
 
@@ -183,7 +184,10 @@ export function runFan(game, effect, ctx, rest, k) {
       k.addLog(game, `${player.name} legt ${k.nameOf(game, source.id)} aus der Hand aufs Schlachtfeld.`);
       return false;
     }
-    default: return runGem(game, effect, ctx, rest, k);
+    default: {
+      const done = runGem(game, effect, ctx, rest, k);
+      return done === undefined ? runPeak(game, effect, ctx, rest, k) : done;
+    }
   }
 }
 
@@ -231,11 +235,12 @@ export function fanStep(game, step, ids, userId, ctx, k) {
     case "spareSome":
       for (const card of k.creatures(game)) if (!ids.includes(card.id)) k.runEffects(game, [{ type: "destroy", t: 0 }], { ...ctx, targets: [card.id] });
       return true;
-    default: return gemStep(game, step, ids, userId, ctx, k);
+    default: return gemStep(game, step, ids, userId, ctx, k) || peakStep(game, step, ids, userId, ctx, k);
   }
 }
 
 export function fanAmount(game, ctx, q, k) {
+  if (q.kind === "peak") return peakAmount(game, ctx, q, k);
   if (q.kind !== "fan") return undefined;
   switch (q.what) {
     case "exiledWithMv": return exiledWith(game, ctx.source).reduce((sum, card) => sum + (k.defOf(game, card).manaValue ?? 0), 0);
@@ -247,6 +252,7 @@ export function fanAmount(game, ctx, q, k) {
 
 export function fanHolds(game, ctx, cond, k) {
   if (cond.kind === "gem") return gemHolds(game, ctx, cond, k);
+  if (cond.kind === "peak") return peakHolds(game, ctx, cond, k);
   if (cond.kind !== "fan") return undefined;
   const me = game.players[ctx.controller];
   const source = game.cards[ctx.source] ?? null;
@@ -284,5 +290,6 @@ export function fanOnly(game, only, source, subject, k) {
   if (!card) return false;
   const def = k.defOf(game, card);
   if (only.filter && !k.cardFilterOk(def, only.filter)) return false;
+  if (!peakOnly(game, only, card, def, k)) return false;
   return !only.mvBelowPower || (def.manaValue ?? 0) < k.powerOf(game, source);
 }

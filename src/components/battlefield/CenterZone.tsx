@@ -38,7 +38,7 @@ export default function CenterZone({ children }: { children?: ReactNode }) {
             <div className="stack" aria-label="Stapel">
               <div className="stack-cards">
                 {[...game.stack].reverse().map((item, index) => (
-                  <div key={item.sid} className={`stack-item${index === 0 ? " top" : ""}`}>
+                  <div key={item.sid} data-stack={item.sid} className={`stack-item${index === 0 ? " top" : ""}`}>
                     {item.card ? (
                       <CardView card={item.card} size="lg" marked={isTarget(item.sid) ? "target" : null} onHover={setHover} onMenu={cardMenu} onSelect={(card, event) => (isTarget(item.sid) ? pickTarget(item.sid) : clickCard(card, event))} />
                     ) : (

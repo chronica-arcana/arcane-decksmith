@@ -33,6 +33,7 @@ export default function GameRoomPanel({
   const [game, setGame] = useState<GameView | null>(null);
   const [error, setError] = useState("");
   const [actionNotice, setActionNotice] = useState("");
+  const [reported, setReported] = useState("");
   const noticeTimer = useRef<number | undefined>(undefined);
   const [copied, setCopied] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -64,6 +65,10 @@ export default function GameRoomPanel({
       onMessage: message => {
         if (message.type === "room") setRoom(message.room);
         if (message.type === "game") setGame(message.game);
+        if (message.type === "reported") {
+          setReported(message.card);
+          window.setTimeout(() => setReported(""), 5000);
+        }
         if (message.type === "error") {
           // Abgelehnte Aktionen (z. B. ein ungültiger Block) sofort sichtbar machen
           setActionNotice(message.message);
@@ -164,6 +169,8 @@ export default function GameRoomPanel({
         game={game}
         hostId={room.hostId}
         send={sendAction}
+        onReport={(cardId, note) => connection.current?.send({ type: "report", cardId, note })}
+        confirmation={reported && `Danke! „${reported}“ ist gemeldet.`}
         onRematch={() => connection.current?.send({ type: "rematch" })}
         onLeave={leave}
         notice={error || (status.state !== "open" ? "Verbindung unterbrochen – verbinde neu …" : actionNotice)}

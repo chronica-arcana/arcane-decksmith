@@ -250,6 +250,18 @@ export function stagedCard({ name, typeLine, oracleText }, parse) {
     const text = level => [...parts.slice(0, level).flatMap((part, i) => part.filter(line => i === level - 1 || !/^When .+? becomes level \d/.test(line))), ...(costs[level - 1] ? [costs[level - 1]] : [])].join("\n");
     return withStages(read, "class", text(1), parts.slice(1).map((_, i) => ({ min: i + 2, max: i + 2, text: text(i + 2) })));
   }
+  // Belagerungen: „As ~ enters, choose Khans or Dragons.“ – danach gilt nur die Zeile der gewählten Seite
+  const sides = lines.map(line => line.match(/^As .+? enters, choose ([A-Z]\w+) or ([A-Z]\w+)\.$/)).find(Boolean);
+  if (sides) {
+    const names = [sides[1], sides[2]];
+    const sideOf = line => names.findIndex(word => new RegExp(`^(?:• )?${word} — `).test(line));
+    const base = lines.filter(line => line !== sides[0] && sideOf(line) === -1);
+    const own = names.map((_, i) => lines.filter(line => sideOf(line) === i).map(line => line.replace(/^(?:• )?\w+ — /, "")));
+    if (own.every(list => list.length > 0)) {
+      const result = withStages(read, "side", base.join("\n"), own.map((list, i) => ({ min: i + 1, max: i + 1, text: [...base, ...list].join("\n") })));
+      return Object.assign(result, { chooseSide: names });
+    }
+  }
   if (lines.some(line => /^Level up /i.test(line)) && lines.some(line => /^LEVEL \d/.test(line))) {
     const base = [];
     const stages = [];

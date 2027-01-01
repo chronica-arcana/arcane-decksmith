@@ -217,6 +217,44 @@ await waitFor(() => game(tb).phase === "ended" || game(tb).turn.number > turnAft
 check("Die Bots spielen ohne dich zügig weiter", game(tb).phase === "ended" || game(tb).turn.number > turnAfter + 1, `Zug ${game(tb).turn.number}`);
 tb.ws.close();
 await api("POST", "/api/rooms/leave", alice);
+
+console.log("\n== Fertiges Deck für den Bot, Überspringen und Kartenmeldung");
+const missing = await api("POST", "/api/rooms", alice, { format: "commander", deckId: "A-cmd", botDeckIds: ["precon:Fehlt_TST"] });
+check("Unbekanntes fertiges Deck: verständlicher Fehler, kein Raum", missing.status === 422 && /nicht gefunden/.test(missing.body.error) && (await api("GET", "/api/rooms/mine", alice)).body.room === null, String(missing.status));
+check("Fertige Decks nur für Commander", (await api("POST", "/api/rooms", alice, { format: "standard", deckId: "A-std", botDeckIds: ["precon:Testdeck_TST"] })).status === 400);
+const pre = await api("POST", "/api/rooms", alice, { format: "commander", deckId: "A-cmd", botDeckIds: ["precon:Testdeck_TST"] });
+check("Raum mit fertigem Bot-Deck", pre.status === 201, JSON.stringify(pre.body));
+const pb = await connect(pre.body.code, alice);
+await waitFor(() => lastRoom(pb));
+check("Der Bot hat das fertige Deck", lastRoom(pb).room.players.find(p => p.bot).deck.name === "Testdeck");
+pb.ws.send(JSON.stringify({ type: "ready", ready: true }));
+await sleep(200);
+pb.ws.send(JSON.stringify({ type: "start" }));
+await waitFor(() => game(pb));
+const reported = me(pb).command[0];
+pb.ws.send(JSON.stringify({ type: "report", cardId: reported.id, note: "Testmeldung" }));
+check("Meldung wird bestätigt", Boolean(await waitFor(() => pb.messages.some(m => m.type === "reported" && m.card === reported.name))));
+pb.ws.send(JSON.stringify({ type: "report", cardId: "gibt-es-nicht" }));
+check("Unbekannte Karte lässt sich nicht melden", Boolean(await waitFor(() => errors(pb).some(m => /nicht mehr zu sehen/.test(m)))));
+const reports = (await api("GET", "/api/reports", alice)).body;
+check("Eigene Meldung mit Situation, ohne Namen", reports.entries.length === 1 && reports.entries[0].note === "Testmeldung" && /^Ich: 40 Leben/m.test(reports.entries[0].situation) && !reports.entries[0].situation.includes("Alice"));
+check("Andere Konten sehen sie nicht", (await api("GET", "/api/reports", carol)).body.entries.length === 0);
+await api("POST", "/api/reports/done", carol, { id: reports.entries[0].id });
+check("Fremde können sie nicht löschen", (await api("GET", "/api/reports", alice)).body.entries.length === 1);
+await api("POST", "/api/reports/done", alice, { id: reports.entries[0].id });
+check("Erledigt entfernt die Meldung", (await api("GET", "/api/reports", alice)).body.entries.length === 0);
+act(pb, { type: "keep" });
+await waitFor(() => game(pb)?.phase === "playing", 15000);
+await waitFor(() => game(pb).turn.active !== game(pb).you && game(pb).phase === "playing", 500);
+if (game(pb).turn.active !== game(pb).you) {
+  act(pb, { type: "skipToTurn", value: true });
+  check("Bis zu meinem Zug", Boolean(await waitFor(() => me(pb).skipToTurn === true || game(pb).turn.active === game(pb).you)));
+} else {
+  act(pb, { type: "skipToTurn", value: true });
+  check("Bis zu meinem Zug geht nicht im eigenen Zug", Boolean(await waitFor(() => errors(pb).some(m => /während andere am Zug/.test(m)))));
+}
+pb.ws.close();
+await api("POST", "/api/rooms/leave", alice);
 await mock.close();
 console.log(failures === 0 ? "\nAlles in Ordnung." : `\n${failures} Prüfung(en) fehlgeschlagen.`);
 process.exit(failures === 0 ? 0 : 1);

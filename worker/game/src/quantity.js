@@ -8,6 +8,7 @@
 
 import { broadQuantity } from "./amounts.js";
 import { broadCondition } from "./conditions.js";
+import { peakQuantity } from "./peakText.js";
 import { mechCondition, mechQuantity } from "./mechText.js";
 
 /** Plural → Singular für einfache Nomen („Vampires“ → „vampire“, „artifact creatures“ → „artifact creature“). */
@@ -104,7 +105,7 @@ export function parseQuantity(text, parseSpec) {
     if (!spec) return null;
     return done({ kind: "count", spec, who: { "you control": "you", "your opponents control": "opp", "on the battlefield": "all", "that player controls": "subject", "target player controls": "subject" }[m[2]] });
   }
-  return done(mechQuantity(t) ?? broadQuantity(t, { parseQuantity, parseSpec, singular }));
+  return done(mechQuantity(t) ?? broadQuantity(t, { parseQuantity, parseSpec, singular }) ?? peakQuantity(t, parseSpec, rest => parseQuantity(rest, parseSpec)));
 }
 
 /** „… for each <Filter>“: Menge, mit der die Zahl der Effekte multipliziert wird. */

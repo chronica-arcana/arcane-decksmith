@@ -23,6 +23,8 @@ for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID SUPABASE_URL SUPABASE_ANO
 done
 
 VARS=(--var "SUPABASE_URL:${SUPABASE_URL%/}" --var "SUPABASE_ANON_KEY:${SUPABASE_ANON_KEY}" --var "ALLOWED_ORIGINS:${ALLOWED_ORIGINS}")
+# Optional: Konten, die alle Kartenmeldungen sehen (ohne: jedes Konto sieht nur die eigenen)
+if [ -n "${OWNER_USER_IDS:-}" ]; then VARS+=(--var "OWNER_USER_IDS:${OWNER_USER_IDS}"); fi
 
 # Cloudflare-Abfrage; gibt nur ausgewählte Felder aus (nie Token, Konto-ID oder Namen anderer Worker).
 api() {

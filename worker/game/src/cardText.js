@@ -10,6 +10,7 @@ import { amendLast, describeReplace, replaceLine, replaceSentence } from "./repl
 import { controlSentence, describeControl } from "./controlText.js";
 import { cloneLine, copySentence, describeCopy, readExceptions } from "./copyText.js";
 import { foldTables, unfoldTables, mechLine, mechRewrite, mechSpellLine, mechSentence, setConditionHelpers } from "./mechText.js";
+import { bindEach, turnWatch } from "./peakText.js";
 import { backupCard, cardVersions, copyKeyword, curseCard, stagedCard } from "./keywordText.js";
 import { laterCost, laterLine, laterSentence } from "./laterText.js";
 import { searchSentence } from "./searchText.js";
@@ -25,7 +26,7 @@ import { costLine, emblemSentence } from "./costText.js";
  */
 import { damageLine, damageSentence, describeDamage } from "./damageText.js";
 import { broadLine, broadSentence, describeAlter } from "./broadText.js";
-import { parseManaLine } from "./manaText.js";
+import { manaRider, parseManaLine } from "./manaText.js";
 import { SUBTYPES } from "./subtypes.js";
 import { KEYWORDS, parseManaCost, typesOf } from "./cardFacts.js";
 import { commonEvent, commonLine, commonSentence, expandKeywords } from "./commonText.js";
@@ -66,6 +67,9 @@ export function normalizeText(oracleText, name, legendary = false) {
       text = text.replace(new RegExp(`\\b${item.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b(?=('s|\\s+(?:enters|dies|attacks|blocks|deals|gets|gains|has|can't|becomes|is|was|explores|and|or)\\b|[.,]))`, "g"), "~");
     }
   }
+  // „Zur the Enchanter“ → „Zur“, „Arcanis the Omnipotent“ → „Arcanis“, „Karlov of the Ghost Council“ → „Karlov“
+  const given = legendary && String(name ?? "").match(/^([A-Z][\p{L}'-]{2,}) (?:the|of) /u)?.[1];
+  if (given && !NAME_TITLES.has(given.toLowerCase()) && !SUBTYPES.has(given.toLowerCase())) text = text.replace(new RegExp(`\\b${given}\\b(?=\\s+(?:enters|dies|attacks|blocks|deals|gets|gains|has|can't|becomes|is|to|from|and|or|unless|on)\\b|'s|[.,:])`, "g"), "~");
   text = text.replace(/(choose a creature type\.)[ \t]+/gi, "$1\n");
   text = text.replace(/\bAs it enters\b/g, "As ~ enters").replace(/\. (?=As ~ enters)/g, ".\n");
   text = text.replace(/\bthis (creature|permanent|artifact|enchantment|land|planeswalker|spell|equipment|aura|vehicle|spacecraft|saga|planet|card|token)\b/gi, "~");
@@ -674,6 +678,14 @@ function retarget(effect, from, to) {
 }
 
 function parseSentence(raw, specs) {
+  // „For each creature destroyed this way, its controller creates …“: jeder bekommt so viele Token, wie er verloren hat
+  const watch = turnWatch(raw, COMMON_HELPERS);
+  if (watch) return watch;
+  const gone = raw.trim().match(/^for each (?:creature|permanent|artifact|nonland permanent) (?:destroyed|put into a graveyard) this way, its controller creates (an? .+)$/i);
+  if (gone) {
+    const made = parsePlainSentence(`Create ${gone[1]}`, []);
+    return made?.length === 1 && made[0].type === "token" ? [{ type: "tokensForGone", token: made[0] }] : null;
+  }
   const parsed = parsePlainSentence(raw, specs);
   if (!parsed) return parsed;
   // „that player creates …“: der betroffene Spieler bekommt die Spielsteine, nicht du
@@ -786,7 +798,11 @@ function pronounOf(events, selfEvent, text) {
   return { much, died, that: that ? "subject" : null, it: own ? "self" : that && !selfEvent ? "subject" : null };
 }
 
-export const COMMON_HELPERS = { condition: text => parseCondition(text, phrase => parseTargetSpec(phrase)), pronoun: () => pronoun, triggerEvent, lendOf, attachQuantity, parseQuantity, parseEffectText: text => parseEffectText(text), singular, parseSentence, addTarget, parseTargetSpec, groupSpec, isSubtype: word => SUBTYPES.has(word), castFilter: words => MANA_HELPERS.castFilter(words) };
+export const COMMON_HELPERS = { condition: text => parseCondition(text, phrase => parseTargetSpec(phrase)), pronoun: () => pronoun, triggerEvent, lendOf, attachQuantity, parseQuantity, parseEffectText: text => parseEffectText(text), singular, parseSentence, addTarget, parseTargetSpec, groupSpec, isSubtype: word => SUBTYPES.has(word), castFilter: words => MANA_HELPERS.castFilter(words), manaRider: text => manaRider(text, COMMON_HELPERS), emblem: text => emblemSentence(text, { parseCard: parseCardText }), isKeyword: word => KEYWORDS.includes(word),
+  understood: def => {
+    const rules = parseCardText({ name: def.name, typeLine: def.typeLine, oracleText: def.oracleText });
+    return [...rules.notes, ...rules.triggers.flatMap(item => item.unparsed), ...rules.activated.flatMap(item => item.unparsed)].length === 0 && !rules.spell?.effects?.length && !rules.spell?.unparsed?.length;
+  } };
 setConditionHelpers(COMMON_HELPERS);
 
 /** Besteht die Aufzählung nur aus Schlüsselwörtern, die das Spiel kennt? Sonst darf kein Satz als verstanden gelten. */
@@ -2295,9 +2311,9 @@ function parseAbilityCost(text) {
       cost.extra = [...(cost.extra ?? []), { kind: "removeCounter", counter: "any", n: 1 }];
     } else if ((m = part.match(/^Remove an? ([a-z0-9+/-]+) counter from ~$/i))) {
       cost.extra = [...(cost.extra ?? []), { kind: "removeCounter", counter: m[1].toLowerCase(), n: 1 }];
-    } else if ((m = part.match(/^Tap (an|one|two|three|four|five|six|seven) untapped (creature|artifact|land|permanent)s? you control$/i))) {
+    } else if ((m = part.match(/^Tap (an|one|two|three|four|five|six|seven|eight|nine|ten) untapped (creature|artifact|land|permanent)s? you control$/i))) {
       cost.extra = [...(cost.extra ?? []), { kind: "tap", what: m[2].toLowerCase(), n: COUNT_WORD[m[1].toLowerCase()] ?? 1 }];
-    } else if ((m = part.match(/^Tap (an|one|two|three|four|five|six|seven) untapped (.+?) you control$/i)) && groupSpec(m[2].toLowerCase())) {
+    } else if ((m = part.match(/^Tap (an|one|two|three|four|five|six|seven|eight|nine|ten) untapped (.+?) you control$/i)) && groupSpec(m[2].toLowerCase())) {
       const spec = groupSpec(m[2].toLowerCase());
       cost.extra = [...(cost.extra ?? []), { kind: "tap", what: "permanent", spec, n: COUNT_WORD[m[1].toLowerCase()] ?? 1 }];
     } else if ((m = part.match(/^Sacrifice (a|an|another|one|two|three) (creature|artifact|land|enchantment|permanent|nonland permanent|[A-Za-z]+)s?$/i))) {
@@ -2698,6 +2714,13 @@ function parseEffectText(text) {
   }
   // „… with mana value X or less, where X is …. Put that card onto the battlefield, then shuffle.“: ein Satz
   text = text.replace(/(search your library for an? [^.,]+)(, where x is [^.]+)\. put that card onto the battlefield, then shuffle/i, "$1, put it onto the battlefield, then shuffle$2");
+  // „Whenever a creature dies this turn, exile … . You may play it …“: Folgesätze mit „it/them/if you do“ gehören in den Auslöser
+  const late = text.search(/(?:(?<=\. )|^)(?:whenever [^."]+? this turn, |until end of turn, whenever )/i);
+  if (late !== -1 && /\. (?:if you do|you may (?:play|cast) (?:it|that|them|those)|(?:sacrifice|exile|return) (?:it|them|those|that)|it|they|that|those)\b/i.test(text.slice(late))) {
+    const watch = turnWatch(text.slice(late), COMMON_HELPERS);
+    const head = watch ? (late === 0 ? { effects: [], specs: [], unparsed: [] } : parseEffectText(text.slice(0, late).trim())) : null;
+    if (head) return { ...head, effects: [...head.effects, ...watch] };
+  }
   text = gemJoin(text);
   const specs = [];
   const effects = [];
@@ -2831,6 +2854,10 @@ function parseEffectText(text) {
       unparsed.push(sentence); // „those creatures“ ohne vorigen Satz über eine Gruppe
       continue;
     }
+    if (whole && !bindEach(effects, whole)) {
+      unparsed.push(sentence);
+      continue;
+    }
     if (whole) {
       effects.push(...whole);
       lastSentence = whole;
@@ -2846,6 +2873,8 @@ function parseEffectText(text) {
       effects.splice(effects.length - lastSentence.length, lastSentence.length);
       effects.push(...eitherOr(split[0].cond, split[0].effects, lastSentence, sentence));
       lastSentence = [];
+    } else if (split && !bindEach(effects, split)) {
+      unparsed.push(sentence);
     } else if (split) {
       effects.push(...split);
       lastSentence = split;
@@ -3108,6 +3137,7 @@ function knownEvent(word, condition) {
 }
 
 const MANA_HELPERS = {
+  parseEffectText: text => parseEffectText(text),
   quantity: text => parseQuantity(text, phrase => parseTargetSpec(phrase)),
   forEach: text => parseForEach(text, phrase => parseTargetSpec(phrase)),
   condition: text => parseCondition(text, phrase => parseTargetSpec(phrase)),
@@ -4382,9 +4412,9 @@ export function parseCardText({ name, typeLine, oracleText }) {
     if (isKeywordLine(line)) continue;
 
     // Loyalitätsfähigkeit
-    const loyalty = types.planeswalker ? line.match(/^\[?([+−-]?\d+)\]?: (.+)$/) : null; // Scryfall schreibt „+1:“, MTGJSON „[+1]:“
+    const loyalty = types.planeswalker ? line.match(/^\[?([+−-]?\d+|[−-]X)\]?: (.+)$/) : null; // Scryfall schreibt „+1:“, MTGJSON „[+1]:“
     if (loyalty) {
-      const cost = { loyalty: Number(loyalty[1].replace("−", "-")) };
+      const cost = /X/.test(loyalty[1]) ? { loyalty: 0, loyaltyX: true } : { loyalty: Number(loyalty[1].replace("−", "-")) };
       const parsed = parseEffectText(loyalty[2]);
       result.activated.push({ index: result.activated.length, text: line, cost, sorcery: true, ...parsed });
       continue;
@@ -4476,7 +4506,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
     }
     const reveal = line.match(/^as ~ enters( the battlefield)?, you may reveal an? (.+?) card from your hand\. if you don't, (?:it|~) enters( the battlefield)? tapped\.?$/i);
     if (reveal) {
-      const types = basicTypes(reveal[2]);
+      const types = basicTypes(reveal[2]) ?? (SUBTYPES.has(reveal[2].toLowerCase()) ? [reveal[2].toLowerCase()] : null);
       if (types) {
         result.reveal = { types };
         continue;

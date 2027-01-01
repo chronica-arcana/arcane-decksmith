@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GameCard, GamePlayer, GameView } from "../../gameClient";
 import Battlefield from "./Battlefield";
@@ -40,6 +40,47 @@ const setup = (game: GameView, props: Partial<Parameters<typeof Battlefield>[0]>
   return { send, onLeave, ...utils };
 };
 const handArea = () => screen.getByLabelText("Deine Hand");
+
+describe("Fremde Züge, Ziele und Meldungen", () => {
+  const theirs = (extra: Partial<GameView> = {}): Partial<GameView> => ({ turn: { number: 4, active: "they", phase: "main1", first: "me", landsPlayed: 0 }, priority: "they", ...extra });
+
+  it("bietet in fremden Zügen „Bis zu meinem Zug“ an und lässt sich anhalten", () => {
+    const { send, unmount } = setup(view(theirs(), { skipToTurn: false }));
+    fireEvent.click(screen.getByRole("button", { name: "Bis zu meinem Zug" }));
+    expect(send).toHaveBeenCalledWith({ type: "skipToTurn", value: true });
+    unmount();
+    const running = setup(view(theirs(), { skipToTurn: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Anhalten" }));
+    expect(running.send).toHaveBeenCalledWith({ type: "skipToTurn", value: false });
+  });
+
+  it("zeigt den Knopf weder im eigenen Zug noch mit älterem Spielserver", () => {
+    const { unmount } = setup(view({}, { skipToTurn: false }));
+    expect(screen.queryByRole("button", { name: "Bis zu meinem Zug" })).toBeNull();
+    unmount();
+    setup(view(theirs()));
+    expect(screen.queryByRole("button", { name: "Bis zu meinem Zug" })).toBeNull();
+  });
+
+  it("zeichnet einen Pfeil vom Stapel zur anvisierten Karte und zum Spieler", async () => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ left: 10, top: 10, width: 50, height: 70, right: 60, bottom: 80, x: 10, y: 10, toJSON: () => ({}) });
+    const bolt = card("s1", "Blitz", { owner: "they" });
+    const { container } = setup(view(theirs({ priority: "me", stack: [{ sid: "st1", controller: "they", kind: "spell", text: "", card: bolt, targets: ["b1", "me", "unbekannt"] }] }), { battlefield: [creature("b1", "Bär")] }));
+    await waitFor(() => expect(container.ownerDocument.querySelectorAll(".target-arrows > path.theirs")).toHaveLength(2));
+    vi.restoreAllMocks();
+  });
+
+  it("meldet eine falsch gespielte Karte mit Hinweis", () => {
+    const onReport = vi.fn();
+    setup(view({}, { battlefield: [creature("b1", "Bär")] }), { onReport });
+    fireEvent.contextMenu(within(screen.getByLabelText("Platz von Ich")).getByText("Bär", { selector: "*" }));
+    fireEvent.click(screen.getByText("Karte spielt falsch …"));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Falsche Stärke " } });
+    fireEvent.click(screen.getByRole("button", { name: "Melden" }));
+    expect(onReport).toHaveBeenCalledWith("b1", "Falsche Stärke");
+    expect(screen.queryByRole("dialog", { name: "Karte melden" })).toBeNull();
+  });
+});
 
 describe("Spielraum", () => {
   it("nennt ausgephaste Karten beim jeweiligen Spieler", () => {

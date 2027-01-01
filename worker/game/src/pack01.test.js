@@ -63,7 +63,7 @@ describe("Mana: vollständige Fähigkeiten", () => {
     kit.put("u0", "Rotling");
     expect(kit.act("u0", { type: "tapMana", id: tender }).ok || kit.act("u0", { type: "tapMana", id: tender, color: "R" }).ok).toBe(true);
     expect([kit.me.pool.R, kit.me.pool.G]).toEqual([1, 1]);
-    expect(gapsOf({ name: "Pfad", type: "Land", text: "{T}: Add {G}. When that mana is spent to cast a creature spell, scry 1." }).length).toBe(1);
+    expect(gapsOf({ name: "Pfad", type: "Land", text: "{T}: Add {G}. When that mana is spent to cast a creature spell, it gains banding." }).length).toBe(1);
   });
 
   it("Urborg: jedes Land gibt auch schwarzes Mana und zählt als Sumpf (Cabal Coffers)", () => {
