@@ -527,7 +527,7 @@ export function createGameApi(options: {
     checkDeck: (deckId: string, format: RoomFormat) => call<DeckCheck>("POST", "/api/decks/check", { deckId, format }),
     getMyRoom: async () => (await call<{ room: RoomInfo | null }>("GET", "/api/rooms/mine")).room,
     getRoomInfo: async (code: string) => (await call<{ room: RoomInfo }>("GET", `/api/rooms/${encodeURIComponent(code)}`)).room,
-    createRoom: (input: { format: RoomFormat; deckId: string; maxPlayers?: number; botDeckId?: string }) =>
+    createRoom: (input: { format: RoomFormat; deckId: string; maxPlayers?: number; botDeckId?: string; botDeckIds?: string[] }) =>
       call<{ code: string; expiresAt: number }>("POST", "/api/rooms", input),
     joinRoom: (input: { code: string; deckId: string }) => call<{ code: string }>("POST", "/api/rooms/join", input),
     leaveRoom: () => call<{ ok: true }>("POST", "/api/rooms/leave", {}),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyAction, createGame } from "./gameLogic.js";
-import { isBotId, nextBotAction, waitingPlayer } from "./bot.js";
+import { botDelay, isBotId, nextBotAction, rankOpponents, waitingPlayer } from "./bot.js";
 
 const seeded = (seed = 1) => () => {
   seed = (seed * 16807) % 2147483647;
@@ -110,6 +110,32 @@ describe("Bot", () => {
       expect(errors, `Seed ${seed}`).toEqual([]);
     }
   }, 30000);
+
+  it("spielt zu viert in beiden Formaten ohne Fehler", () => {
+    for (let seed = 1; seed <= 4; seed += 1) {
+      for (const format of ["standard", "commander"]) expect(simulate(format, 4, seed, 6000).errors, `${format}, Seed ${seed}`).toEqual([]);
+    }
+  }, 30000);
+
+  it("mehrere Bots gehen nicht alle auf denselben Spieler los", () => {
+    const { game } = setup("commander", 4, 2);
+    expect(game.seats.map(id => rankOpponents(game, id)[0])).toEqual([1, 2, 3, 0].map(i => game.seats[i]));
+    game.players[game.seats[2]].life = 5;
+    expect(rankOpponents(game, game.seats[0])[0]).toBe(game.seats[2]);
+    game.players[game.seats[2]].eliminated = "Leben";
+    expect(rankOpponents(game, game.seats[0])).not.toContain(game.seats[2]);
+  });
+
+  it("Pausen: geteilt beim Passen, kurz ohne Menschen", () => {
+    const { game } = setup("commander", 4, 2);
+    expect(botDelay(game, { type: "cast" })).toBeLessThan(500);
+    const [first] = game.seats;
+    game.players.mensch = game.players[first];
+    game.seats[0] = "mensch";
+    expect([botDelay(game, { type: "pass" }), botDelay(game, { type: "cast" })]).toEqual([400, 2600]);
+    game.players[game.seats[1]].eliminated = game.players[game.seats[2]].eliminated = "Leben";
+    expect(botDelay(game, { type: "pass" })).toBe(1200);
+  });
 
   it("legt ein Land und wirkt Zauber, wenn er am Zug ist", () => {
     const { game, random } = setup("standard", 2, 3);

@@ -92,7 +92,7 @@ export default function GamePage({ uid }: { uid: string }) {
 
 type Mode = "bot" | "create" | "join";
 const MODES: Array<[Mode, string, string]> = [
-  ["bot", "Gegen Bot", "Allein üben"],
+  ["bot", "Gegen Bots", "Allein gegen 1 bis 3"],
   ["create", "Raum erstellen", "Freunde einladen"],
   ["join", "Raum beitreten", "Mit Einladungscode"]
 ];
@@ -126,18 +126,21 @@ function Lobby({
   const [format, setFormat] = useState<RoomFormat>("commander");
   const [maxPlayers, setMaxPlayers] = useState(4);
   const [deck, setDeck] = useState<DeckPickerResult>(NO_DECK);
-  const [botDeck, setBotDeck] = useState<DeckPickerResult>(NO_DECK);
+  const [botCount, setBotCount] = useState(1);
+  const [botDecks, setBotDecks] = useState<DeckPickerResult[]>([NO_DECK, NO_DECK, NO_DECK]);
   const [codeInput, setCodeInput] = useState("");
   const [info, setInfo] = useState<RoomInfo | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   const withBot = mode === "bot";
+  const chosenBots = botDecks.slice(0, botCount);
+  const botsReady = !withBot || chosenBots.every(item => item.ok && item.deckId);
   const choose = (next: Mode) => {
     if (next === mode) return;
     setMode(next);
     setDeck(NO_DECK);
-    setBotDeck(NO_DECK);
+    setBotDecks([NO_DECK, NO_DECK, NO_DECK]);
     setInfo(null);
     setError("");
   };
@@ -161,12 +164,14 @@ function Lobby({
 
   const create = () => {
     const { deckId } = deck;
-    if (!deckId || !deck.ok || (withBot && (!botDeck.deckId || !botDeck.ok))) return;
+    if (!deckId || !deck.ok || !botsReady) return;
+    const botDeckIds = chosenBots.flatMap(item => item.deckId ?? []);
     void enter(() => api.createRoom({
       format,
       deckId,
       ...(format === "commander" && !withBot ? { maxPlayers } : {}),
-      ...(withBot && botDeck.deckId ? { botDeckId: botDeck.deckId } : {})
+      // `botDeckId` für einen Spielserver, der noch keine mehreren Bots kennt
+      ...(withBot ? { botDeckId: botDeckIds[0], botDeckIds } : {})
     }));
   };
 
@@ -258,7 +263,15 @@ function Lobby({
               <Choice label="Spieler" options={[[2, "2"], [3, "3"], [4, "4"]]} value={maxPlayers} onChange={setMaxPlayers} />
             )}
             <DeckPicker key={mode} label="Dein Deck" decks={decks} format={format} api={api} onChange={setDeck} />
-            {withBot && <DeckPicker label="Deck des Bots" decks={decks} format={format} api={api} onChange={setBotDeck} />}
+            {withBot && (
+              <Choice label="Anzahl der Bots" options={[[1, "1"], [2, "2"], [3, "3"]]} value={botCount} onChange={setBotCount} />
+            )}
+            {withBot && [0, 1, 2].map(index => (
+              // Auch verborgene Auswahlen bleiben erhalten, wenn man die Anzahl ändert
+              <div key={index} hidden={index >= botCount}>
+                <DeckPicker label={botCount === 1 && index === 0 ? "Deck des Bots" : `Deck von Bot ${index + 1}`} decks={decks} format={format} api={api} onChange={result => setBotDecks(current => current.map((item, i) => (i === index ? result : item)))} />
+              </div>
+            ))}
           </>
         )}
 
@@ -267,7 +280,7 @@ function Lobby({
         {mode === "join" ? (
           joinable && <button type="button" className="primary game-main-action" disabled={!deck.ok || busy} onClick={join}>Beitreten</button>
         ) : (
-          <button type="button" className="primary game-main-action" disabled={!deck.ok || (withBot && !botDeck.ok) || busy} onClick={create}>
+          <button type="button" className="primary game-main-action" disabled={!deck.ok || !botsReady || busy} onClick={create}>
             {withBot ? "Weiter zum Spielraum" : "Raum erstellen"}
           </button>
         )}

@@ -3,6 +3,7 @@ import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@t
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GameCard, GamePlayer, GameView } from "../../gameClient";
 import Battlefield from "./Battlefield";
+import { ONE_FIELD } from "./shownOpponent";
 
 afterEach(cleanup);
 
@@ -852,5 +853,92 @@ describe("Bedienung mit dem Finger", () => {
     expect(send).not.toHaveBeenCalled();
     tap(screen.getByRole("menuitem", { name: "Bibliothek durchsuchen" }));
     expect(send).toHaveBeenLastCalledWith({ type: "look", count: "all" });
+  });
+});
+
+describe("Mehrere Gegner", () => {
+  // `matchMedia` gibt es in jsdom nicht: ohne Ersatz gilt der PC
+  const mobile = () => vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === ONE_FIELD, addEventListener: () => undefined, removeEventListener: () => undefined }));
+  afterEach(() => vi.unstubAllGlobals());
+  const four = (active: string, extra: Partial<GameView> = {}, turn = 3, mine: Partial<GamePlayer> = {}): GameView => ({
+    ...view({ turn: { number: turn, active, phase: "main1", first: "me", landsPlayed: 0 }, ...extra }, mine),
+    players: [player("me", "Ich", { battlefield: [creature("m1", "Bär")], ...mine }), ...[1, 2, 3].map(n => player(`b${n}`, `Bot ${n}`, { life: 40 - n, battlefield: [creature(`c${n}`, `Ork ${n}`, `b${n}`)] }))]
+  });
+  const show = (game: GameView) => <Battlefield game={game} hostId="me" send={vi.fn()} onRematch={vi.fn()} onLeave={vi.fn()} />;
+  const places = () => screen.getAllByLabelText(/^Platz von/).map(node => node.getAttribute("aria-label"));
+  const tabOf = (name: string) => within(screen.getByRole("group", { name: "Gegner anzeigen" })).getByRole("button", { name: new RegExp(`^${name},`) });
+
+  it("am PC liegen alle Felder gleichzeitig auf dem Tisch, ohne Leiste", () => {
+    render(show(four("b2")));
+    expect(places()).toEqual(["Platz von Bot 1", "Platz von Bot 2", "Platz von Bot 3", "Platz von Ich"]);
+    for (const n of [1, 2, 3]) expect(screen.getByRole("button", { name: new RegExp(`Ork ${n}`) })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Gegner anzeigen" })).toBeNull();
+  });
+
+  it("mobil: zeigt immer dein Feld und das des Gegners am Zug; in deinem Zug bleibt der letzte stehen", () => {
+    mobile();
+    const { rerender } = render(show(four("b1")));
+    expect(places()).toEqual(["Platz von Bot 1", "Platz von Ich"]);
+    rerender(show(four("b2", {}, 4)));
+    expect(places()).toEqual(["Platz von Bot 2", "Platz von Ich"]);
+    expect(screen.getByRole("button", { name: /Ork 2/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Bär/ })).toBeTruthy();
+    expect(tabOf("Bot 2").getAttribute("aria-label")).toBe("Bot 2, 38 Leben, am Zug");
+    rerender(show(four("me", {}, 6)));
+    expect(places()).toEqual(["Platz von Bot 3", "Platz von Ich"]);
+  });
+
+  it("von Hand umschalten gilt bis zum nächsten Zug", () => {
+    mobile();
+    const { rerender } = render(show(four("b1")));
+    fireEvent.click(tabOf("Bot 3"));
+    expect(places()[0]).toBe("Platz von Bot 3");
+    expect(tabOf("Bot 3").getAttribute("aria-pressed")).toBe("true");
+    rerender(show(four("b1", { priority: "b1" })));
+    expect(places()[0]).toBe("Platz von Bot 3");
+    rerender(show(four("b2", {}, 4)));
+    expect(places()[0]).toBe("Platz von Bot 2");
+  });
+
+  it("wechselt zu dem Gegner, bei dem Ziele liegen, und lässt dessen Eintrag leuchten", () => {
+    mobile();
+    const send = vi.fn();
+    const bolt = card("z1", "Blitz", { play: { kind: "spell", ok: true, targets: [{ kind: "creature", options: ["c1", "c2"] }] } });
+    render(<Battlefield game={four("me", {}, 3, { hand: [bolt] })} hostId="me" send={send} onRematch={vi.fn()} onLeave={vi.fn()} />);
+    expect(places()[0]).toBe("Platz von Bot 3");
+    fireEvent.click(within(handArea()).getByRole("button", { name: "Blitz" }));
+    expect(places()[0]).toBe("Platz von Bot 1");
+    expect(["Bot 1", "Bot 2", "Bot 3"].map(name => tabOf(name).classList.contains("targetable"))).toEqual([true, true, false]);
+    fireEvent.click(tabOf("Bot 2"));
+    fireEvent.click(screen.getByRole("button", { name: /Ork 2/ }));
+    expect(send).toHaveBeenCalledWith({ type: "cast", id: "z1", targets: ["c2"] });
+  });
+
+  it("greift den gezeigten Gegner an; das Angriffsziel und das Feld bleiben gleich", () => {
+    mobile();
+    const send = vi.fn();
+    const game = four("me", { turn: { number: 3, active: "me", phase: "attackers", first: "me", landsPlayed: 0 } });
+    render(<Battlefield game={game} hostId="me" send={send} onRematch={vi.fn()} onLeave={vi.fn()} />);
+    const select = () => screen.getByLabelText<HTMLSelectElement>("Angriffsziel");
+    expect(select().value).toBe("b3");
+    fireEvent.change(select(), { target: { value: "b1" } });
+    expect(places()[0]).toBe("Platz von Bot 1");
+    fireEvent.click(tabOf("Bot 2"));
+    expect(select().value).toBe("b2");
+    fireEvent.click(screen.getByRole("button", { name: /Bär/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Angriff bestätigen" }));
+    expect(send).toHaveBeenCalledWith({ type: "declareAttackers", attackers: [{ id: "m1", target: "b2" }] });
+  });
+
+  it("überspringt Ausgeschiedene; bei einem Gegner gibt es keine Leiste", () => {
+    mobile();
+    const game = four("me");
+    game.players[3].eliminated = "Leben";
+    render(show(game));
+    expect(places()[0]).toBe("Platz von Bot 2");
+    expect(tabOf("Bot 3").getAttribute("aria-label")).toBe("Bot 3, ausgeschieden");
+    cleanup();
+    setup(view());
+    expect(screen.queryByRole("group", { name: "Gegner anzeigen" })).toBeNull();
   });
 });

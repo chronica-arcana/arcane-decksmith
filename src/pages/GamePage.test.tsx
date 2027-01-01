@@ -51,7 +51,7 @@ describe("Spielen: Auswahl", () => {
     await screen.findByLabelText("Dein Deck");
     pick("Dein Deck", "e");
     await enabled("Raum erstellen");
-    tab(/Gegen Bot/);
+    tab(/Gegen Bots/);
     expect(screen.queryByRole("group", { name: "Spieler" })).toBeNull();
     const go = screen.getByRole<HTMLButtonElement>("button", { name: "Weiter zum Spielraum" });
     pick("Deck des Bots", "z");
@@ -60,7 +60,23 @@ describe("Spielen: Auswahl", () => {
     pick("Dein Deck", "e");
     await enabled("Weiter zum Spielraum");
     fireEvent.click(go);
-    await waitFor(() => expect(api.createRoom).toHaveBeenCalledWith({ format: "commander", deckId: "e", botDeckId: "z" }));
+    await waitFor(() => expect(api.createRoom).toHaveBeenCalledWith({ format: "commander", deckId: "e", botDeckId: "z", botDeckIds: ["z"] }));
+  });
+  it("stellt bis zu drei Bots auf, jeden mit eigenem Deck", async () => {
+    render(<GamePage uid="u" />);
+    await screen.findByLabelText("Dein Deck");
+    tab(/Gegen Bots/);
+    click("3");
+    pick("Dein Deck", "e");
+    pick("Deck von Bot 1", "z");
+    pick("Deck von Bot 2", "e");
+    await waitFor(() => expect(screen.getAllByText(/Spielbereit/)).toHaveLength(3));
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Weiter zum Spielraum" }).disabled).toBe(true);
+    pick("Deck von Bot 3", "z");
+    await enabled("Weiter zum Spielraum");
+    click("2"); // weniger Bots: das dritte Deck zählt nicht mehr
+    click("Weiter zum Spielraum");
+    await waitFor(() => expect(api.createRoom).toHaveBeenCalledWith({ format: "commander", deckId: "e", botDeckId: "z", botDeckIds: ["z", "e"] }));
   });
   it("tritt einem Raum bei; volle Räume bieten kein Beitreten an", async () => {
     api.getRoomInfo.mockResolvedValueOnce({ code: "XYZ999", format: "standard", hostName: "Ana", status: "open", playerCount: 2, maxPlayers: 2 });

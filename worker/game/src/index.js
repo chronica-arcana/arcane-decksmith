@@ -17,7 +17,7 @@ import { DurableObject } from "cloudflare:workers";
 import { AuthError, authenticate, verifySupabaseJwt } from "../../supabase-auth.js";
 import { validateDeckForRoom } from "./deckValidation.js";
 import { fetchScryfallFacts } from "./cardFacts.js";
-import { botToAct, isBotId, nextBotAction } from "./bot.js";
+import { botDelay, botToAct, nextBotAction, isBotId } from "./bot.js";
 import { GAME_VERSION, abortGame, applyAction, createGame, gameView, joinGame, playerLeft, splitGame } from "./gameLogic.js";
 import {
   RateLimiter,
@@ -27,6 +27,7 @@ import {
   parseClientMessage
 } from "./protocol.js";
 import {
+  MAX_BOTS,
   ROOM_VERSION,
   addPlayer,
   createRoom,
@@ -46,9 +47,6 @@ const AUTH_TIMEOUT_MS = 10_000;
 const MAX_BODY_BYTES = 2048;
 /** Verbindungen pro Raum inklusive noch nicht angemeldeter. */
 const MAX_SOCKETS = 8;
-/** Pause vor einer Bot-Aktion: Passen geht schneller, alles andere (Land, Zauber, Angriff, Block) bekommt Zeit zum Nachvollziehen. */
-const BOT_PASS_DELAY_MS = 1200;
-const BOT_ACTION_DELAY_MS = 2600;
 
 const randomUnit = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
 
@@ -135,13 +133,13 @@ export class GameRoom extends DurableObject {
 
   // --- Aufrufe vom Worker (RPC) --------------------------------------------------------------
 
-  async init({ code, hostId, hostName, format, maxPlayers, deck, botDeck }) {
+  async init({ code, hostId, hostName, format, maxPlayers, deck, botDecks }) {
     if (this.room && !isExpired(this.room, Date.now())) return { ok: false, error: "exists" };
     if (this.room) await this.closeRoom("Der Raum ist abgelaufen.");
     // ROOM_TTL_SECONDS ist nur für Tests gedacht (Standard: 24 Stunden).
     const ttlSeconds = Number(this.env.ROOM_TTL_SECONDS);
     const ttlMs = ttlSeconds > 0 ? ttlSeconds * 1000 : undefined;
-    this.room = createRoom({ code, hostId, hostName, format, maxPlayers, deck, botDeck, now: Date.now(), ttlMs });
+    this.room = createRoom({ code, hostId, hostName, format, maxPlayers, deck, botDecks, now: Date.now(), ttlMs });
     await this.persist();
     await this.scheduleAlarm();
     return { ok: true, expiresAt: this.room.expiresAt };
@@ -334,7 +332,7 @@ export class GameRoom extends DurableObject {
     const botId = this.botWaiting();
     if (botId) {
       const action = nextBotAction(this.game, botId);
-      times.push(Date.now() + (action?.type === "pass" ? BOT_PASS_DELAY_MS : BOT_ACTION_DELAY_MS));
+      times.push(Date.now() + botDelay(this.game, action));
     }
     for (const socket of this.ctx.getWebSockets()) {
       if (socket.readyState !== 1) continue;
@@ -656,13 +654,16 @@ async function createRoomApi(env, auth, body) {
   const result = await checkDeck(env, auth, deckId, format);
   if (!result.ok) throw invalidDeck(result);
 
-  // Bot-Gegner: nur mit einem eigenen, gültigen Deck des Gastgebers (gleiche Prüfung wie für Spieler).
-  let botDeck;
-  if (body.botDeckId !== undefined && body.botDeckId !== null) {
-    const botResult = await checkDeck(env, auth, body.botDeckId, format);
+  // Bot-Gegner: nur mit eigenen, gültigen Decks des Gastgebers (gleiche Prüfung wie für Spieler). `botDeckId`: ältere Oberfläche mit einem Bot.
+  const botDeckIds = body.botDeckIds ?? (body.botDeckId === undefined || body.botDeckId === null ? [] : [body.botDeckId]);
+  if (!Array.isArray(botDeckIds) || botDeckIds.length > MAX_BOTS) throw new ApiError(400, `Es sind höchstens ${MAX_BOTS} Bots möglich.`);
+  const checked = new Map();
+  for (const id of new Set(botDeckIds)) {
+    const botResult = await checkDeck(env, auth, id, format);
     if (!botResult.ok) throw invalidDeck(botResult);
-    botDeck = botResult.snapshot;
+    checked.set(id, botResult.snapshot);
   }
+  const botDecks = botDeckIds.map(id => checked.get(id));
 
   const name = displayName(await fetchProfileName(env, auth.token, auth.userId), auth.claims);
   const lobby = lobbyOf(env);
@@ -679,7 +680,7 @@ async function createRoomApi(env, auth, body) {
       format,
       maxPlayers: Number.isInteger(body.maxPlayers) ? body.maxPlayers : undefined,
       deck: result.snapshot,
-      botDeck
+      botDecks
     });
     if (init.ok) return { status: 201, data: { code, expiresAt: init.expiresAt } };
     await lobby.release(auth.userId, code); // Code schon vergeben → nächster Versuch

@@ -14,9 +14,9 @@
   background-size: cover; background-position: center; color: var(--ink); isolation: isolate;
 }
 .room::before { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(ellipse at 50% 50%, #1e3a2c55, transparent 65%), linear-gradient(#070a0dd0, #0a0d1099 45%, #070a0de0); }
-.room[data-opps="2"] { --cw0: clamp(58px, 10vh, 122px); }
-.room[data-opps="3"] { --cw0: clamp(52px, 8.25vh, 102px); }
-@media (max-width: 900px) { .room, .room[data-opps] { --cw0: clamp(55px, 15vw, 80px); } }
+.room[data-opps="2"] { --cw0: clamp(66px, 11.4vh, 140px); }
+.room[data-opps="3"] { --cw0: clamp(62px, 10.8vh, 132px); }
+@media (max-width: 900px) { .room { --cw0: clamp(55px, 15vw, 80px); } }
 
 .room button, .room select, .room input { min-height: 0; font-size: 0.85rem; }
 .room button { padding: 4px 11px; }
@@ -30,6 +30,18 @@
 /* Schmale Kopfleiste: nur Raum verlassen, Chat, Verlauf, Menü */
 .room-top { display: flex; gap: 10px; align-items: center; padding: 4px 10px; background: #070a0dcc; border-bottom: 1px solid #c9a24b55; flex: none; }
 .room-title { font-family: var(--font-fantasy); letter-spacing: 0.08em; color: var(--gold-bright); }
+/* Mobil bei mehreren Gegnern: Das Feld zeigt einen, die Leiste nennt alle */
+.opp-tabs { display: flex; gap: 6px; min-width: 0; }
+.room .opp-tab { display: flex; gap: 8px; align-items: center; min-width: 0; padding: 3px 12px; border: 1px solid #ffffff2a; border-radius: 999px; background: #1a2026e6; color: var(--ink-dim); }
+.room .opp-tab[aria-pressed="true"] { border-color: var(--gold-bright); color: var(--ink); background: #2b2a1ce6; }
+.opp-tab-name { overflow: hidden; max-width: 130px; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.opp-tab-life { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.opp-tab.active .opp-tab-name::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--gold-bright); box-shadow: 0 0 8px 1px #e6c872cc; vertical-align: 1px; }
+.room .opp-tab.targetable { border-color: #ff8a5c; animation: pulse 1s ease-in-out infinite; }
+.opp-tab.out { opacity: 0.5; }
+.room:has(.opp-tabs) .zone-opp .zone-field, .room:has(.opp-tabs) .zone-opp .zone-dock > * { animation: opp-in 0.3s ease-out; }
+@keyframes opp-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .room:has(.opp-tabs) .zone-opp .zone-field, .room:has(.opp-tabs) .zone-opp .zone-dock > *, .room .opp-tab.targetable { animation: none; } }
 .room-tools { margin-left: auto; display: flex; gap: 6px; }
 .menu-btn { font-size: 1.1rem; padding: 0 12px; }
 .room-notice { position: absolute; left: 50%; top: 52px; transform: translateX(-50%); z-index: 30; padding: 6px 14px; border-radius: 10px; background: #8a2a2af0; color: #fff; }
@@ -37,10 +49,10 @@
 /* Eine einzige Matte: Gegner oben, Mitte, du unten, Phasen ganz unten */
 .mat { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 4px 10px 4px; gap: 0; overflow: hidden; }
 /* Die Zeile muss die ganze Höhe füllen: Sonst hat das Gegnerfeld Höhe 0, die Karten passen sich nicht an und ragen in dein Feld */
-.mat-opps { flex: 1 1 0; min-height: 0; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 6px; }
+.mat-opps { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(0, 1fr); }
 .mat-start { align-items: center; justify-content: center; overflow: auto; }
-@media (max-width: 900px) { .mat-opps { grid-template-columns: minmax(0, 1fr) !important; } .mat { overflow-y: auto; }
-  /* schmal: Gegner stehen untereinander in natürlicher Höhe, die Matte scrollt */
+@media (max-width: 900px) { .mat { overflow-y: auto; }
+  /* schmal: der Gegner steht in natürlicher Höhe, die Matte scrollt */
   .mat-opps { flex: none; grid-auto-rows: auto; } .zone-opp .zone-field { flex: none; } }
 
 .zone { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 4px 6px; border-radius: 12px; }
@@ -70,8 +82,14 @@
 .zone-opp .zone-dock { align-items: start; }
 .dock-right { display: flex; gap: 8px; align-items: flex-end; justify-content: flex-end; }
 .zone-opp .dock-right { align-items: flex-start; }
-.mat-opps.multi .zone-dock { grid-template-columns: minmax(0, 1fr); gap: 2px; }
-.mat-opps.multi .dock-right { justify-content: flex-start; flex-wrap: wrap; gap: 4px; }
+/* PC mit mehreren Gegnern: Felder nebeneinander. HUD und Ablagen teilen sich eine Zeile, damit die Karten groß bleiben;
+   verdeckte Handkarten zählt schon das HUD, nur gezeigte bleiben sichtbar */
+.mat-opps.multi { gap: 10px; }
+.mat-opps.multi .zone-dock { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; }
+.mat-opps.multi .dock-center { order: 1; }
+.mat-opps.multi .fan-slot:has(.back-only) { display: none; }
+.mat-opps.multi .dock-center:not(:has(.gc:not(.back-only))) { display: none; }
+.mat-opps.multi .dock-right { --cw: clamp(40px, 6.4vh, 72px); gap: 4px; }
 .mat-opps.multi .pile-label, .mat-opps.multi .command-title, .mat-opps.multi .command-tax { display: none; }
 .mat-opps.multi .hud { min-width: 0; }
 @media (max-width: 900px) { .zone-dock { grid-template-columns: minmax(0, 1fr); } .dock-right { justify-content: flex-start; flex-wrap: wrap; } }
@@ -397,16 +415,24 @@
    Phasen ganz oben, Hand am unteren Rand angeschnitten. Nichts scrollt, nichts überlappt.
    ===================================================================== */
 @media (orientation: landscape) and (max-height: 500px) {
-  .room, .room[data-opps] {
+  .room {
     --cw0: clamp(46px, 18.5dvh, 76px); --sb: max(6px, env(safe-area-inset-bottom, 0px)); --top: 34px; --rail: 138px; --hand: calc(clamp(50px, 17dvh, 78px) + env(safe-area-inset-bottom, 0px) / 2);
     box-sizing: border-box; padding: 0 max(6px, env(safe-area-inset-right, 0px)) 0 max(6px, env(safe-area-inset-left, 0px));
   }
-  .room[data-opps="2"], .room[data-opps="3"] { --cw0: clamp(44px, 17dvh, 70px); }
 
   /* Kopfzeile und Phasen teilen sich eine Zeile */
   .room-top { position: absolute; z-index: 45; top: 0; left: max(6px, env(safe-area-inset-left, 0px)); right: max(6px, env(safe-area-inset-right, 0px)); height: var(--top); padding: 0; background: none; border: 0; pointer-events: none; }
   .room-top button { min-height: 30px; min-width: 38px; pointer-events: auto; }
   .room-title, .leave-text { display: none; }
+  /* Gegnerleiste rechts neben den Knöpfen; die Phasen zeigen dafür nur den Namen der laufenden */
+  .opp-tabs { margin-left: auto; gap: 4px; }
+  .room .opp-tab { flex-direction: column; justify-content: center; gap: 0; width: 58px; padding: 0 4px; border-radius: 8px; font-size: 0.64rem; line-height: 1.15; }
+  .opp-tab-name { max-width: 100%; }
+  .opp-tab.active .opp-tab-name::before { width: 6px; height: 6px; margin-right: 3px; box-shadow: none; }
+  .opp-tabs + .room-tools { margin-left: 0; }
+  .room:has(.opp-tabs) .phase-strip { padding-right: 350px; }
+  .room:has(.opp-tabs) .phase:not(.on) .phase-label { display: none; }
+  .room:has(.opp-tabs) .phase.next::after { content: none; }
   .room-notice { top: 38px; }
   .phase-strip { grid-area: top; box-sizing: border-box; height: var(--top); flex-wrap: nowrap; gap: 14px; margin: 0; padding: 0 172px 0 48px; border: 0; border-bottom: 1px solid #c9a24b44; white-space: nowrap; overflow: hidden; }
   .phase-list { flex-wrap: nowrap; gap: 12px; }
@@ -426,7 +452,7 @@
     grid-template-areas: "top top top" ". ofield ." ". mid ." ". mfield ." ". hand .";
   }
   .mat:not(.mat-start) > .zone-me, .zone-me > .zone-dock,
-  .mat-opps:not(.multi), .mat-opps:not(.multi) > .zone-opp, .mat-opps:not(.multi) .zone-dock { display: contents; }
+  .mat-opps, .mat-opps > .zone-opp, .mat-opps .zone-dock { display: contents; }
   .zone.active::after { display: none; }
   .zone-field { gap: 4px; padding: 0; margin: 3px 0; }
   .gc-stats { font-size: 0.66rem; padding: 0 3px; border-radius: 4px; }
@@ -449,7 +475,7 @@
   .hand-fan.opp { min-height: 0; height: auto; justify-content: flex-start; padding: 0; }
   /* Verdeckte Gegnerkarten zählt schon das HUD, nur gezeigte bleiben sichtbar */
   .hand-fan.opp .fan-slot:has(.back-only) { display: none; }
-  .mat-opps:not(.multi) .dock-center { grid-area: ofield; align-self: start; justify-self: start; z-index: 2; --cw: 40px; }
+  .mat-opps .dock-center { grid-area: ofield; align-self: start; justify-self: start; z-index: 2; --cw: 40px; }
 
   /* Ablagen als kleiner Block 2 × 2 */
   .dock-right { --cw: clamp(34px, 12.6dvh, 58px); display: grid; grid-template-columns: auto auto; gap: 4px; justify-content: end; }
@@ -502,20 +528,6 @@
   .mid-content .stack-item .gc.lg { width: var(--cw); }
   .stack-cards, .combat-lanes { flex-wrap: nowrap; gap: 8px; }
 
-  /* Mehrere Gegner nebeneinander über Feld und linker Spalte */
-  .mat:has(.multi) { grid-template-areas: "top top top" "ofield ofield ofield" ". mid ." ". mfield ." ". hand ."; grid-template-rows: var(--top) minmax(0, 1.25fr) auto minmax(0, 1fr) var(--hand); }
-  .mat-opps.multi { grid-area: ofield; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)) !important; grid-auto-flow: column; }
-  .mat-opps.multi > .zone { padding: 2px 4px; gap: 2px; }
-  .mat-opps.multi .zone-dock { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 4px; }
-  .mat-opps.multi .dock-left { padding: 0; }
-  .mat-opps.multi .hud-line { flex-wrap: nowrap; }
-  .mat-opps.multi .hud-line:has(> .chip) { flex-wrap: wrap; }
-  .mat-opps.multi .pile:has(> .pile-empty) { display: none; }
-  .mat-opps.multi .dock-right { --cw: 30px; display: flex; flex-wrap: nowrap; gap: 2px; padding: 0; }
-  .mat-opps.multi .hud-avatar { width: 32px; height: 32px; }
-  .mat:has(.multi) .zone-me .dock-left, .mat:has(.multi) .zone-me .dock-right, .mat:has(.multi) .bar-dock, .mat:has(.multi) .mana-counter { grid-row: 3 / -1; }
-  .mat:has(.multi) .bar-dock { align-self: start; margin: 0; }
-  .mat:has(.multi) .bar-dock > .action-bar { max-height: 38dvh; }
 
   /* Starthand: alle sieben Karten und die Knöpfe ohne Scrollen */
   .mat-start { padding: var(--top) 0 max(4px, env(safe-area-inset-bottom, 0px)); justify-content: flex-start; }
