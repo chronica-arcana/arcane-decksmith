@@ -31,7 +31,7 @@ import { mechAmount, mechHolds, forageWith, mechanicStep, partnerOf, pickEvidenc
 import { buildDef } from "./cardFacts.js";
 import { describeEffect, parseCardText } from "./cardText.js";
 import { fanOnly } from "./fanEffects.js";
-import { cantLose, gainBarred, handMax, keptMana, peakFits } from "./peakEffects.js";
+import { lentCascades, cantLose, gainBarred, handMax, keptMana, peakFits } from "./peakEffects.js";
 import { swapWho } from "./laterText.js";
 import { emptyPool, describeCost, colorsSpent, couldSpend, planPayment, poolTotal, sideWeight } from "./manaPayment.js";
 
@@ -861,6 +861,7 @@ function resetCardState(card) {
   for (const key of ["face", "doors", "protector", "fallen", "prepared", "mustBlock"]) delete card[key];
   delete card.warped;
   delete card.playFrom;
+  delete card.endFor;
   delete card.playAny;
   delete card.plotted;
   delete card.playCost;
@@ -1656,8 +1657,41 @@ function fireDiscards(game, ids, by = null) {
   }
 }
 
+/** Lebenspunkte um einen Betrag ändern, samt Auslösern („life total becomes …“ zählt als Gewinn oder Verlust). */
+function shiftLife(game, id, by, name) {
+  const delta = lifeGainAmount(game, id, by);
+  if (delta === 0) return;
+  game.players[id].life += delta;
+  if (delta > 0) {
+    noteLifeGain(game, id, delta);
+    game.lastLifeGain = delta;
+    fireGlobal(game, "youGainLife", id);
+  }
+  pushFx(game, { type: delta >= 0 ? "heal" : "damage", player: id, amount: Math.abs(delta) });
+  addLog(game, `${game.players[id].name}: Leben ${delta > 0 ? "+" : ""}${delta} (jetzt ${game.players[id].life}, ${name}).`);
+}
+
+/** „End the turn“: Stapel ins Exil, Kampf vorbei, gleich zum Aufräumen (ohne Auslöser des Endsegments). */
+function endTurnNow(game, cardId) {
+  delete game.endTurnNow;
+  for (const id of [...game.stack.filter(item => item.kind === "spell" && !item.copy).map(item => item.cardId), cardId].filter(Boolean)) {
+    const owner = game.players[game.cards[id]?.origOwner ?? game.cards[id]?.owner];
+    if (!owner || onBattlefield(game, id)) continue;
+    if (owner.graveyard.includes(id)) owner.graveyard.splice(owner.graveyard.indexOf(id), 1);
+    if (!owner.exile.includes(id)) owner.exile.push(id);
+  }
+  game.stack = [];
+  game.triggerQueue = [];
+  game.combat = null;
+  game.turn.phase = "end";
+  game.turn.ended = true;
+  addLog(game, "Der Zug wird beendet.");
+}
+
+const LAST_WORDS = ["decayed", "flying", "trample", "haste", "menace", "deathtouch", "lifelink", "vigilance", "undying", "persist"];
 /** Zuletzt bekannte Stärke und Widerstandskraft („When ~ dies, … equal to its power“). */
 function noteStats(game, card) {
+  card.lastKws = defOf(game, card).types.creature ? LAST_WORDS.filter(word => hasKeyword(game, card, word)) : [];
   if (defOf(game, card).types.creature) card.lastStats = { power: powerOf(game, card), toughness: toughnessOf(game, card), ...(game.combat?.attackers?.some(entry => entry.id === card.id) ? { attacking: true } : {}) };
   else delete card.lastStats;
 }
@@ -1697,7 +1731,7 @@ function toGraveyard(game, card, from = "battlefield") {
     }
     fireTriggers(game, card, "dies");
     fireTriggers(game, card, "leaves");
-    emit(game, "w:leaves", { card, player: card.owner, zone: "graveyard" });
+    emit(game, "w:leaves", { card, player: card.owner, counters: { ...card.counters }, zone: "graveyard" });
     if (defOf(game, card).types.creature) game.creatureDeaths = { turn: game.turn.number, n: (game.creatureDeaths?.turn === game.turn.number ? game.creatureDeaths.n : 0) + 1 };
     if (defOf(game, card).types.creature) fireGlobal(game, "creatureDies", card);
     if (game.phase === "playing") {
@@ -2174,7 +2208,7 @@ function applyPay(game, userId, picks, name, selfId) {
 const freeCastOk = (game, userId, card, zone) => Boolean(card.freeCast && !(card.freeCast.back && card.face !== "b") && card.freeCast.by === userId && (card.freeCast.from === undefined ? card.freeCast.turn === game.turn.number : game.turn.number >= card.freeCast.from) && ["graveyard", "exile", "hand"].includes(zone));
 const impulseOk = (game, userId, card, zone) => zone === "exile" && ((card.onAdventure === userId && !card.face) || card.preparedBy) ? true : zone === "exile" && card.playBy === userId && (card.playUntil ?? -1) >= game.turn.number && (card.playFrom ?? 0) <= game.turn.number;
 /** „You may play lands from your graveyard.“ */
-const landsFromGraveyard = (game, userId) => game.players[userId].battlefield.some(id => defOf(game, game.cards[id]).rules?.landsFromGraveyard);
+const landsFromGraveyard = (game, userId) => game.players[userId].gyOpenTurn === game.turn.number || game.players[userId].battlefield.some(id => defOf(game, game.cards[id]).rules?.landsFromGraveyard);
 /** „Your opponents can't cast spells during your turn.“ */
 const castLocked = (game, userId) =>
   game.turn.active !== userId &&
@@ -2544,6 +2578,7 @@ function finishTurn(game) {
     }
   }
   game.turn.number += 1;
+  delete game.turn.ended;
   game.turn.extra = bonus;
   startTurn(game, next);
 }
@@ -2777,7 +2812,7 @@ function advanceStep(game, now, random) {
       if (game.stack.length === 0 && !game.choice && !someoneCanRespond) advanceStep(game, now, random);
       return;
     case "end": {
-      for (const id of game.delayedReturns ?? []) {
+      for (const id of game.turn.ended ? [] : game.delayedReturns ?? []) {
         const card = game.cards[id];
         const owner = card ? game.players[card.origOwner ?? card.owner] : null;
         if (!card || !owner?.exile.includes(id)) continue;
@@ -2786,9 +2821,10 @@ function advanceStep(game, now, random) {
         enterBattlefield(game, card);
         addLog(game, `${nameOf(game, id)} kehrt zu Beginn des Endsegments aufs Schlachtfeld zurück.`);
       }
-      game.delayedReturns = [];
-      for (const userId of game.seats) {
+      if (!game.turn.ended) game.delayedReturns = [];
+      for (const userId of game.turn.ended ? [] : game.seats) {
         for (const id of [...game.players[userId].battlefield]) {
+          if (game.cards[id]?.endFor && game.cards[id].endFor !== game.turn.active) continue; // „your next end step“
           if (game.cards[id]?.sacEnd) {
             game.cards[id].sacEnd = false;
             addLog(game, `${nameOf(game, id)} wird zu Beginn des Endsegments geopfert.`);
@@ -3147,8 +3183,16 @@ function settleLoop(game, random, now) {
     const waiting = order.filter(userId => !game.passed.includes(userId));
     if (waiting.length === 0) {
       if (game.stack.length > 0) {
+        const resolved = game.stack.at(-1).cardId;
         resolveTop(game);
         checkStateBased(game, now);
+        if (game.endTurnNow) {
+          endTurnNow(game, resolved);
+          if (game.phase !== "playing") return;
+          advanceStep(game, now, random);
+          if (game.phase !== "playing" || game.pendingDiscard || game.choice) return;
+          continue;
+        }
         flushTriggers(game);
         game.passed = [];
         game.priority = game.turn.active;
@@ -3566,6 +3610,7 @@ function cardFilterOk(def, filter) {
 function spellCounterable(game, item) {
   const def = defOf(game, game.cards[item.cardId]);
   const caster = game.players[item.controller];
+  if (caster.sureTurn?.turn === game.turn.number && (!caster.sureTurn.types || caster.sureTurn.types.some(type => def.types[type]))) return false;
   if (item.sure || sureNow(game, item, def, MECH) || def.rules?.uncounterable || caster.noCounterTurn === game.turn.number) return false;
   return !caster.battlefield.some(id => {
     const filter = defOf(game, game.cards[id]).rules?.spellsUncounterable;
@@ -4366,7 +4411,7 @@ function leaveTo(game, card, zone) {
     noteTurn(game, card.owner, "left", ...(defOf(game, card).types.land ? [] : ["left:nonland"]), ...(defOf(game, card).types.creature ? ["left:creature"] : []));
     if (game.phase === "playing") {
       fireTriggers(game, card, "leaves"); // „When ~ leaves the battlefield“
-      emit(game, "w:leaves", { card, player: card.owner, zone });
+      emit(game, "w:leaves", { card, player: card.owner, counters: { ...card.counters }, zone });
       fireGlobal(game, "permanentLeaves", card);
     }
   }
@@ -4548,7 +4593,7 @@ function emit(game, event, info = {}, extra = []) {
       if (!onceAllowed(game, source, trigger)) continue;
       const other = info.toCard && (trigger.sub?.self || trigger.sub?.host) ? info.toCard : info.card;
       const subjectCard = trigger.event === "w:damage" && trigger.toSub ? (info.toCard?.id === id ? info.card : info.toCard) : other;
-      game.triggerQueue.push({ controller: source.owner, source: id, sourceName: def.name, trigger, subject: info.to ?? info.player, ...(info.sid ? { abilitySid: info.sid } : {}), subjectCard: subjectCard?.id === id ? undefined : subjectCard?.id, damage: info.amount, step, ...(trigger.to ? { subjectCounters: { ...info.card?.counters } } : {}) });
+      game.triggerQueue.push({ controller: source.owner, source: id, sourceName: def.name, trigger, subject: info.to ?? info.player, ...(info.sid ? { abilitySid: info.sid } : {}), ...(event === "w:leaves" && info.counters ? { subjectCounters: info.counters } : {}), subjectCard: subjectCard?.id === id ? undefined : subjectCard?.id, damage: info.amount, step, ...(trigger.to ? { subjectCounters: { ...info.card?.counters } } : {}) });
     }
   }
 }
@@ -5173,6 +5218,8 @@ const FACT_TOOLS = {
 };
 /** Werkzeuge für mechanics.js. */
 const MECH = {
+  fireDiscards: (...args) => fireDiscards(...args),
+  shiftLife: (...args) => shiftLife(...args),
   alive: (...args) => alive(...args),
   lendCard: (...args) => lendCard(...args),
   cardFilterOk: (def, filter) => cardFilterOk(def, filter), runSequence: (...args) => runSequence(...args),
@@ -6126,10 +6173,10 @@ function runEffect(game, rawEffect, ctx, rest) {
       return false;
     case "countersLast": {
       const last = lastCards(ctx);
-      for (const id of last.length > 0 ? last : effect.fallbackT !== undefined ? [ctx.targets[effect.fallbackT]].filter(Boolean) : []) {
+      for (const id of last.length > 0 ? last : effect.fallbackT !== undefined ? [ctx.targets[effect.fallbackT]].filter(Boolean) : effect.orSelf && ctx.source ? [ctx.source] : []) {
         const card = game.cards[id];
         if (!card || !onBattlefield(game, id)) continue;
-        const placed = counterAmount(game, card, effect.kind, effect.n);
+        const placed = counterAmount(game, card, effect.kind, effect.n === "X" ? Math.max(0, effect.xValue ?? ctx.x ?? 0) : effect.n);
         card.counters[effect.kind] = Math.min(MAX_COUNTERS, (card.counters[effect.kind] ?? 0) + placed);
         fireCountersPut(game, card, effect.kind, placed);
       }
@@ -6139,7 +6186,7 @@ function runEffect(game, rawEffect, ctx, rest) {
       const ids = effect.t !== undefined ? [ctx.targets[effect.t]] : lastCards(ctx);
       for (const id of ids) {
         const card = game.cards[id];
-        if (card && onBattlefield(game, id)) card.tempTriggers = [...(card.tempTriggers ?? []), ...effect.triggers];
+        if (card && onBattlefield(game, id)) card.tempTriggers = [...(card.tempTriggers ?? []), ...effect.triggers.map(trigger => (/^when(?:ever)? that /i.test(trigger.text ?? "") ? { ...trigger, forPlayer: ctx.controller } : trigger))]; // „When that creature dies this turn, you …“
       }
       return false;
     }
@@ -6752,6 +6799,7 @@ function runEffect(game, rawEffect, ctx, rest) {
         controller.library.splice(controller.library.indexOf(id), 1);
         controller.battlefield.push(id);
         enterBattlefield(game, game.cards[id]);
+        if (effect.tapped && game.cards[id]) game.cards[id].tapped = true;
         ctx.revDone = true;
         addLog(game, `${nameOf(game, id)} kommt aufs Schlachtfeld (${name}).`);
       }
@@ -7013,7 +7061,7 @@ function runEffect(game, rawEffect, ctx, rest) {
         options,
         min: 0,
         max: count,
-        step: { type: "search", to: effect.to, tapped: effect.tapped, sameType: effect.sameType, ...(effect.differentNames ? { differentNames: true } : {}), ...(effect.plus ? { counters: effect.plus } : {}), untapIf: rest.find(item => item.type === "searchUntapIf")?.n },
+        step: { type: "search", to: effect.to, tapped: effect.tapped, sameType: effect.sameType, ...(effect.sum ? { sum: effect.sum } : {}), ...(effect.differentNames ? { differentNames: true } : {}), ...(effect.plus ? { counters: effect.plus } : {}), untapIf: rest.find(item => item.type === "searchUntapIf")?.n },
         queue: rest,
         ctx
       });
@@ -7372,7 +7420,7 @@ function runEffect(game, rawEffect, ctx, rest) {
       return false;
     case "doubleStats": {
       const cards = effect.all ? controller.battlefield.map(id => game.cards[id]) : [effect.self ? sourceCard : targetCard];
-      const plan = cards.filter(card => card && onBattlefield(game, card.id) && defOf(game, card).types.creature).map(card => [card, powerOf(game, card), toughnessOf(game, card)]);
+      const plan = cards.filter(card => card && onBattlefield(game, card.id) && defOf(game, card).types.creature && (!effect.subtype || hasSubtype(defOf(game, card), effect.subtype))).map(card => [card, powerOf(game, card), toughnessOf(game, card)]);
       for (const [card, power, toughness] of plan) {
         card.tp = (card.tp ?? 0) + power;
         if (effect.both) card.tt = (card.tt ?? 0) + toughness;
@@ -8076,6 +8124,8 @@ function runEffect(game, rawEffect, ctx, rest) {
       for (const id of effect.t !== undefined ? [ctx.targets[effect.t]] : effect.many && ctx.lastGroup?.length ? ctx.lastGroup : lastCards(ctx)) {
         const card = game.cards[id];
         if (!card || !onBattlefield(game, id)) continue;
+        if (effect.mine) card.endFor = ctx.controller;
+        else delete card.endFor;
         if (effect.what === "sacrifice") card.sacEnd = true;
         else if (effect.what === "bottom") card.bottomEnd = true;
         else card.exileEnd = true;
@@ -8738,6 +8788,7 @@ function chooseAction(game, userId, action, random, now) {
     const typeOf = id => (String(defOf(game, game.cards[id]).typeLine).match(/\b(Plains|Island|Swamp|Mountain|Forest|Wastes)\b/) ?? [])[1];
     if (typeOf(ids[0]) !== typeOf(ids[1])) return fail("Die beiden Länder müssen einen gemeinsamen Landtyp teilen.");
   }
+  if (choice.step?.type === "search" && choice.step.sum && ids.reduce((sum, id) => sum + (defOf(game, game.cards[id]).manaValue ?? 0), 0) > choice.step.sum) return fail(`Zusammen höchstens Manawert ${choice.step.sum}.`);
   if (choice.step?.differentNames && new Set(ids.map(id => defOf(game, game.cards[id]).name)).size !== ids.length) return fail("Die Karten müssen verschiedene Namen haben.");
   if (choice.step?.type === "discardUnlessArtifact") {
     const artifact = ids.length === 1 && defOf(game, game.cards[ids[0]]).types.artifact;
@@ -9450,6 +9501,7 @@ function gyCastOk(game, userId, card, zone) {
   if (zone !== "graveyard") return false;
   const rule = defOf(game, card).rules?.gyCast;
   if (rule && (!rule.cond || evalCondition(game, { controller: userId, source: card.id, targets: [] }, rule.cond))) return true;
+  if (game.players[userId].gyOpenTurn === game.turn.number && game.players[userId].graveyard.includes(card.id) && !defOf(game, card).types.land) return true; // Yawgmoth's Will
   if (card.gyPermit && card.gyPermit.by === userId && card.gyPermit.turn === game.turn.number) return true; // „you may cast target … card from your graveyard“
   return Boolean(gyOncePermission(game, userId, card));
 }
@@ -10500,6 +10552,7 @@ function castCard(game, userId, action, altRule) {
   game.stack.at(-1).colors = colorsSpent(plan.spent ?? []);
   game.stack.at(-1).spentMana = plan.spent ?? [];
   if (alt.convoke.length > 0) game.stack.at(-1).convoked = [...alt.convoke];
+  delete found.card.inGrave;
   if (found.zone === "graveyard") found.card.castFromGy = userId;
   else delete found.card.castFromGy;
   if (freeInfo?.hasteSacrifice) game.stack.at(-1).hasteSacrifice = true;
@@ -10512,9 +10565,10 @@ function castCard(game, userId, action, altRule) {
   game.passed = [];
   addLog(game, `${player.name} wirkt ${def.name}${paid}.`);
   noteTargets(game, userId, game.stack.at(-1).targets, true);
-  for (let i = def.rules?.cascade ?? 0; i > 0; i -= 1) {
+  for (let i = (def.rules?.cascade ?? 0) + lentCascades(game, userId, def, found.zone, MECH); i > 0; i -= 1) {
     game.triggerQueue.push({ controller: userId, source: found.card.id, sourceName: def.name, trigger: { event: "cast", text: "Cascade", effects: [{ type: "discover", n: (def.manaValue ?? 0) + x * (def.manaCost?.match(/\{X\}/g)?.length ?? 0) - 1, cascade: true }], specs: [], unparsed: [], summary: "Cascade: eine billigere Karte ohne Manakosten wirken." } });
   }
+  if (found.zone === "exile") player.exileCastTurn = game.turn.number;
   if (def.types.creature) fireGlobal(game, "castCreature", found.card);
   else {
     fireGlobal(game, "castNoncreature", found.card);

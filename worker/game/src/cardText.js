@@ -4483,7 +4483,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
     }
     const reveal = line.match(/^as ~ enters( the battlefield)?, you may reveal an? (.+?) card from your hand\. if you don't, (?:it|~) enters( the battlefield)? tapped\.?$/i);
     if (reveal) {
-      const types = basicTypes(reveal[2]);
+      const types = basicTypes(reveal[2]) ?? (SUBTYPES.has(reveal[2].toLowerCase()) ? [reveal[2].toLowerCase()] : null);
       if (types) {
         result.reveal = { types };
         continue;

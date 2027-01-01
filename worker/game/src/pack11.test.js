@@ -578,3 +578,146 @@ describe("Karten verteilen", () => {
     expect([mine, theirs].map((ids, k) => ids.filter(id => kit.game.players[`u${k}`].battlefield.includes(id)).length)).toEqual([1, 1]);
   });
 });
+
+describe("Erfahrung, X-Spielsteine, Leben", () => {
+  it("Zaxara: Hydra mit X Marken; Anthroplasm: Marken auf sich selbst", () => {
+    const kit = setup([creature("Zax", 2, 3, "Whenever you cast a spell with {X} in its mana cost, create a 0/0 green Hydra creature token, then put X +1/+1 counters on it."), spell("Gain", "You gain X life.", "{X}{G}"), creature("Plasm", 0, 1, "{X}: Remove all +1/+1 counters from ~ and put X +1/+1 counters on it.")]);
+    kit.put("u0", "Zax");
+    cast(kit, "Gain", { x: 3 });
+    expect(size(kit, kit.me.battlefield.find(id => kit.card(id).token))).toEqual([3, 3]);
+    const plasm = kit.put("u0", "Plasm");
+    expect(activate(kit, "u0", plasm, { x: 2 })).toMatchObject({ ok: true });
+    expect(kit.power(plasm)).toBe(2);
+  });
+
+  it("Spielstein X/1 und Erfahrungsmarken", () => {
+    const kit = setup([spell("Forge", "You get two experience counters. Create an X/1 red Phyrexian Horror creature token with trample, where X is the number of experience counters you have.")]);
+    cast(kit, "Forge");
+    expect(kit.me.experience).toBe(2);
+    expect(size(kit, kit.me.battlefield.find(id => kit.card(id).token))).toEqual([2, 1]);
+  });
+
+  it("„When that creature dies this turn, you get …“ geht an den Richtigen", () => {
+    const kit = setup([creature("Kels", 2, 2, "{1}: ~ deals 1 damage to target creature you don't control. When that creature dies this turn, you get an experience counter."), creature("Small", 1, 1)]);
+    const kels = kit.put("u0", "Kels");
+    activate(kit, "u0", kels, { targets: [kit.put("u1", "Small")] });
+    expect([kit.me.experience ?? 0, kit.game.players.u1.experience ?? 0]).toEqual([1, 0]);
+  });
+
+  it("Lebenspunkte setzen und verdoppeln", () => {
+    const kit = setup([spell("Ten", "Target player's life total becomes 10."), spell("Beacon", "Double target player's life total."), spell("Half", "Your life total becomes half your starting life total, rounded up.")]);
+    cast(kit, "Ten", { targets: ["u1"] });
+    expect(kit.game.players.u1.life).toBe(10);
+    cast(kit, "Beacon", { targets: ["u0"] });
+    expect(kit.me.life).toBe(40);
+    cast(kit, "Half");
+    expect(kit.me.life).toBe(Math.ceil(kit.game.startLife / 2));
+  });
+});
+
+describe("Zug beenden", () => {
+  it("nichts weiter passiert, der Gegner ist dran", () => {
+    const kit = setup([spell("Stop", "End the turn.", "{G}", "Instant"), permanent("Bell", "At the beginning of your end step, you gain 5 life.")]);
+    kit.put("u0", "Bell");
+    const stop = cast(kit, "Stop");
+    expect(kit.me.exile).toContain(stop);
+    expect(kit.game.turn.active).toBe("u1");
+    expect(kit.me.life).toBe(20);
+  });
+});
+
+describe("Sterben, Marken, Schlüsselwörter", () => {
+  it("nur Kreaturen mit Marke lösen aus", () => {
+    const kit = setup([creature("Grak", 3, 3, "Whenever another creature you control dies, if it had a +1/+1 counter on it, you gain 1 life."), spell("Kill", "Destroy target creature."), BEAR]);
+    kit.put("u0", "Grak");
+    const [plain, marked] = [kit.put("u0", "Bear"), kit.put("u0", "Bear")];
+    kit.card(marked).counters["+1/+1"] = 1;
+    cast(kit, "Kill", { targets: [plain] });
+    expect(kit.me.life).toBe(20);
+    cast(kit, "Kill", { targets: [marked] });
+    expect(kit.me.life).toBe(21);
+  });
+
+  it("auch beim Verlassen des Schlachtfelds", () => {
+    const kit = setup([permanent("Talent", "Whenever a creature you control leaves the battlefield, if it had a counter on it, you gain 2 life."), spell("Path", "Exile target creature."), BEAR]);
+    kit.put("u0", "Talent");
+    const [plain, marked] = [kit.put("u0", "Bear"), kit.put("u0", "Bear")];
+    kit.card(marked).counters["+1/+1"] = 1;
+    cast(kit, "Path", { targets: [plain] });
+    expect(kit.me.life).toBe(20);
+    cast(kit, "Path", { targets: [marked] });
+    expect(kit.me.life).toBe(22);
+  });
+
+  it("Wilhelt: verwesende Zombies erzeugen keine neuen", () => {
+    const kit = setup([creature("Wil", 3, 3, "Whenever another Zombie you control dies, if it didn't have decayed, create a 2/2 black Zombie creature token with decayed."), creature("Zed", 2, 2, "", { type: "Creature — Zombie" }), spell("Kill", "Destroy target creature.")]);
+    kit.put("u0", "Wil");
+    cast(kit, "Kill", { targets: [kit.put("u0", "Zed")] });
+    const token = kit.me.battlefield.find(id => kit.card(id).token);
+    expect(token).toBeTruthy();
+    cast(kit, "Kill", { targets: [token] });
+    expect(kit.me.battlefield.some(id => kit.card(id).token)).toBe(false);
+  });
+});
+
+describe("Suchen, Friedhof, Kaskade", () => {
+  it("Gesamtmanawert begrenzt die Suche", () => {
+    const kit = setup([spell("Hulk", "Search your library for any number of creature cards with total mana value 6 or less, put them onto the battlefield, then shuffle."), creature("Big", 4, 4, "", { mv: 4 })]);
+    const id = kit.put("u0", "Hulk", "hand");
+    expect(() => kit.cast(id, {}, [choice => choice.options.slice(0, 2)])).toThrow(/höchstens Manawert 6/);
+    const result = kit.act("u0", { type: "choose", ids: kit.game.choice.options.slice(0, 1) });
+    expect(result.ok).toBe(true);
+    expect(count(kit, "u0", "Big")).toBe(1);
+  });
+
+  it("Bribery: Kreatur aus fremder Bibliothek unter eigene Kontrolle", () => {
+    const kit = setup([spell("Bribe", "Search target opponent's library for a creature card and put that card onto the battlefield under your control. Then that player shuffles."), GIANT]);
+    cast(kit, "Bribe", { targets: ["u1"] }, [byName(kit, "Giant")]);
+    expect(count(kit, "u0", "Giant")).toBe(1);
+  });
+
+  it("Yawgmoth's Will: Länder und Zauber aus dem Friedhof, danach Exil", () => {
+    const kit = setup([spell("Will", "Until end of turn, you may play lands and cast spells from your graveyard.\nIf a card would be put into your graveyard from anywhere this turn, exile that card instead."), spell("Gain", "You gain 2 life."), BEAR]);
+    const [gain, land] = [kit.put("u0", "Gain", "graveyard"), kit.put("u0", "Forest", "graveyard")];
+    expect(seen(kit, "u0", gain).play?.ok ?? false).toBe(false);
+    cast(kit, "Will");
+    kit.cast(gain);
+    expect(kit.me.life).toBe(22);
+    expect(kit.me.exile).toContain(gain);
+    expect(kit.act("u0", { type: "playLand", id: land })).toMatchObject({ ok: true });
+  });
+
+  it("nur der erste große Zauber im Zug hat Cascade", () => {
+    const kit = setup([permanent("Nexus", "The first spell you cast each turn has cascade."), creature("Big", 4, 4, "", { cost: "{3}{G}", mv: 4 }), creature("Tiny", 1, 1, "", { cost: "{G}", mv: 1 })]);
+    kit.put("u0", "Nexus");
+    top(kit, "u0", "Tiny");
+    const tiny = kit.me.library.at(-1);
+    cast(kit, "Big", {}, [() => ["yes"]]);
+    kit.cast(tiny); // liegt kostenlos bereit
+    expect(count(kit, "u0", "Tiny")).toBe(1);
+    const next = top(kit, "u0", "Tiny");
+    cast(kit, "Big");
+    expect(kit.me.library).toContain(next);
+  });
+
+  it("zufällig abwerfen trifft den Spieler mit der Karte", () => {
+    const kit = setup([spell("Stupor", "Target opponent discards a card at random."), BEAR]);
+    kit.put("u1", "Bear", "hand");
+    const held = kit.game.players.u1.hand.length;
+    cast(kit, "Stupor", { targets: ["u1"] });
+    expect(kit.game.players.u1.hand.length).toBe(held - 1);
+    expect(kit.game.players.u1.graveyard.length).toBe(1);
+  });
+
+  it("Zerstören nur bei kleinem Manawert, Treefolk zeigen, Länder werden Inseln", () => {
+    const kit = setup([spell("Push", "Destroy target creature if it has mana value 2 or less."), BEAR, creature("Big", 4, 4, "", { mv: 4 }), permanent("Flood", "All lands are Islands in addition to their other types.")]);
+    const [bear, big] = [kit.put("u1", "Bear"), kit.put("u1", "Big")];
+    cast(kit, "Push", { targets: [big] });
+    cast(kit, "Push", { targets: [bear] });
+    expect([bear, big].map(id => kit.game.players.u1.battlefield.includes(id))).toEqual([false, true]);
+    cast(kit, "Flood");
+    const land = kit.me.battlefield.find(id => kit.def(id).types.land);
+    expect(kit.def(land).typeLine).toMatch(/Island/);
+    expect(parse("As ~ enters, you may reveal a Treefolk card from your hand. If you don't, ~ enters tapped.", "Land").reveal).toEqual({ types: ["treefolk"] });
+  });
+});

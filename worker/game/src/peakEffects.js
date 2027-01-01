@@ -6,6 +6,8 @@ export function peakOnly(game, only, card, def, k) {
 
 /** Zusätzliche Bedingungen einer Zielangabe (`spec.peak`). */
 export function peakFits(game, card, def, want, k) {
+  if (want.gear && !Object.values(game.cards).some(other => other.attachedTo === card.id && k.onBattlefield(game, other.id) && /\b(?:Aura|Equipment)\b/.test(k.defOf(game, other).typeLine ?? ""))) return false;
+  if (want.tapper && !(def.mana?.length || def.rules?.manaAbilities?.length || def.rules?.activated?.some(ability => ability.cost?.tap))) return false;
   if (want.colored && k.colorsOfDef(def).length === 0) return false;
   if (want.historic === false && (def.types.legendary || def.types.artifact || /\bSaga\b/.test(def.typeLine ?? ""))) return false;
   return true;
@@ -45,6 +47,11 @@ export function runPeak(game, effect, ctx, rest, k) {
     case "poison": {
       const n = effect.n === "X" ? Math.max(0, effect.xValue ?? ctx.x ?? 0) : effect.n;
       for (const id of k.playersOf(game, effect.who, ctx)) {
+        if (effect.kind) {
+          game.players[id][effect.kind] = (game.players[id][effect.kind] ?? 0) + n;
+          k.addLog(game, `${game.players[id].name} erhält ${n}× Erfahrung (jetzt ${game.players[id][effect.kind]}, ${name}).`);
+          continue;
+        }
         game.players[id].poison += n;
         k.addLog(game, `${game.players[id].name} erhält ${n} Giftmarke${n === 1 ? "" : "n"} (jetzt ${game.players[id].poison}, ${name}).`);
       }
@@ -95,6 +102,33 @@ export function runPeak(game, effect, ctx, rest, k) {
       const hint = limit !== undefined ? ` mit Manawert zusammen höchstens ${limit}` : effect.distinct ? " mit verschiedenen Namen" : "";
       return ask(fits, 0, Math.min(effect.max ?? 99, fits.length), `Welche Karten kommen zurück${hint}?`, { what: "pileBack", effect: { to: effect.to, tapped: effect.tapped, distinct: effect.distinct, limit } });
     }
+    case "discardRandom": {
+      if (player.hand.length === 0) return false;
+      const id = k.shuffle([...player.hand])?.[0] ?? player.hand[Math.floor(Math.random() * player.hand.length)];
+      player.hand.splice(player.hand.indexOf(id), 1);
+      player.graveyard.push(id);
+      k.addLog(game, `${player.name} wirft zufällig ${k.nameOf(game, id)} ab (${name}).`);
+      k.fireDiscards(game, [id], ctx.controller);
+      return false;
+    }
+    case "lifeSet":
+      for (const id of k.playersOf(game, effect.who, ctx)) {
+        const target = game.players[id];
+        const start = game.startLife ?? 40;
+        const goal = effect.how === "double" ? target.life * 2 : effect.how === "half" ? Math.ceil(start / 2) : effect.how === "start" ? start : effect.how;
+        if (goal !== target.life) k.shiftLife(game, id, goal - target.life, name);
+      }
+      return false;
+    case "gyOpen":
+      player.gyOpenTurn = game.turn.number;
+      k.addLog(game, `${player.name} darf in diesem Zug Karten aus dem eigenen Friedhof spielen (${name}).`);
+      return false;
+    case "sureTurn":
+      player.sureTurn = { turn: game.turn.number, types: effect.types ?? null };
+      return false;
+    case "endTurn":
+      game.endTurnNow = true;
+      return false;
     case "peakPlay": {
       const thisTurn = effect.until === "eot" || (effect.until === "endstep" && game.turn.active === ctx.controller && game.turn.phase !== "end");
       const until = effect.until === "forever" ? 1e9 : game.turn.number + (thisTurn ? 0 : roundsToOwn(game, ctx.controller, k));
@@ -130,7 +164,7 @@ export function runPeak(game, effect, ctx, rest, k) {
       ctx.lastExiled = [];
       ctx.stealFrom = id;
       if (options.length === 0) return false;
-      return ask(options, effect.filter && Object.keys(effect.filter).length ? 0 : 1, 1, `Welche Karte von ${holder.name} geht verdeckt ins Exil?`, { what: "peakSteal", from: id, pool: effect.n < 999 ? pool : null, mix: effect.who.k === "you" });
+      return ask(options, effect.filter && Object.keys(effect.filter).length ? 0 : 1, 1, `Welche Karte von ${holder.name} geht verdeckt ins Exil?`, { what: "peakSteal", to: effect.to, from: id, pool: effect.n < 999 ? pool : null, mix: effect.who.k === "you" });
     }
     case "shuffleTheirs": {
       const id = ctx.stealFrom ?? ctx.targets?.find(target => game.players[target]);
@@ -302,6 +336,15 @@ export function peakStep(game, step, ids, userId, ctx, k) {
       return true;
     case "peakSteal": {
       const holder = game.players[step.from];
+      if (step.to === "battlefield") {
+        for (const id of ids) {
+          holder.library.splice(holder.library.indexOf(id), 1);
+          k.enterFor(game, game.cards[id], ctx.controller);
+          k.addLog(game, `${k.nameOf(game, id)} kommt aus der Bibliothek von ${holder.name} unter die Kontrolle von ${game.players[ctx.controller].name}.`);
+        }
+        k.shuffle(holder.library);
+        return true;
+      }
       for (const id of ids) {
         holder.library.splice(holder.library.indexOf(id), 1);
         holder.exile.push(id);
@@ -374,12 +417,34 @@ export function peakAmount(game, ctx, q, k) {
   }
 }
 
+/** Zusätzliche Kaskaden durch „… spells you cast have cascade“. */
+export function lentCascades(game, userId, def, zone, k) {
+  if (!k.gameUses(game, "castCascade", rules => rules.castCascade)) return 0;
+  const before = game.players[userId].castDefs?.turn === game.turn.number ? game.players[userId].castDefs.ids : [];
+  const fits = (rule, other, from) => !(rule.types && !rule.types.some(type => other.types[type])) && !(rule.min && (other.manaValue ?? 0) < rule.min) && !(rule.zone && from !== rule.zone);
+  return game.players[userId].battlefield.flatMap(id => k.defOf(game, game.cards[id]).rules?.castCascade ?? []).filter(rule => fits(rule, def, zone)
+    && !(rule.first && (rule.zone ? game.players[userId].exileCastTurn === game.turn.number : before.some(id => game.cards[id] && fits(rule, k.defOf(game, game.cards[id]), null))))).length;
+}
+
 export function peakHolds(game, ctx, cond, k) {
   const me = game.players[ctx.controller];
   const source = game.cards[ctx.source] ?? null;
   const it = game.cards[ctx.targets?.[0]] ?? game.cards[ctx.subjectCard] ?? source;
   switch (cond.what) {
     case "life": return me.life >= cond.n;
+    case "oppMonarch": return Boolean(game.monarch) && game.monarch !== ctx.controller;
+    case "targetMv": {
+      const card = game.cards[ctx.targets?.[cond.t]];
+      return Boolean(card) && (k.defOf(game, card).manaValue ?? 0) <= cond.n;
+    }
+    case "hadCounter": {
+      const had = ctx.subjectCounters ?? {};
+      return cond.counter ? (had[cond.counter] ?? 0) > 0 : Object.values(had).some(n => n > 0);
+    }
+    case "hadNoKeyword": {
+      const card = game.cards[ctx.subjectCard];
+      return Boolean(card) && !(k.defOf(game, card).keywords ?? []).includes(cond.word) && !(card.lastKws ?? []).includes(cond.word);
+    }
     case "notToken": return Boolean(it) && !it.token;
     case "fewerCounters": return Boolean(source) && k.onBattlefield(game, source.id) && (source.counters[cond.counter] ?? 0) < cond.n;
     case "drawnMore": return me.drawTurn === game.turn.number && (me.drawsThisTurn ?? 0) > cond.n;
