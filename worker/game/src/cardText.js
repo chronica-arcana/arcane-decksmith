@@ -10,6 +10,7 @@ import { amendLast, describeReplace, replaceLine, replaceSentence } from "./repl
 import { controlSentence, describeControl } from "./controlText.js";
 import { cloneLine, copySentence, describeCopy, readExceptions } from "./copyText.js";
 import { foldTables, unfoldTables, mechLine, mechRewrite, mechSpellLine, mechSentence, setConditionHelpers } from "./mechText.js";
+import { bindEach } from "./peakText.js";
 import { backupCard, cardVersions, copyKeyword, curseCard, stagedCard } from "./keywordText.js";
 import { laterCost, laterLine, laterSentence } from "./laterText.js";
 import { searchSentence } from "./searchText.js";
@@ -2831,6 +2832,10 @@ function parseEffectText(text) {
       unparsed.push(sentence); // „those creatures“ ohne vorigen Satz über eine Gruppe
       continue;
     }
+    if (whole && !bindEach(effects, whole)) {
+      unparsed.push(sentence);
+      continue;
+    }
     if (whole) {
       effects.push(...whole);
       lastSentence = whole;
@@ -2846,6 +2851,8 @@ function parseEffectText(text) {
       effects.splice(effects.length - lastSentence.length, lastSentence.length);
       effects.push(...eitherOr(split[0].cond, split[0].effects, lastSentence, sentence));
       lastSentence = [];
+    } else if (split && !bindEach(effects, split)) {
+      unparsed.push(sentence);
     } else if (split) {
       effects.push(...split);
       lastSentence = split;

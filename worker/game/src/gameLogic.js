@@ -31,6 +31,7 @@ import { mechAmount, mechHolds, forageWith, mechanicStep, partnerOf, pickEvidenc
 import { buildDef } from "./cardFacts.js";
 import { describeEffect, parseCardText } from "./cardText.js";
 import { fanOnly } from "./fanEffects.js";
+import { gainBarred } from "./peakEffects.js";
 import { swapWho } from "./laterText.js";
 import { emptyPool, describeCost, colorsSpent, couldSpend, planPayment, poolTotal, sideWeight } from "./manaPayment.js";
 
@@ -544,7 +545,7 @@ const lifeLocked = (game, userId) => guardsOf(game, userId).some(guard => guard.
 function lifeGainAmount(game, userId, n) {
   if (lifeLocked(game, userId)) return 0;
   if (n < 0) return -replaceLoss(game, userId, -n, MECH);
-  if (n === 0) return n;
+  if (n === 0 || gainBarred(game, userId, MECH)) return 0;
   const other = replaceGain(game, userId, n, MECH);
   if (other !== null) return other;
   let mult = 1;
@@ -1858,6 +1859,8 @@ function startTurn(game, userId, { skipDraw = false } = {}) {
   game.turn.drawBlocked = skipDraw;
   game.turn.drew = false;
   game.turn.fog = false;
+  delete game.turn.noGain;
+  delete game.turn.tokensMade;
   game.turn.attackedWith = 0;
   game.turn.attackedOpponents = {};
   game.turn.plan = null; // kommende Phasen dieses Zuges (siehe turnPlan)
@@ -2787,7 +2790,7 @@ function advanceStep(game, now, random) {
         }
       }
       const active = game.players[game.turn.active];
-      const noLimit = active.noHandLimit || active.battlefield.some(id => defOf(game, game.cards[id]).rules?.noHandLimit);
+      const noLimit = active.noHandLimit || gameUses(game, "noHandLimitAll", rules => rules.noHandLimitAll) && game.seats.some(id => game.players[id].battlefield.some(card => defOf(game, game.cards[card]).rules?.noHandLimitAll)) || active.battlefield.some(id => defOf(game, game.cards[id]).rules?.noHandLimit);
       if (active.hand.length > HAND_SIZE && !noLimit) {
         game.pendingDiscard = { userId: game.turn.active, count: active.hand.length - HAND_SIZE };
         game.priority = null;
@@ -2804,6 +2807,7 @@ function advanceStep(game, now, random) {
 
 /** Werte der Ziele vor der Wirkung („last known information“): Stärke, Widerstandskraft, Manawert, Kontrolleur. */
 /** Als Kosten geopferte Karte samt ihrer letzten Werte („the sacrificed creature's power“). */
+const discardedBy = picks => picks.filter(pick => pick.item.kind === "discard").flatMap(pick => pick.ids);
 function sacrificedBy(game, picks) {
   const id = (picks ?? []).find(pick => pick.item.kind === "sacrifice")?.ids[0];
   return id ? { id, snap: snapshotTargets(game, [id]) } : null;
@@ -2839,7 +2843,7 @@ function resolveTop(game) {
   game.resolving = { cardId: item.cardId, targets: item.targets ?? [] };
   const controller = game.players[item.controller];
   if (item.kind === "ability") {
-    const ctx = { abilitySid: item.abilitySid, controller: item.controller, source: item.source, sourceName: item.sourceName, targets: item.targets ?? [], unparsed: item.unparsed ?? [], subject: item.subject, subjectCard: item.subjectCard, subjectCounters: item.subjectCounters, paidPower: item.paidPower, damage: item.damage, x: item.x, snap: { ...snapshotTargets(game, item.targets), ...item.paidSacrifice?.snap }, sacrificed: item.paidSacrifice?.id, ...(item.paidExile?.length ? { lastExiled: item.paidExile } : {}) };
+    const ctx = { abilitySid: item.abilitySid, controller: item.controller, source: item.source, sourceName: item.sourceName, targets: item.targets ?? [], unparsed: item.unparsed ?? [], subject: item.subject, subjectCard: item.subjectCard, subjectCounters: item.subjectCounters, paidPower: item.paidPower, damage: item.damage, x: item.x, snap: { ...snapshotTargets(game, item.targets), ...item.paidSacrifice?.snap }, sacrificed: item.paidSacrifice?.id, ...(item.paidDiscard?.length ? { discardedIds: [...item.paidDiscard] } : {}), ...(item.paidExile?.length ? { lastExiled: item.paidExile } : {}) };
     if ((item.specs?.length ?? 0) > 0 && !dropIllegal(game, item.specs, ctx, item.controller, item.source && game.cards[item.source] ? { ...srcOfCard(game, game.cards[item.source]), subject: item.subject, subjectCard: item.subjectCard } : undefined)) {
       addLog(game, `${item.sourceName}: Fähigkeit verpufft (Ziel nicht mehr gültig).`);
       return;
@@ -2869,7 +2873,7 @@ function resolveTop(game) {
       addLog(game, `${def.name} löst sich mit Overload auf (${ids.length} betroffen).`);
       for (const id of ids) {
         if (game.choice) break;
-        runEffects(game, spell.effects, { controller: item.controller, source: card.id, sourceName: def.name, targets: [id], unparsed: spell.unparsed, x: item.x, snap: { ...snapshotTargets(game, [id]), ...item.paidSacrifice?.snap }, sacrificed: item.paidSacrifice?.id, castInfo: { greatestPower: 0, fromExile: Boolean(item.fromExile) } });
+        runEffects(game, spell.effects, { controller: item.controller, source: card.id, sourceName: def.name, targets: [id], unparsed: spell.unparsed, x: item.x, snap: { ...snapshotTargets(game, [id]), ...item.paidSacrifice?.snap }, sacrificed: item.paidSacrifice?.id, ...(item.paidDiscard?.length ? { discardedIds: [...item.paidDiscard] } : {}), castInfo: { greatestPower: 0, fromExile: Boolean(item.fromExile) } });
       }
     } else if (spell.specs.length > 0 && !dropIllegal(game, kickSpecs(spell.specs, item.kicked), item, item.controller, srcOfDef(def, card.id))) {
       fizzled = true;
@@ -2881,7 +2885,7 @@ function resolveTop(game) {
         caster.blessing = true;
         addLog(game, `${caster.name} erhält den Segen der Stadt (Ascend).`);
       }
-      runEffects(game, item.spliced ? [...spell.effects, { type: "spliced", list: item.spliced }] : spell.effects, { controller: item.controller, source: card.id, ...(item.copy ? { isCopy: true } : {}), sourceName: def.name, targets: item.targets ?? [], unparsed: spell.unparsed, x: item.x, flashback: Boolean(item.flashback), snap: { ...snapshotTargets(game, item.targets), ...item.paidSacrifice?.snap }, sacrificed: item.paidSacrifice?.id, castInfo: { greatestPower: item.greatestPower ?? 0, fromExile: Boolean(item.fromExile), fromHand: Boolean(item.fromHand) && !item.copy, fromGy: Boolean(item.fromGy) && !item.copy, alt: item.alt, inMain: Boolean(item.inMain), kicked: Boolean(item.kicked), kickCount: item.kickCount ?? 0, spentMana: item.copy ? [] : item.spentMana ?? [], colors: item.colors ?? 0, convoked: item.convoked ?? [] } });
+      runEffects(game, item.spliced ? [...spell.effects, { type: "spliced", list: item.spliced }] : spell.effects, { controller: item.controller, source: card.id, ...(item.copy ? { isCopy: true } : {}), sourceName: def.name, targets: item.targets ?? [], unparsed: spell.unparsed, x: item.x, flashback: Boolean(item.flashback), snap: { ...snapshotTargets(game, item.targets), ...item.paidSacrifice?.snap }, sacrificed: item.paidSacrifice?.id, ...(item.paidDiscard?.length ? { discardedIds: [...item.paidDiscard] } : {}), castInfo: { greatestPower: item.greatestPower ?? 0, fromExile: Boolean(item.fromExile), fromHand: Boolean(item.fromHand) && !item.copy, fromGy: Boolean(item.fromGy) && !item.copy, alt: item.alt, inMain: Boolean(item.inMain), kicked: Boolean(item.kicked), kickCount: item.kickCount ?? 0, spentMana: item.copy ? [] : item.spentMana ?? [], colors: item.colors ?? 0, convoked: item.convoked ?? [] } });
     }
     const rebounds = !fizzled && !item.copy && item.fromHand && def.rules?.rebound;
     if (rebounds) {
@@ -3877,6 +3881,7 @@ function afterTokens(game, userId, made, id) {
   const player = game.players[userId];
   if (game.phase !== "playing" || !player) return;
   player.tokenTurn = game.turn.number;
+  ((game.turn.tokensMade ??= {})[userId]) = (game.turn.tokensMade[userId] ?? 0) + made;
   for (const id of [...player.battlefield]) {
     const plus = game.cards[id] ? defOf(game, game.cards[id]).rules?.tokenPlus : null;
     if (plus) for (let i = 0; i < made; i += 1) createTokenOnce(game, userId, plus);
@@ -7080,7 +7085,7 @@ function runEffect(game, rawEffect, ctx, rest) {
     }
     case "copyOf": {
       const ref = effect.source;
-      const original = ref.k === "self" ? sourceCard : ref.k === "target" ? game.cards[ctx.targets[ref.t]] : ctx.thatHost ? game.cards[ctx.thatHost] : (ctx.madeTokens?.length ? game.cards[ctx.madeTokens.at(-1)] : null) ?? (ctx.lastExiled?.length ? game.cards[ctx.lastExiled.at(-1)] : null) ?? (ctx.subjectCard ? game.cards[ctx.subjectCard] : null);
+      const original = ref.k === "self" ? sourceCard : ref.k === "target" ? game.cards[ctx.targets[ref.t]] : ctx.thatHost ? game.cards[ctx.thatHost] : (ctx.madeTokens?.length ? game.cards[ctx.madeTokens.at(-1)] : null) ?? (ctx.lastExiled?.length ? game.cards[ctx.lastExiled.at(-1)] : null) ?? (ctx.subjectCard ? game.cards[ctx.subjectCard] : sourceCard);
       if (!original) return false;
       const base = defOf(game, original);
       if (effect.n === "X") effect = { ...effect, n: Math.max(0, ctx.x ?? 0) };
@@ -10424,6 +10429,7 @@ function castCard(game, userId, action, altRule) {
   found.card.faceDown = false;
   game.stack.push({ sid: newId(game, "s"), kind: "spell", controller: userId, cardId: found.card.id, x, flashback, mode, targets: specs.length > 0 ? action.targets : [], greatestPower, fromExile: found.zone === "exile", fromHand: found.zone === "hand", fromGy: found.zone === "graveyard", inMain: mainPhase, ...(foretold ? { alt: "foretell" } : altRule ? { alt: String(altRule.after ?? altRule.label ?? "").split(" ")[0].toLowerCase().replace(/\W/g, "") } : {}), ...(kickTimes > 0 ? { kicked: true, kickCount: kickTimes } : {}), ...(gyOnce?.entersTapped ? { entersTapped: true } : {}), evoked, ...(overloaded ? { overloaded: true } : {}), ...(modeList ? { modeList } : {}), ...(freeInfo?.exileAfter || (found.zone === "graveyard" && found.card.gyPermit?.exileAfter) ? { exileAfter: true } : {}), ...(mutating ? { mutate: action.mutate, over: action.over !== false } : {}) });
   game.stack.at(-1).paidSacrifice = paidSacrifice;
+  game.stack.at(-1).paidDiscard = discardedBy(extraPay.picks);
   noteRiders(game, userId, plan, game.stack.at(-1), def);
   if (player.nextSureTurn === game.turn.number) {
     game.stack.at(-1).sure = true;
@@ -10800,6 +10806,7 @@ function activateAction(game, userId, action) {
     activated: true,
     x,
     paidSacrifice,
+    paidDiscard: discardedBy(extraPay.picks),
     paidExile: extraPay.picks.filter(pick => ["exileGrave", "exileHand"].includes(pick.item.kind)).flatMap(pick => pick.ids),
     paidPower: extraPay.picks.filter(pick => pick.item.kind === "tap").flatMap(pick => pick.ids).reduce((sum, id) => sum + Math.max(0, powerOf(game, game.cards[id])), 0)
   });
