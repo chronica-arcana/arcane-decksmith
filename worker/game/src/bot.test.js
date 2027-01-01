@@ -119,11 +119,48 @@ describe("Bot", () => {
 
   it("mehrere Bots gehen nicht alle auf denselben Spieler los", () => {
     const { game } = setup("commander", 4, 2);
+    const [a, b, c] = game.seats;
     expect(game.seats.map(id => rankOpponents(game, id)[0])).toEqual([1, 2, 3, 0].map(i => game.seats[i]));
-    game.players[game.seats[2]].life = 5;
-    expect(rankOpponents(game, game.seats[0])[0]).toBe(game.seats[2]);
-    game.players[game.seats[2]].eliminated = "Leben";
-    expect(rankOpponents(game, game.seats[0])).not.toContain(game.seats[2]);
+    game.raids = [{ by: c, target: b, turn: game.turn.number }]; // gerade erst angegriffen: kommt zuletzt
+    expect(rankOpponents(game, a).at(-1)).toBe(b);
+    game.players[c].eliminated = "Leben";
+    expect(rankOpponents(game, a)).not.toContain(c);
+  });
+
+  it.each([["zurückhaltender", 2], ["wehrloser", 1]])("verteilt die Angriffe auch gegen einen Spieler, der %s spielt", (_, every) => {
+    const hits = {};
+    for (let seed = 1; seed <= 10; seed += 1) {
+      const { game, random } = setup("commander", 4, seed * 17);
+      const [weak] = game.seats;
+      for (let i = 0; i < 1500 && game.seats.every(id => !game.players[id].eliminated); i += 1) {
+        const who = waitingPlayer(game);
+        let action = nextBotAction(game, who);
+        // der Schwächere wirkt in seinem Zug nur jede zweite Runde oder gar nichts
+        if (who === weak && game.turn.active === weak && action.type === "cast" && (every === 1 || game.turn.number % 8 < 4)) action = { type: "pass" };
+        if (who !== weak && action.type === "declareAttackers") for (const id of new Set(action.attackers.map(entry => entry.target))) hits[id] = (hits[id] ?? 0) + 1;
+        expect(applyAction(game, who, action, { random, now: 2 }).ok).toBe(true);
+      }
+    }
+    const total = Object.values(hits).reduce((sum, n) => sum + n, 0);
+    expect(total).toBeGreaterThan(40);
+    expect(hits["bot-0"] / total, JSON.stringify(hits)).toBeLessThan(0.42); // ein Drittel wäre genau gleich verteilt
+    expect(hits["bot-0"] / total, JSON.stringify(hits)).toBeGreaterThan(0.2);
+  }, 30000);
+
+  it("nimmt den tödlichen Angriff trotzdem", () => {
+    const { game } = setup("commander", 4, 2);
+    const [me, , , last] = game.seats;
+    const bear = game.players[me].library.find(id => game.defs[game.cards[id].def]?.name === "Bär");
+    game.players[me].library = game.players[me].library.filter(id => id !== bear);
+    game.players[me].battlefield.push(bear);
+    for (const id of game.seats) game.players[id].kept = true;
+    Object.assign(game, { phase: "playing", priority: me, choice: null });
+    Object.assign(game.turn, { active: me, phase: "attackers", number: 9 });
+    game.players[me].turnStartSeq = game.seq + 1;
+    game.raids = [7, 8].map(turn => ({ by: me, target: last, turn }));
+    expect(nextBotAction(game, me).attackers[0].target).not.toBe(last);
+    game.players[last].life = 2;
+    expect(nextBotAction(game, me)).toEqual({ type: "declareAttackers", attackers: [{ id: bear, target: last }] });
   });
 
   it("Pausen: geteilt beim Passen, kurz ohne Menschen", () => {

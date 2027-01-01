@@ -26,17 +26,42 @@ export function botDelay(game, action) {
   return action?.type === "pass" ? Math.round(PASS_DELAY_MS / Math.max(1, bots)) : ACTION_DELAY_MS;
 }
 
+const PRESSURE = 6;
+
 /**
- * Gegner in der Reihenfolge, in der der Bot sie angreift: wenig Leben und wenige ungetappte Kreaturen zuerst, bei Gleichstand der nächste in
- * Zugreihenfolge. So greifen mehrere Bots nicht alle denselben Spieler an, nur weil er auf dem ersten Platz sitzt.
+ * Wie sehr steht ein Gegner gerade schon unter Druck? Zählt die Angriffe der letzten Runde auf ihn, den eigenen letzten Angriff mit.
+ * Bei nur noch einem Gegner gibt es nichts zu verteilen.
  */
-export function rankOpponents(game, botId) {
+function pressureOn(game, botId, target) {
+  const living = game.seats.filter(id => !game.players[id].eliminated).length;
+  if (living <= 2) return 0;
+  const lately = (game.raids ?? []).filter(raid => raid.target === target && game.turn.number - raid.turn <= living);
+  return PRESSURE * lately.length;
+}
+
+/** Wie bedrohlich ist ein Gegner? Stärke seiner Kreaturen, dazu etwas für weitere Permanents und Lebenspunkte. */
+function threatOf(game, id) {
+  let sum = game.players[id].life / 10;
+  for (const ref of game.players[id].battlefield) {
+    const { types } = defOf(game, game.cards[ref]);
+    if (types.creature) sum += Math.max(0, powerOf(game, game.cards[ref]));
+    else if (!types.land) sum += 1;
+  }
+  return sum;
+}
+
+/** Gegner in Zugreihenfolge ab dem Bot (bei Gleichstand entscheidet sie: nicht alle Bots nehmen denselben). */
+function opponentsInOrder(game, botId) {
   const { seats, players } = game;
   const at = seats.indexOf(botId);
-  const order = seats.map((_, i) => seats[(at + i) % seats.length]).slice(1).filter(id => !players[id].eliminated);
-  const guards = id => players[id].battlefield.filter(card => !game.cards[card].tapped && defOf(game, game.cards[card]).types.creature).length;
-  const score = new Map(order.map(id => [id, players[id].life + 3 * guards(id)]));
-  return order.sort((a, b) => score.get(a) - score.get(b));
+  return seats.map((_, i) => seats[(at + i) % seats.length]).slice(1).filter(id => !players[id].eliminated);
+}
+
+/** Gegner für Schaden und Ähnliches: der bedrohlichste zuerst, wer gerade erst angegriffen wurde, später. */
+export function rankOpponents(game, botId) {
+  const order = opponentsInOrder(game, botId);
+  const score = new Map(order.map(id => [id, threatOf(game, id) - pressureOn(game, botId, id)]));
+  return order.sort((a, b) => score.get(b) - score.get(a));
 }
 
 const HOSTILE = new Set(["damage", "destroy", "exile", "bounce", "tap", "counterSpell"]);
@@ -99,7 +124,10 @@ function pickTarget(game, botId, options, intent, damage) {
   const kill = damage ? foeCards.filter(id => toughnessOf(game, game.cards[id]) - game.cards[id].damage <= damage) : [];
   const best = list => [...list].sort((a, b) => value(viewOf(game, b)) - value(viewOf(game, a)))[0];
   if (kill.length > 0) return best(kill);
-  if (foePlayers.length > 0 && (damage || foeCards.length === 0)) return rankOpponents(game, botId).find(id => foePlayers.includes(id)) ?? foePlayers[0];
+  if (foePlayers.length > 0 && (damage || foeCards.length === 0)) {
+    const ranked = rankOpponents(game, botId).filter(id => foePlayers.includes(id));
+    return ranked.find(id => damage && game.players[id].life <= damage) ?? ranked[0] ?? foePlayers[0];
+  }
   if (foeCards.length > 0) return best(foeCards);
   return foePlayers[0] ?? null;
 }
@@ -146,15 +174,11 @@ function mulliganDecision(game, botId) {
   return { type: "keep", bottom: ranked.slice(0, bottomCount) };
 }
 
-function declareAttackers(game, botId) {
+/** Welche Kreaturen könnten `target` sinnvoll angreifen, und wie gut wäre das? */
+function planAttack(game, botId, target) {
   const me = game.players[botId];
-  const opponents = rankOpponents(game, botId);
-  if (opponents.length === 0) return { type: "pass" };
-  const [target] = opponents;
-  const foes = game.players[target].battlefield.map(id => game.cards[id]).filter(card => {
-    const def = defOf(game, card);
-    return def.types.creature && !card.tapped;
-  });
+  const { life, battlefield } = game.players[target];
+  const foes = battlefield.map(id => game.cards[id]).filter(card => defOf(game, card).types.creature && !card.tapped);
   const ready = me.battlefield
     .map(id => game.cards[id])
     .filter(card => {
@@ -162,16 +186,34 @@ function declareAttackers(game, botId) {
       return def.types.creature && !card.tapped && !card.faceDown && !hasKeyword(game, card, "defender") && !hasKeyword(game, card, "cant-attack") && attackNeedsMet(game, card, target) && !((card.counters?.vow ?? 0) > 0 && card.vowTo?.includes(target)) && !(card.sinceSeq > me.turnStartSeq && !hasKeyword(game, card, "haste"));
     });
   const totalPower = ready.reduce((sum, card) => sum + powerOf(game, card), 0);
-  const lethal = foes.length === 0 ? totalPower >= game.players[target].life : false;
+  const lethal = foes.length === 0 && totalPower >= life;
+  const blockersOf = card => foes.filter(foe => !cannotBlockReason(game, card, foe));
   const chosen = ready.filter(card => {
     const power = powerOf(game, card);
-    const toughness = toughnessOf(game, card);
     if (power <= 0) return false;
     if (lethal || foes.length === 0) return true;
-    const canBlock = foes.filter(foe => !cannotBlockReason(game, card, foe));
+    const canBlock = blockersOf(card);
     if (canBlock.length === 0) return true;
-    return canBlock.every(foe => powerOf(game, foe) < toughness) && power >= 2;
+    return canBlock.every(foe => powerOf(game, foe) < toughnessOf(game, card)) && power >= 2;
   });
+  // Erwarteter Schaden: Jeder Verteidiger fängt den stärksten Angreifer ab, den er blocken kann
+  const blockable = chosen.filter(card => blockersOf(card).length > 0).map(card => powerOf(game, card)).sort((a, b) => b - a);
+  const open = chosen.filter(card => blockersOf(card).length === 0).reduce((sum, card) => sum + powerOf(game, card), 0);
+  const damage = open + blockable.slice(foes.length).reduce((sum, power) => sum + power, 0);
+  const score = damage >= life ? 1000 : damage + 0.5 * threatOf(game, target) - pressureOn(game, botId, target);
+  return { target, chosen, ready, score };
+}
+
+function declareAttackers(game, botId) {
+  const opponents = opponentsInOrder(game, botId);
+  if (opponents.length === 0) return { type: "pass" };
+  const me = game.players[botId];
+  const plans = opponents.map(target => planAttack(game, botId, target));
+  const best = plans.filter(plan => plan.chosen.length > 0).sort((a, b) => b.score - a.score)[0];
+  // Lohnt sich nur noch ein Angriff auf jemanden, auf den gerade alle losgehen, bleiben die Kreaturen zum Verteidigen daheim
+  const plan = best && (best.score > 0 || opponents.length === 1) ? best : { ...(best ?? plans[0]), chosen: [] };
+  const { target, ready } = plan;
+  const chosen = [...plan.chosen];
   // Pflichtangreifer (Goad, „attacks each combat if able“) kommen immer mit
   for (const id of forcedAttackers(game, botId)) if (!chosen.some(card => card.id === id)) chosen.push(game.cards[id]);
   // mindestens einen Verteidiger daheim lassen, wenn der Gegner Kreaturen hat und wir wenig Leben haben
