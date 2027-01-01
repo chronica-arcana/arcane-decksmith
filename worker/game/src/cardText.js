@@ -1,3 +1,4 @@
+import { familySpec, setFamilyHelpers } from "./familyText.js";
 import { scriptText } from "./scripts.js";
 import { rareLine } from "./rareText.js";
 import { fanEarly, fanTrigger } from "./fanText.js";
@@ -84,7 +85,7 @@ export function normalizeText(oracleText, name, legendary = false) {
 
 const isKeywordLine = line => {
   const parts = line.split(/[,;]/).map(part => part.trim().toLowerCase().replace(/ \{.*$/, "").replace(/ \d+$/, ""));
-  return parts.length > 0 && parts.every(part => KEYWORDS.includes(part) || part === "ward" || part === "equip" || part === "kicker");
+  return parts.length > 0 && parts.every(part => KEYWORDS.includes(part) || part === "ward");
 };
 
 // ---------------------------------------------------------------------------
@@ -139,6 +140,10 @@ const FILTER_KEYWORDS = "flying|reach|trample|haste|deathtouch|lifelink|vigilanc
 
 /** Zielangaben mit Bedingungen: „another target nonland permanent an opponent controls“, „target tapped creature“ … */
 function parseTargetSpec(phrase) {
+  return plainTargetSpec(phrase) ?? familySpec(phrase, parseTargetSpec);
+}
+
+function plainTargetSpec(phrase) {
   const m = phrase.trim().toLowerCase().match(/^(another )?target (.+)$/);
   if (!m) return null;
   let rest = m[2];
@@ -363,6 +368,8 @@ export function parseCardFilter(text) {
     if (TYPES.includes(word)) filter.anyTypes = [...(filter.anyTypes ?? []), word];
     else if (word === "permanent") filter.permanent = true;
     else if (word === "historic") filter.historic = true;
+    else if (word === "multicolored" || word === "monocolored" || word === "colorless") filter[word] = true;
+    else if (word === "outlaw") filter.subtypes = [...(filter.subtypes ?? []), "assassin", "mercenary", "pirate", "rogue", "warlock"];
     else if (word === "basic") filter.basic = true;
     else if (word === "nonbasic") filter.basic = false;
     else if (word === "snow") filter.snow = true;
@@ -396,7 +403,7 @@ function addTarget(specs, phrase) {
   const gy = !spec ? String(phrase).toLowerCase().match(/^target (.+?) cards?( with (?:mana value|power) (?:\d+|x) or (?:less|greater))? (?:from|in) (your|a|an opponent's) graveyard$/) : null;
   if (gy) {
     const filter = parseCardFilter(`${gy[1]}${gy[2] ?? ""}`);
-    if (filter) spec = { kind: "gyFilter", zone: gy[3] === "your" ? "you" : gy[3] === "a" ? "any" : "opp", filter };
+    if (filter && !filter.subtypes?.some(word => !SUBTYPES.has(word))) spec = { kind: "gyFilter", zone: gy[3] === "your" ? "you" : gy[3] === "a" ? "any" : "opp", filter };
   }
   // „target blue spell“, „target enchantment, instant, or sorcery spell“, „target spell with mana value 1“, „target spell you don't control“
   const spell = !spec ? String(phrase).toLowerCase().match(/^target ((?:.+ )?spell(?: with .+?)?)( you control| you don't control| an opponent controls)?$/) : null;
@@ -811,12 +818,13 @@ function ownPronouns(text) {
   }).join(" ");
 }
 
-export const COMMON_HELPERS = { condition: text => parseCondition(text, phrase => parseTargetSpec(phrase)), pronoun: () => pronoun, triggerEvent, lendOf, attachQuantity, parseQuantity, parseEffectText: text => parseEffectText(text), singular, parseSentence, addTarget, parseTargetSpec, groupSpec, isSubtype: word => SUBTYPES.has(word), castFilter: words => MANA_HELPERS.castFilter(words), manaRider: text => manaRider(text, COMMON_HELPERS), manaSpend: line => parseManaLine(line.replace(/^\{T\}: /, ""), MANA_HELPERS)?.spend ?? null, emblem: text => emblemSentence(text, { parseCard: parseCardText }), isKeyword: word => KEYWORDS.includes(word),
+export const COMMON_HELPERS = { condition: text => parseCondition(text, phrase => parseTargetSpec(phrase)), pronoun: () => pronoun, triggerEvent, lendOf, attachQuantity, parseQuantity, parseCardFilter: text => parseCardFilter(text), parseEffectText: text => parseEffectText(text), singular, parseSentence, addTarget, parseTargetSpec, groupSpec, isSubtype: word => SUBTYPES.has(word), castFilter: words => MANA_HELPERS.castFilter(words), manaRider: text => manaRider(text, COMMON_HELPERS), manaSpend: line => parseManaLine(line.replace(/^\{T\}: /, ""), MANA_HELPERS)?.spend ?? null, emblem: text => emblemSentence(text, { parseCard: parseCardText }), isKeyword: word => KEYWORDS.includes(word),
   understood: def => {
     const rules = parseCardText({ name: def.name, typeLine: def.typeLine, oracleText: def.oracleText });
     return [...rules.notes, ...rules.triggers.flatMap(item => item.unparsed), ...rules.activated.flatMap(item => item.unparsed)].length === 0 && !rules.spell?.effects?.length && !rules.spell?.unparsed?.length;
   } };
 setConditionHelpers(COMMON_HELPERS);
+setFamilyHelpers(COMMON_HELPERS);
 
 /** Besteht die Aufzählung nur aus Schlüsselwörtern, die das Spiel kennt? Sonst darf kein Satz als verstanden gelten. */
 const allKnown = list => list.split(/,\s*(?:and )?| and /).map(word => word.trim()).filter(Boolean).every(word => KEYWORDS.includes(word));
@@ -852,6 +860,9 @@ function markKicked(spell) {
 function eitherOr(cond, effects, before, sentence) {
   effects = effects.map(effect => rebind(effect, before, sentence, cond));
   const did = before.length === 1 && before[0].type === "ifDid" ? before[0] : null;
+  // „target player loses 1 life. If …, that player loses 3 life instead“: derselbe Zielspieler
+  const aimed = before.flatMap(effect => effect.effects ?? [effect]).find(effect => effect.who?.k === "target")?.who;
+  if (aimed) for (const effect of effects) if (effect.who?.k === "subject") effect.who = aimed;
   const pair = [{ type: "ifCond", cond, effects }, { type: "otherwise", effects: did ? did.effects : before }];
   return did ? [{ ...did, effects: pair }] : pair;
 }
@@ -1339,7 +1350,7 @@ function parseKnownSentence(raw, specs) {
     }
   }
   // Generisches „… for each <Filter>“ (alles, was der Mengen-Baustein zählen kann)
-  if ((m = s.match(/^(.+?) for each (.+)$/i)) && !/^(creature you control|land you control|artifact you control|creature your opponents control|attacking creature|creature|land|artifact|card in your hand|opponent)$/i.test(m[2])) {
+  if ((m = s.match(/^(.+?) for each (.+)$/i)) && !/^(creature you control|land you control|artifact you control|creature your opponents control|attacking creature|creature|land|artifact|card in your hand|opponent)$/i.test(m[2]) && !/, then /i.test(m[1])) {
     const quantity = parseForEach(m[2], phrase => parseTargetSpec(phrase));
     if (quantity) {
       const mark = specs.length;
@@ -2236,7 +2247,7 @@ function parseKnownSentence(raw, specs) {
     }
   }
   // Zusammengesetzter Satz „A, then B“: beide Teile müssen verstanden werden
-  if (/, then /i.test(s)) {
+  if (/, then /i.test(s) && !/\bowner\b.+, then (?:draws|gains|loses|discards) /i.test(s)) {
     const mark = specs.length;
     const parts = s.split(/, then /i);
     const out = [];
@@ -4310,12 +4321,22 @@ export function parseCardText({ name, typeLine, oracleText }) {
       result.activated.push({ index: result.activated.length, text: line, cost: { tap: false, sacrifice: false, mana: equipFilter[2] }, sorcery: true, effects: [{ type: "attach", t: 0 }], specs: [{ ...equipSpec, kind: "myCreature" }], unparsed: [], summary: `Ausrüsten (${equipFilter[1]}): an eine passende eigene Kreatur hängen.` });
       continue;
     }
-    const equip = line.match(/^equip (\{[^}]+\}(?:\{[^}]+\})*)$/i);
+    // „Equip {4}. This ability costs {3} less to activate if you're the monarch.“
+    const equipLower = /^equip \{.+ this ability costs /i.test(line) ? ownAbilityCost(line, COMMON_HELPERS) : null;
+    const equipWays = line.match(/^equip (\{\w+\}) or (\{\w+\})$/i);
+    if (equipWays) {
+      for (const mana of equipWays.slice(1)) result.activated.push({ index: result.activated.length, text: `Equip ${mana}`, cost: { tap: false, sacrifice: false, mana }, sorcery: true, effects: [{ type: "attach", t: 0 }], specs: [{ kind: "myCreature" }], unparsed: [], summary: "Hängt diese Karte an eine eigene Kreatur." });
+      continue;
+    }
+    const equipOnce = /^equip \{[^}]+\}\. activate only once each turn\.$/i.test(line);
+    const equip = (equipOnce ? line.replace(/\. activate only.+$/i, "") : equipLower ? equipLower.text.replace(/\.$/, "") : line).match(/^equip (\{[^}]+\}(?:\{[^}]+\})*)$/i);
     if (equip) {
       result.activated.push({
         index: result.activated.length,
         text: line,
         cost: { tap: false, sacrifice: false, mana: equip[1] },
+        ...(equipLower ? { costRules: [equipLower.costRule] } : {}),
+        ...(equipOnce ? { perTurn: 1 } : {}),
         sorcery: true,
         effects: [{ type: "attach", t: 0 }],
         specs: [{ kind: "myCreature" }],

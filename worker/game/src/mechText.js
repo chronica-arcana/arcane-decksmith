@@ -319,6 +319,10 @@ export function mechLine(line, result, h) {
     result.splice = { onto: m[1].toLowerCase(), mana: m[2] };
     return true;
   }
+  if ((m = s.match(/^Kicker ((?:\{[^}]+\})+) and\/or ((?:\{[^}]+\})+)$/i))) {
+    for (const list of [[m[1]], [m[2]], [m[1], m[2]]]) addAlt(result, { addMana: list.join(""), kick: true, kickWith: list.map(cost => cost.toLowerCase()), label: `Kicker ${list.join(" und ")}` });
+    return true;
+  }
   if (/^Bargain$/i.test(s)) {
     addAlt(result, { addMana: "", extras: [{ kind: "sacrifice", n: 1, what: "permanent", bargain: true }], kick: true, label: "Bargain: Artefakt, Verzauberung oder Spielstein opfern" });
     return true;
@@ -359,7 +363,7 @@ export function mechEvent(condition, h) {
   if (face) return face;
   if ((m = condition.match(/^(.+?) (?:is|are) turned face up$/))) {
     if (m[1] === "~") return { event: "turnedUp" };
-    const sub = watchSubject(m[1], h);
+    const sub = watchSubject(m[1].replace(/\bfacedown (?=creature)/i, ""), h); // beim Auslösen liegt die Karte schon offen
     if (!sub) return null;
     const { many, ...rest } = sub;
     return { event: "w:turnedUp", sub: rest, ...(many ? { batch: true } : {}) };

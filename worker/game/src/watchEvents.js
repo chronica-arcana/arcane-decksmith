@@ -81,7 +81,7 @@ function combatEvent(condition, h) {
   }
   if ((m = condition.match(/^(.+?) blocks? or becomes blocked by (.+)$/))) {
     const [sub, by] = [watchSubject(m[1], h), watchSubject(m[2], h)];
-    return sub && by ? { event: "w:blockPair", ...withSub(sub), toSub: withSub(by).sub } : null;
+    return sub && by ? { event: "w:blockPair", ...withSub(sub), toSub: withSub(by).sub, ...(/^one or more /.test(m[2]) ? { batch: true } : {}) } : null;
   }
   if ((m = condition.match(/^(.+?) (?:becomes|become) blocked(?: by (.+))?$/)) || (m = condition.match(/^(.+?) is blocked(?: by (.+))?$/))) {
     const sub = watchSubject(m[1], h);

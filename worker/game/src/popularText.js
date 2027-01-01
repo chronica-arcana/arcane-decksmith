@@ -344,7 +344,7 @@ function topSentence(raw, specs, h) {
   }
 
   // ---------- „and“-Ketten: beide Hälften müssen für sich verständlich sein ----------
-  if ((m = s.match(/^(.+?),? then (.+)$/)) && !/"|\bif\b|\bthis way\b/.test(s) && !/^(?:search|look|reveal)/.test(s)) {
+  if ((m = s.match(/^(.+?),? then (.+)$/)) && !/then (?:draws|gains|loses|discards|mills|creates) /.test(s) && !/"|\bif\b|\bthis way\b/.test(s) && !/^(?:search|look|reveal)/.test(s)) {
     const text = raw.trim().replace(/\.$/, "");
     const at = text.toLowerCase().search(/,? then /);
     const [left, right] = [text.slice(0, at), text.slice(at).replace(/^,? then /i, "")];

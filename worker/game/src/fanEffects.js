@@ -1,4 +1,5 @@
 /** Wirkungen zu fanText.js; `undefined`, wenn nicht zuständig. */
+import { famAmount, famHolds } from "./familyEffects.js";
 import { gemHolds, gemStep, runGem } from "./gemEffects.js";
 import { rareAmount, rareHolds } from "./rareEffects.js";
 import { peakOnly, peakAmount, peakHolds, peakStep, runPeak } from "./peakEffects.js";
@@ -241,13 +242,14 @@ export function fanStep(game, step, ids, userId, ctx, k) {
 }
 
 export function fanAmount(game, ctx, q, k) {
+  if (q.kind === "fam") return famAmount(game, ctx, q, k);
   if (q.kind === "rare") return rareAmount(game, ctx, q, k);
   if (q.kind === "peak") return peakAmount(game, ctx, q, k);
   if (q.kind !== "fan") return undefined;
   switch (q.what) {
     case "exiledWithMv": return exiledWith(game, ctx.source).reduce((sum, card) => sum + (k.defOf(game, card).manaValue ?? 0), 0);
     case "attackingYou": return (game.combat?.attackers ?? []).filter(entry => entry.target === ctx.controller).length;
-    case "spentOnIt": return spentOn(game, ctx);
+    case "spentOnIt": return spentOn(game, q.own ? { ...ctx, subjectCard: ctx.subjectCard ?? ctx.source } : ctx);
     default: return 0;
   }
 }
@@ -255,6 +257,7 @@ export function fanAmount(game, ctx, q, k) {
 export function fanHolds(game, ctx, cond, k) {
   if (cond.kind === "gem") return gemHolds(game, ctx, cond, k);
   if (cond.kind === "peak") return peakHolds(game, ctx, cond, k);
+  if (cond.kind === "fam") return famHolds(game, ctx, cond, k);
   if (cond.kind === "rare") return rareHolds(game, ctx, cond, k);
   if (cond.kind !== "fan") return undefined;
   const me = game.players[ctx.controller];

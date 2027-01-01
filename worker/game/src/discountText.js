@@ -436,6 +436,7 @@ export function ownAbilityCost(text, h) {
   if (!m) return null;
   const end = (m[4] ?? "").trim().toLowerCase().replace(/^, (?=where)/, "");
   if (/^where x is the power of the creature it targets$/.test(end)) return { text: `${m[1]}${m[5]}`, costRule: { amount: 1, targetPower: true } };
+  if (/^for each \+1\/\+1 counter on the creature it targets$/.test(end)) return { text: `${m[1]}${m[5]}`, costRule: { amount: 1, targetCounter: "+1/+1" } };
   const extra = tail(end, h);
   const x = /^\{x\}$/i.test(m[2]);
   if (!extra || extra.perTarget || x !== /^where x/.test(end)) return null;

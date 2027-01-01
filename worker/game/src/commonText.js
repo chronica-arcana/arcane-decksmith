@@ -263,6 +263,10 @@ export function commonLine(line, result, h) {
     result.enterCountersIf = [...(result.enterCountersIf ?? []), { cond: { kind: "kicked" }, n, kind: "+1/+1" }];
     return true;
   }
+  if ((m = lower.match(/^if ~ was kicked with its (\S+) kicker, it enters with ([a-z]+) \+1\/\+1 counters? on it$/))) {
+    result.enterCountersIf = [...(result.enterCountersIf ?? []), { cond: { kind: "fam", what: "kickedWith", cost: m[1] }, n: numberOf(m[2].replace(/^an?$/, "one")), kind: "+1/+1" }];
+    return true;
+  }
   // „~ gets +3/+3 [and has trample] as long as …“ / „As long as …, ~ gets … / creatures you control get …“
   const tail = lower.match(/^(~|.+? you control) (gets? .+?|(?:has|have) .+?) as long as (.+)$/) ?? (m = lower.match(/^as long as (.+?), (~|it|.+? you control) (gets? .+|(?:has|have) .+)$/));
   if (tail) {

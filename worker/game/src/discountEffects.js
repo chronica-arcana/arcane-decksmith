@@ -186,9 +186,9 @@ export function abilityCost(game, userId, card, ability, mana, targets, k) {
     if (mod.cond && !k.holds(game, ctx, mod.cond)) return;
     if (mod.aimed && (targets ? !aimsHit(game, mod.aimed, targets, owner, source, k) : mod.amount < 0)) return;
     let times;
-    if (mod.targetPower) {
+    if (mod.targetPower || mod.targetCounter) {
       const pool = (targets ?? game.players[userId].battlefield).map(id => game.cards[id]).filter(other => other && k.defOf(game, other).types.creature);
-      times = Math.max(0, ...pool.map(other => k.powerOf(game, other)));
+      times = Math.max(0, ...pool.map(other => (mod.targetCounter ? other.counters[mod.targetCounter] ?? 0 : k.powerOf(game, other))));
     } else times = modTimes(game, mod, ctx, targets, k);
     if (mod.strip || mod.plus) paints.push({ ...mod, times });
     else if (floor) floorLess += mod.amount * times;

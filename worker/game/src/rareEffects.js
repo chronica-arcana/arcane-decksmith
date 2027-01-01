@@ -1,4 +1,5 @@
 /** Wirkungen, Bedingungen und Dauerregeln zu rareText.js (Kartenpaket 12). `undefined` = nicht zuständig. */
+import { famStep, runFam } from "./familyEffects.js";
 import { runScript, scriptStep } from "./scripts.js";
 
 const COLORS = ["W", "U", "B", "R", "G", "C"];
@@ -167,7 +168,7 @@ export function runRare(game, effect, ctx, rest, k) {
       player.rad = Math.max(0, (player.rad ?? 0) - n);
       return false;
     }
-    default: return undefined;
+    default: return runFam(game, effect, ctx, rest, k);
   }
 }
 
@@ -200,7 +201,7 @@ export function rareStep(game, step, ids, userId, ctx, k) {
     k.addLog(game, `${game.players[userId].name} ordnet die obersten ${ids.length} Karten von ${game.players[step.who].name}.`);
     return true;
   }
-  if (step.what !== "exilesOwn") return false;
+  if (step.what !== "exilesOwn") return famStep(game, step, ids, userId, ctx, k);
   for (const id of ids) if (k.onBattlefield(game, id)) k.leaveTo(game, game.cards[id], "exile");
   return true;
 }
