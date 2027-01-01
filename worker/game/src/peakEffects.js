@@ -8,6 +8,7 @@ export function peakOnly(game, only, card, def, k) {
 export function peakFits(game, card, def, want, k) {
   if (want.gear && !Object.values(game.cards).some(other => other.attachedTo === card.id && k.onBattlefield(game, other.id) && /\b(?:Aura|Equipment)\b/.test(k.defOf(game, other).typeLine ?? ""))) return false;
   if (want.tapper && !(def.mana?.length || def.rules?.manaAbilities?.length || def.rules?.activated?.some(ability => ability.cost?.tap))) return false;
+  if (want.bare && Object.values(card.counters ?? {}).some(n => n > 0)) return false;
   if (want.colored && k.colorsOfDef(def).length === 0) return false;
   if (want.historic === false && (def.types.legendary || def.types.artifact || /\bSaga\b/.test(def.typeLine ?? ""))) return false;
   return true;
@@ -111,6 +112,122 @@ export function runPeak(game, effect, ctx, rest, k) {
       k.fireDiscards(game, [id], ctx.controller);
       return false;
     }
+    case "manaRider":
+      if (ctx.madeMana) player.manaRiders = [...(player.manaRiders ?? []), { color: ctx.madeMana, rider: effect.rider, id: ctx.source }];
+      return false;
+    case "madeToken": {
+      const n = effect.n === "X" ? Math.max(0, effect.xValue ?? ctx.x ?? 0) : effect.n;
+      for (let i = 0; i < Math.min(n, 100); i += 1) {
+        const id = k.createToken(game, ctx.controller, { power: null, toughness: null, ...effect.def });
+        if (!id) break;
+        if (effect.def.legendary) game.xdefs[game.cards[id].def].types.legendary = true;
+        if (effect.tapped) game.cards[id].tapped = true;
+        ctx.lastToken = id;
+        ctx.madeTokens = [...(ctx.madeTokens ?? []), id];
+      }
+      k.addLog(game, `${player.name} erzeugt ${n}× ${effect.def.name} (${name}).`);
+      return false;
+    }
+    case "deadBack": {
+      const card = game.cards[ctx.subjectCard];
+      const holder = card && game.seats.map(id => game.players[id]).find(each => each.graveyard.includes(card.id));
+      if (!holder) return false;
+      holder.graveyard.splice(holder.graveyard.indexOf(card.id), 1);
+      if (effect.to === "hand") holder.hand.push(card.id);
+      else {
+        const home = card.origOwner ?? card.owner;
+        k.enterFor(game, card, effect.mine ? ctx.controller : home);
+        if (effect.counters) k.putCounters(game, card, "+1/+1", effect.counters);
+      }
+      k.addLog(game, `${k.nameOf(game, card.id)} kehrt ${effect.to === "hand" ? "auf die Hand" : "aufs Schlachtfeld"} zurück (${name}).`);
+      return false;
+    }
+    case "payLifeX": {
+      const n = Math.max(0, k.evalQuantity(game, ctx, effect.q));
+      ctx.didMay = false;
+      if (ctx.paidX === n) {
+        delete ctx.paidX;
+        ctx.didMay = true;
+        ctx.x = n;
+        return k.shiftLife(game, ctx.controller, -n, name) ?? false;
+      }
+      if (ctx.paidX === null || n === 0 || player.life < n) {
+        delete ctx.paidX;
+        return false;
+      }
+      return ask(["yes", "no"], 1, 1, `${n} Leben bezahlen?`, { what: "payLifeX", n }, { kind: "yesno", queue: [effect, ...rest], labels: { yes: "Bezahlen", no: "Nein" } });
+    }
+    case "graveExile": {
+      const id = k.playersOf(game, effect.who, ctx)[0];
+      const yard = game.players[id]?.graveyard ?? [];
+      const gone = yard.filter(card => k.cardFilterOk(k.defOf(game, game.cards[card]), effect.filter));
+      for (const card of gone) yard.splice(yard.indexOf(card), 1);
+      game.players[id]?.exile.push(...gone);
+      ctx.exiledCards = [...(ctx.exiledCards ?? []), ...gone];
+      k.addLog(game, `${name} schickt ${gone.length} Karten aus dem Friedhof ins Exil.`);
+      return false;
+    }
+    case "graveRise": {
+      const risen = game.seats.flatMap(id => game.players[id].graveyard.filter(card => k.cardFilterOk(k.defOf(game, game.cards[card]), effect.filter)).map(card => [id, card]));
+      for (const [id, card] of risen) game.players[id].graveyard.splice(game.players[id].graveyard.indexOf(card), 1);
+      for (const [id, card] of risen) k.enterFor(game, game.cards[card], id);
+      k.addLog(game, `${risen.length} Karten kehren aus den Friedhöfen zurück (${name}).`);
+      return false;
+    }
+    case "tokensForGone":
+      for (const [id, n] of Object.entries(ctx.destroyedOf ?? {})) if (!game.players[id].eliminated) k.runEffects(game, [{ ...effect.token, n }], { ...ctx, controller: id });
+      return false;
+    case "tide":
+      game.turn.tides = [...(game.turn.tides ?? []), { all: true, spec: { kind: "land", subtypes: [effect.land] }, units: [effect.color] }];
+      k.addLog(game, `${name}: ${effect.land[0].toUpperCase()}${effect.land.slice(1)} gibt bis zum Zugende ein Mana mehr.`);
+      return false;
+    case "doublePool":
+      for (const color of ["W", "U", "B", "R", "G", "C"]) player.pool[color] = (player.pool[color] ?? 0) * 2;
+      return false;
+    case "doom":
+      player.doomed = game.turn.number;
+      return false;
+    case "cleanse":
+      for (const id of game.seats.filter(seat => seat !== ctx.controller)) Object.assign(game.players[id], { poison: 0, energy: 0, experience: 0 });
+      return false;
+    case "handDrop": {
+      const options = player.hand.filter(id => {
+        const { types } = k.defOf(game, game.cards[id]);
+        return !types.instant && !types.sorcery;
+      });
+      if (options.length === 0) return false;
+      return ask(options, 0, Math.min(effect.max, options.length), "Welche Karten kommen aus der Hand aufs Schlachtfeld?", { what: "handDrop" });
+    }
+    case "sink": {
+      const id = ctx.targets[effect.t];
+      const owner = game.players[game.cards[id]?.origOwner ?? game.cards[id]?.owner];
+      if (owner?.library.at(-1) !== id) return false;
+      owner.library.pop();
+      owner.library.splice(Math.max(0, owner.library.length - effect.n), 0, id);
+      return false;
+    }
+    case "elseSacrifice":
+      if (ctx.didMay === false && game.cards[ctx.source] && k.onBattlefield(game, ctx.source)) k.sacrifice(game, game.cards[ctx.source]);
+      return false;
+    case "repeatAll":
+      if (ctx.again === null) {
+        delete ctx.again;
+        return false;
+      }
+      if (ctx.again) {
+        ctx.again = false;
+        return k.runSequence(game, [...effect.effects, effect], ctx, rest);
+      }
+      return ask(["yes", "no"], 1, 1, "Den Vorgang wiederholen?", { what: "repeatAll" }, { kind: "yesno", queue: [effect, ...rest], labels: { yes: "Wiederholen", no: "Aufhören" } });
+    case "randomBack": {
+      const options = player.graveyard.filter(id => effect.types.some(type => k.defOf(game, game.cards[id]).types[type]));
+      if (options.length === 0) return false;
+      const id = options[Math.floor(Math.random() * options.length)];
+      player.graveyard.splice(player.graveyard.indexOf(id), 1);
+      player.hand.push(id);
+      k.addLog(game, `${player.name} nimmt zufällig ${k.nameOf(game, id)} auf die Hand (${name}).`);
+      return false;
+    }
     case "lifeSet":
       for (const id of k.playersOf(game, effect.who, ctx)) {
         const target = game.players[id];
@@ -164,7 +281,7 @@ export function runPeak(game, effect, ctx, rest, k) {
       ctx.lastExiled = [];
       ctx.stealFrom = id;
       if (options.length === 0) return false;
-      return ask(options, effect.filter && Object.keys(effect.filter).length ? 0 : 1, 1, `Welche Karte von ${holder.name} geht verdeckt ins Exil?`, { what: "peakSteal", to: effect.to, from: id, pool: effect.n < 999 ? pool : null, mix: effect.who.k === "you" });
+      return ask(options, effect.filter && Object.keys(effect.filter).length ? 0 : 1, 1, `Welche Karte von ${holder.name} geht verdeckt ins Exil?`, { what: "peakSteal", to: effect.to, rest: effect.rest, from: id, pool: effect.n < 999 ? pool : null, mix: effect.who.k === "you" });
     }
     case "shuffleTheirs": {
       const id = ctx.stealFrom ?? ctx.targets?.find(target => game.players[target]);
@@ -331,6 +448,20 @@ export function peakStep(game, step, ids, userId, ctx, k) {
       bringBack(game, taken, step.effect, ctx, k);
       return true;
     }
+    case "handDrop":
+      for (const id of ids) {
+        const mine = game.players[ctx.controller];
+        mine.hand.splice(mine.hand.indexOf(id), 1);
+        k.enterFor(game, game.cards[id], ctx.controller);
+        k.addLog(game, `${mine.name} legt ${k.nameOf(game, id)} aufs Schlachtfeld.`);
+      }
+      return true;
+    case "payLifeX":
+      ctx.paidX = ids[0] === "yes" ? step.n : null;
+      return true;
+    case "repeatAll":
+      ctx.again = ids[0] === "yes" ? true : null;
+      return true;
     case "peakTake":
       takeLooked(game, ids, step, ctx, k);
       return true;
@@ -354,8 +485,11 @@ export function peakStep(game, step, ids, userId, ctx, k) {
       if (step.pool) {
         const left = step.pool.filter(id => !ids.includes(id));
         holder.library = holder.library.filter(id => !left.includes(id));
-        k.shuffle(left);
-        holder.library.unshift(...left);
+        if (step.rest === "graveyard") holder.graveyard.push(...left);
+        else {
+          k.shuffle(left);
+          holder.library.unshift(...left);
+        }
       } else if (step.mix) k.shuffle(holder.library);
       k.addLog(game, `${game.players[ctx.controller].name} schickt ${ids.length} Karte(n) aus der Bibliothek von ${holder.name} verdeckt ins Exil.`);
       return true;
@@ -404,6 +538,9 @@ export function peakAmount(game, ctx, q, k) {
   switch (q.what) {
     case "sum": return Math.max(0, q.parts.reduce((sum, part) => sum + k.evalQuantity(game, ctx, part), q.plus));
     case "dealt": return game.dealtTally ?? 0;
+    case "colorsOf": return new Set(me.battlefield.filter(id => !(q.other && id === ctx.source) && k.fitsSpec(game, id, q.spec, ctx.controller, game.cards[ctx.source] ?? null)).flatMap(id => k.colorsOfCard(game, game.cards[id]))).size;
+    case "commanderMv": return Math.max(0, ...[...me.battlefield, ...me.command].map(id => game.cards[id]).filter(card => card?.cmd).map(card => k.defOf(game, card).manaValue ?? 0));
+    case "milledOf": return (ctx.milledIds ?? []).filter(id => game.cards[id] && (q.type === "nonland" ? !k.defOf(game, game.cards[id]).types.land : k.defOf(game, game.cards[id]).types[q.type])).length;
     case "destroyed": return q.nontoken ? ctx.destroyedNontoken ?? 0 : ctx.destroyedCount ?? 0;
     case "oppGraveTypes": return typesIn(game, game.seats.filter(id => id !== ctx.controller).flatMap(id => game.players[id].graveyard), k).size;
     case "tokensMade": return game.turn.tokensMade?.[ctx.controller] ?? 0;
@@ -432,6 +569,24 @@ export function peakHolds(game, ctx, cond, k) {
   const it = game.cards[ctx.targets?.[0]] ?? game.cards[ctx.subjectCard] ?? source;
   switch (cond.what) {
     case "life": return me.life >= cond.n;
+    case "greatest": {
+      const powers = k.creatures(game).map(card => [k.powerOf(game, card), card.owner]);
+      const top = Math.max(...powers.map(([power]) => power));
+      return powers.some(([power, owner]) => power === top && owner === ctx.controller);
+    }
+    case "inCombat": return ["attackers", "blockers", "combat", "damage"].includes(game.turn.phase) || Boolean(game.combat);
+    case "notTheirTurn": return game.turn.active !== (game.players[ctx.subject] ? ctx.subject : game.cards[ctx.subjectCard]?.owner);
+    case "gainedAndLost": return k.lifeLost(game, ctx.controller) > 0 && me.lifeGainTurn === game.turn.number && (me.lifeGained ?? 0) > 0;
+    case "lostNone": return k.lifeLost(game, ctx.controller) === 0;
+    case "lostSome": return k.lifeLost(game, ctx.controller) > 0;
+    case "controlledIt": return ctx.snap?.[ctx.targets?.[0]]?.controller === ctx.controller;
+    case "freshSelf": return Boolean(source) && k.enteredThisTurn(game, source);
+    case "notCast": return Boolean(game.cards[ctx.subjectCard]) && !game.cards[ctx.subjectCard].castZone;
+    case "spellMv": {
+      const spell = game.stack.find(item => item.sid === ctx.targets?.[cond.t] || item.cardId === ctx.targets?.[cond.t]);
+      const def = spell && k.defOf(game, game.cards[spell.cardId]);
+      return Boolean(def) && (def.manaValue ?? 0) + (spell.x ?? 0) * (def.manaCost?.match(/\{X\}/g)?.length ?? 0) <= k.evalQuantity(game, ctx, cond.q);
+    }
     case "oppMonarch": return Boolean(game.monarch) && game.monarch !== ctx.controller;
     case "targetMv": {
       const card = game.cards[ctx.targets?.[cond.t]];
@@ -462,6 +617,7 @@ export function gainBarred(game, userId, k) {
   if (game.turn.noGain?.includes(userId)) return true;
   return k.gameUses(game, "noGain", rules => rules.noGain) && game.seats.some(seat => game.players[seat].battlefield.some(id => {
     const rule = k.defOf(game, game.cards[id]).rules?.noGain;
+    if (rule === "enchanted") return game.cards[id].attachedTo === userId;
     return rule && (rule === "any" || (rule === "opp") === (seat !== userId));
   }));
 }

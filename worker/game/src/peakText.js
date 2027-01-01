@@ -76,6 +76,15 @@ export function peakCondition(raw) {
   if ((m = t.match(/^(?:~|it) has fewer than (\w+) ([+-]1\/[+-]1|[a-z]+) counters on it$/)) && numOf(m[1])) return peak("fewerCounters", { n: numOf(m[1]), counter: m[2] });
   if (/^you've drawn more than one card this turn$/.test(t)) return peak("drawnMore", { n: 1 });
   if (/^that player has no cards in hand$/.test(t)) return peak("theirHandEmpty");
+  if (/^you control a creature with the greatest power among creatures on the battlefield$/.test(t)) return peak("greatest");
+  if (/^(?:it|he|she) was cast$/.test(t)) return { kind: "wasCast" };
+  if (/^(?:it's not their turn|it isn't their turn|it isn't that player's turn|it's not that player's turn)$/.test(t)) return peak("notTheirTurn");
+  if (/^you gained and lost life this turn$/.test(t)) return peak("gainedAndLost");
+  if (/^you didn't lose life this turn$/.test(t)) return peak("lostNone");
+  if (/^you (?:lost life|'ve lost life) this turn$/.test(t)) return peak("lostSome");
+  if (/^you controlled that (?:permanent|creature)$/.test(t)) return peak("controlledIt");
+  if (/^~ entered this turn$/.test(t)) return peak("freshSelf");
+  if (/^(?:it|that creature) wasn't cast$/.test(t)) return peak("notCast");
   if (/^an opponent is the monarch$/.test(t)) return peak("oppMonarch");
   if ((m = t.match(/^(?:it|that creature) had an? ([+-]1\/[+-]1 |[a-z]+ )?counter on it$/))) return peak("hadCounter", { counter: m[1]?.trim() ?? null });
   if ((m = t.match(/^(?:it|that creature) didn't have ([a-z ]+)$/)) && h_keyword(m[1])) return peak("hadNoKeyword", { word: m[1] });
@@ -91,6 +100,18 @@ export function peakQuantity(t, parseSpec, again) {
     const inner = again(m[2]);
     return inner && { kind: "peak", what: "sum", parts: [inner], plus: numOf(m[1]) };
   }
+  if ((m = t.match(/^the number of colors among (other )?(.+?) you control$/))) {
+    const spec = parseSpec(`target ${m[2].replace(/s$/, "")}`);
+    return spec && !spec.ctrl ? { kind: "peak", what: "colorsOf", spec: { ...spec, ctrl: "you" }, ...(m[1] ? { other: true } : {}) } : null;
+  }
+  if ((m = t.match(/^the number of (other )?([a-z]+s(?:, [a-z]+s)*,? and [a-z]+s) you control$/))) {
+    const words = m[2].split(/,? and |, /).map(word => word.replace(/s$/, ""));
+    const spec = parseSpec(`target ${words[0]}`);
+    if (!spec?.subtypes || words.some(word => !parseSpec(`target ${word}`)?.subtypes)) return null;
+    return { kind: "count", spec: { kind: "permanent", subtypes: words, ...(m[1] ? { another: true } : {}) }, who: "you" };
+  }
+  if (/^the (?:greatest )?mana value (?:of a commander you own on the battlefield or in the command zone|among your commanders)$/.test(t)) return { kind: "peak", what: "commanderMv" };
+  if ((m = t.match(/^the number of (?:creature|land|nonland) cards (?:put into (?:your|a|their) graveyards? this way|milled this way)$/))) return { kind: "peak", what: "milledOf", type: t.match(/of (\w+) cards/)[1] };
   if ((m = t.match(/^(the number of .+) plus (the number of .+)$/))) {
     const parts = [again(m[1]), again(m[2])];
     return parts.every(Boolean) ? { kind: "peak", what: "sum", parts, plus: 0 } : null;
@@ -119,6 +140,15 @@ export function peakTrigger(condition, h) {
   let m;
   const scope = owner => ({ owner, another: false });
   const again = text => h.triggerEvent("Whenever", text);
+  if (/^you cast a spell during combat$/.test(condition)) return { ...again("you cast a spell"), needs: { kind: "peak", what: "inCombat" } };
+  if ((m = condition.match(/^(.+ dies|.+ is put into a graveyard from the battlefield|one or more .*cards (?:are put into your graveyard from anywhere|leave your graveyard)) during your turn$/))) {
+    const found = again(m[1]);
+    if (!found || found.needs || found.cond) return null;
+    return { ...found, [found.event.startsWith("w:") ? "cond" : "needs"]: { kind: "yourTurn" } };
+  }
+  if ((m = condition.match(/^an? ([+-]1\/[+-]1) counter is put on (a|another) creature( you control)?$/))) return { event: "countersPut", counterKind: m[1], each: true, scope: { owner: m[3] ? "you" : "any", another: m[2] === "another", creatureType: "creature" } };
+  if ((m = condition.match(/^one or more ([+-]1\/[+-]1) counters are put on another non-([a-z]+) creature you control$/)) && h.isSubtype(m[2])) return { event: "countersPut", counterKind: m[1], scope: { owner: "you", another: true, spec: { kind: "creature", nonSubtypes: [m[2]] } } };
+  if ((m = condition.match(/^one or more ([a-z]+) or ([a-z]+) creatures you control deal combat damage to a player$/)) && h.isSubtype(m[1]) && h.isSubtype(m[2])) return again(`one or more ${m[1]}s or ${m[2]}s you control deal combat damage to a player`);
   if ((m = condition.match(/^(a|another) creature you control that's enchanted or equipped attacks$/))) return { event: "creatureAttacks", scope: { owner: "you", another: m[1] === "another", spec: { kind: "creature", peak: { gear: true } } } };
   if ((m = condition.match(/^(an opponent|a player) commits a crime$/))) return { event: "w:crime", who: m[1] === "an opponent" ? "opp" : "any" };
   if ((m = condition.match(/^a player attacks with (\w+) or more creatures$/)) && numOf(m[1])) return { event: "youAttack", minAttackers: numOf(m[1]), scope: scope("any") };
@@ -180,6 +210,25 @@ export function peakEarly(line, result, h) {
       return true;
     }
   }
+  if (/^a deck can have (?:up to \w+|any number of) cards named ~$/.test(s)) return true; // Regel für den Deckbau
+  if ((m = line.trim().match(/^[\d,]+ [A-Z][a-z]+ — (.+)$/))) return [m[1]]; // „10,000 Needles — …“
+  if (/^you may spend mana as though it were mana of any (?:color|type)$/.test(s)) return (result.anyMana = "you");
+  if (/^auras attached to permanents you control have (?:umbra|totem) armor$/.test(s)) return (result.umbraAll = true);
+  if (/^players may spend mana as though it were mana of any color$/.test(s)) return (result.anyMana = "all");
+  if (/^spells(?: and abilities)? can't be countered$/.test(s)) return (result.nothingCountered = /abilities/.test(s) ? "all" : "spells");
+  if (/^enchanted player can't gain life$/.test(s)) return (result.noGain = "enchanted");
+  if ((m = line.trim().match(/^((?:equipped|enchanted) creature|~) gets? \+x\/\+(x|0), where x is the number of ([a-z]+) counters on ~\.?$/i))) return [`${m[1]} gets +1/+${m[2].toLowerCase() === "x" ? 1 : 0} for each ${m[3]} counter on ~.`];
+  if ((m = line.trim().match(/^~ and enchanted creature each get (\+\d\/\+\d) for each (.+?) you control and (\+\d\/\+\d) for each (.+?) you control\.?$/i))) return ["~", "Enchanted creature"].flatMap(who => [`${who} gets ${m[1]} for each ${m[2]} you control.`, `${who} gets ${m[3]} for each ${m[4]} you control.`]);
+  if ((m = s.match(/^when (?:~|it) has (\w+) or more ([a-z]+) counters on it, (.+)$/)) && numOf(m[1])) {
+    const inner = h.parseEffectText(m[3].replace(/\b(sacrifice|exile|untap|tap) it\b/, "$1 ~"));
+    if (inner.unparsed.length || inner.specs.length) return null;
+    result.reaches = [...(result.reaches ?? []), { counter: m[2], n: numOf(m[1]), effects: inner.effects }];
+    return true;
+  }
+  if ((m = s.match(/^when you control (\w+) or more ([a-z]+), sacrifice ~$/)) && numOf(m[1]) && h.isSubtype(h.singular(m[2]))) {
+    result.reaches = [...(result.reaches ?? []), { subtype: h.singular(m[2]), n: numOf(m[1]), effects: [{ type: "sacrificeSelf" }] }];
+    return true;
+  }
   if ((m = line.trim().match(/^when ~ enters (?:and when|or) you sacrifice (?:it|~), (.+)$/i))) return [`When ~ enters, ${m[1]}`, `When you sacrifice ~, ${m[1]}`];
   if (/^you can't lose the game and your opponents can't win the game$/.test(s)) return (result.cantLose = true);
   if ((m = s.match(/^you may (?:cast (.+) spells without paying their mana costs|pay \{0\} rather than pay the mana cost for (.+) spells you cast)$/))) {
@@ -235,6 +284,225 @@ export function peakSentence(raw, specs, h) {
     return who && numOf(m[2]) ? [{ type: "poison", kind: "experience", who, n: numOf(m[2]) }] : fail();
   }
   if ((m = text.match(/^you ((?:return|create|destroy|exile|put|untap|tap) .+)$/i))) return again(m[1]);
+  if (h.manaRider) {
+    const rider = h.manaRider(text);
+    if (rider) return [{ type: "manaRider", rider }];
+  }
+  if ((m = text.match(/^(target opponent|each opponent) gets (an emblem with .+)$/i))) {
+    const made = h.emblem(`You get ${m[2]}`);
+    const who = made && whoOf(m[1].toLowerCase(), specs, h);
+    return who ? [{ ...made[0], who }] : fail();
+  }
+  // benannte Token mit eigenem Regeltext
+  if ((m = text.match(/^create (an?|two|three) (tapped )?((?:colorless|white|blue|black|red|green|legendary|and|,| )*)(equipment )?artifact tokens? named ([A-Z][\w' ]+?) with "(.+)"(?: and (equip \{\d+\}))?$/i))) {
+    const def = { name: m[5], typeLine: `Token Artifact${m[4] ? " — Equipment" : ""}`, oracleText: [m[6].replace(/\bthis (?:artifact|token|equipment)\b/gi, "~").replace(/'([^']*\{[^']*)'/g, '"$1"'), m[7] ? m[7][0].toUpperCase() + m[7].slice(1) : null].filter(Boolean).join("\n") };
+    return h.understood(def) ? [{ type: "madeToken", n: numOf(m[1]), def, ...(m[2] ? { tapped: true } : {}) }] : fail();
+  }
+  if ((m = text.match(/^create ([A-Z][\w' ,-]+?), a (tapped )?legendary (?:(\d+)\/(\d+) )?((?:white|blue|black|red|green|colorless|and|,| )+)([A-Z][\w' ]+?) (artifact )?creature token(?: with (.+))?$/i))) {
+    const own = m[8] ?? "";
+    const quoted = own.match(/"(.+)"/)?.[1];
+    const plain = own.replace(/,? ?(?:and )?"(.+)"/, "").split(/, and |, | and /).filter(Boolean);
+    const sized = m[3] !== undefined ? [Number(m[3]), Number(m[4])] : /power and toughness are each equal/.test(quoted ?? "") ? [0, 0] : null;
+    if (!sized) return fail();
+    const short = m[1].split(",")[0];
+    const words = plain.map(word => word[0].toUpperCase() + word.slice(1));
+    const def = {
+      name: m[1], power: sized[0], toughness: sized[1], legendary: true, artifact: Boolean(m[7]),
+      typeLine: `Token Legendary ${m[7] ? "Artifact " : ""}Creature — ${m[6]}`,
+      keywords: plain.map(word => word.toLowerCase()).filter(word => h.isKeyword(word)),
+      oracleText: [words.join(", "), quoted?.split(short).join("~").replace(/\bthis (?:creature|token)\b/gi, "~")].filter(Boolean).join("\n")
+    };
+    return h.understood(def) ? [{ type: "madeToken", n: 1, def, ...(m[2] ? { tapped: true } : {}) }] : fail();
+  }
+  if ((m = s.match(/^create (an?|two|three|that many) (tapped )?(junk|mutagen) tokens?$/))) return m[1] === "that many" ? fail() : [{ type: "namedToken", n: numOf(m[1]), name: m[3][0].toUpperCase() + m[3].slice(1), ...(m[2] ? { tapped: true } : {}) }];
+  // „… at the beginning of the next end step“ am Satzende
+  if ((m = s.match(/^return (?:it|that card) to (?:its owner's (hand)|the battlefield under (its owner's|your) control)(?: with an additional \+1\/\+1 counter on it)?( at the beginning of the next end step)?$/)) && specs.length === 0 && h.pronoun()?.died) {
+    const back = { type: "deadBack", to: m[1] ? "hand" : "battlefield", ...(m[2] === "your" ? { mine: true } : {}), ...(/additional/.test(s) ? { counters: 1 } : {}) };
+    return m[3] ? [{ type: "later", at: "end", effects: [back] }] : [back];
+  }
+  if ((m = text.match(/^(return ~ to .+) at the beginning of the next end step$/i))) {
+    const effects = h.sentence(m[1], specs);
+    return effects && specs.length === mark ? [{ type: "later", at: "end", effects }] : fail();
+  }
+  if ((m = s.match(/^you may pay x life, where x is (.+)$/))) {
+    const q = m[1] === "its power" ? { kind: "stat", ref: "it", stat: "power" } : m[1] === "~'s power" ? { kind: "stat", ref: "self", stat: "power" } : h.parseQuantity(m[1], phrase => h.parseTargetSpec(phrase));
+    return q ? [{ type: "payLifeX", q }] : fail();
+  }
+  if ((m = s.match(/^exile all (.+?) cards from (target player's|target opponent's|that player's) graveyard$/))) {
+    const filter = pileFilter(`${m[1]} cards`, h);
+    const who = filter && whoOf(m[2].replace(/'s$/, ""), specs, h);
+    return who && Object.keys(filter).length === 1 ? [{ type: "graveExile", who, filter: filter.filter }] : fail();
+  }
+  if ((m = s.match(/^return all (.+?) cards from all graveyards to the battlefield under their owners' control$/))) {
+    const filter = pileFilter(`${m[1]} cards`, h);
+    return filter && Object.keys(filter).length === 1 ? [{ type: "graveRise", filter: filter.filter }] : fail();
+  }
+  if (/^exile all opponents' graveyards$/.test(s)) return again("Exile each opponent's graveyard");
+  if ((m = text.match(/^(.+?) gains your choice of ([a-z ]+) or ([a-z ]+) until end of turn$/i))) {
+    const first = h.sentence(`${m[1]} gains ${m[2]} until end of turn`, specs);
+    const used = specs.length;
+    const second = first && h.sentence(`${m[1]} gains ${m[3]} until end of turn`, specs);
+    if (!second || first.length !== 1 || second.length !== 1) return fail();
+    specs.length = used;
+    return [{ type: "either", options: [{ effects: first }, { effects: [{ ...second[0], ...(first[0].t !== undefined ? { t: first[0].t } : {}) }] }] }];
+  }
+  if ((m = s.match(/^counter that spell or ability unless its controller pays (\{\d+\})$/))) return [{ type: "toll", who: { k: "subject" }, options: [{ extras: [], mana: m[1] }], effects: [{ type: "counterAimed" }] }];
+  if ((m = s.match(/^remove (target .+?) from combat$/))) {
+    const t = h.addTarget(specs, m[1].replace("attacking or blocking", "attacking or blocking"));
+    return t === null ? fail() : [{ type: "tapEach", t, act: "free" }];
+  }
+  if (/^goad each creature that player controls$/.test(s)) return [{ type: "goad", eachOfSubject: true }];
+  if ((m = s.match(/^(destroy|exile) target creature (?:with|that has) no counters on it$/))) {
+    const effects = again(`${m[1]} target creature`);
+    if (!effects) return fail();
+    specs[specs.length - 1] = { ...specs[specs.length - 1], peak: { bare: true } };
+    return effects;
+  }
+  if ((m = s.match(/^you gain life equal to the (power|toughness) of (target .+)$/))) {
+    const t = h.addTarget(specs, m[2]);
+    return t === null ? fail() : [{ type: "life", who: { k: "you" }, n: "X", xRef: { kind: "stat", ref: "it", stat: m[1] } }];
+  }
+  if ((m = text.match(/^(.+? gets?) \+(1|0)\/\+(1|0) until end of turn for each (.+)$/i)) || (m = text.match(/^until end of turn, (.+? gets?) \+(1|0)\/\+(1|0) for each (.+)$/i))) {
+    const many = m[4].match(/^(other attacking )?(.+?)( you control)?$/);
+    if (/ on (?:it|them)|this way/.test(m[4])) return fail();
+    const plural = many[1] ? null : m[4].replace(/^(other |another )?([^ ]+(?: [^ ]+)??)( you control| on the battlefield| in your hand| in your graveyard|$)/, (_, other, word, tail) => `${other ?? ""}${word.replace(/y$/, "ie").replace(/s$/, "s")}${word.endsWith("s") ? "" : "s"}${tail}`);
+    return plural ? again(`${m[1]} +${m[2] === "1" ? "X" : "0"}/+${m[3] === "1" ? "X" : "0"} until end of turn, where X is the number of ${plural}`) : fail();
+  }
+  if ((m = s.match(/^investigate (twice|three times|x times, where x is .+|once for each .+)$/))) {
+    if (!/^(?:x|once)/.test(m[1])) return [{ type: "namedToken", n: m[1] === "twice" ? 2 : 3, name: "Clue" }];
+    return again(m[1].startsWith("x") ? `Create x Clue tokens, ${m[1].slice(9)}` : `Create a Clue token ${m[1].slice(5)}`);
+  }
+  if ((m = text.match(/^put all ([\w ,]+?) cards (?:revealed this way|from among them) (into your hand|onto the battlefield) and the rest (into your graveyard|on the bottom of your library(?: in (?:any|a random) order)?)$/i))) {
+    const filter = pileFilter(`${m[1].toLowerCase()} cards`, h);
+    return filter ? [{ type: "peakTake", ...filter, all: true, to: /hand/.test(m[2]) ? "hand" : "battlefield" }, { type: "lookRest", to: /graveyard/.test(m[3]) ? "graveyard" : "bottom" }] : fail();
+  }
+  if (/^target player becomes the monarch$/.test(s)) {
+    const who = whoOf("target player", specs, h);
+    return who ? [{ type: "asEach", who, effects: [{ type: "monarch" }] }] : fail();
+  }
+  if ((m = s.match(/^double the number of each kind of counter on (up to two )?(target .+)$/))) {
+    const group = specs.length;
+    return Array.from({ length: m[1] ? 2 : 1 }, () => {
+      const t = h.addTarget(specs, m[2].replace(/^target creatures and\/or artifacts/, "target artifact or creature"));
+      if (t !== null && m[1]) specs[t] = { ...specs[t], optional: true, limitGroup: group };
+      return t;
+    }).reduce((list, t) => (list && t !== null ? [...list, { type: "doubleCounters", t, kinds: true }] : null), []) ?? fail();
+  }
+  if ((m = text.match(/^(return all creatures to their owners' hands) except for (.+)$/i))) {
+    const words = m[2].split(/,? and |, /).map(word => h.singular(word.toLowerCase()));
+    const effects = words.every(word => h.isSubtype(word)) && again(m[1]);
+    return effects?.length === 1 ? [{ ...effects[0], except: words }] : fail();
+  }
+  if ((m = text.match(/^you and that player each draw (a card|that many cards|two cards)$/i))) {
+    const parts = [`Draw ${m[1]}`, `That player draws ${m[1]}`].map(part => h.sentence(part, specs));
+    return parts.every(Boolean) ? parts.flat() : fail();
+  }
+  if (/^put that many \+1\/\+1 counters on it$/.test(s) && h.pronoun()?.much && h.pronoun().it === "subject") return [{ type: "countersLast", n: "X", kind: "+1/+1", xRef: { kind: "eventAmount" } }];
+  if ((m = s.match(/^each player chooses (two|three|four|five|six) (lands|creatures) they control, then sacrifices the rest$/))) return [{ type: "keepN", who: { k: "each" }, n: numOf(m[1]), what: m[2].replace(/s$/, ""), exact: true }];
+  if ((m = s.match(/^until end of turn, whenever a player taps an? (plains|island|swamp|mountain|forest) for mana, that player adds an additional \{([WUBRG])\}$/i))) return [{ type: "tide", land: m[1], color: m[2].toUpperCase() }];
+  if (/^double the amount of each type of unspent mana you have$/.test(s)) return [{ type: "doublePool" }];
+  if ((m = s.match(/^target player takes (an|two) extra turns? after this one$/))) {
+    const who = whoOf("target player", specs, h);
+    return who ? [{ type: "asEach", who, effects: Array.from({ length: m[1] === "two" ? 2 : 1 }, () => ({ type: "extraTurn" })) }] : fail();
+  }
+  if (/^at the beginning of that turn's end step, you lose the game$/.test(s)) return [{ type: "doom" }];
+  if ((m = text.match(/^(exile .*?target .+?, then return it to the battlefield) tapped (under its owner's control)$/i))) {
+    const effects = again(`${m[1]} ${m[2]}`);
+    return effects?.length === 1 && effects[0].type === "flicker" ? [{ ...effects[0], tapped: true }] : fail();
+  }
+  if ((m = s.match(/^regenerate (target (?:artifact|permanent)(?: you control)?)$/))) {
+    const t = h.addTarget(specs, m[1]);
+    return t === null ? fail() : [{ type: "regenerate", t }];
+  }
+  if ((m = text.match(/^(put target .+? card from a graveyard onto the battlefield) under its owner's control$/i))) {
+    const effects = again(`${m[1]} under your control`);
+    return effects?.length === 1 && effects[0].type === "reanimate" ? [{ ...effects[0], ownerControl: true }] : fail();
+  }
+  if ((m = s.match(/^discard (two|three) cards at random$/))) return Array.from({ length: numOf(m[1]) }, () => ({ type: "discardRandom" }));
+  if (/^each opponent loses all counters$/.test(s)) return [{ type: "cleanse" }];
+  if ((m = s.match(/^draw cards equal to the (power|toughness|mana value) of (target .+)$/))) {
+    const t = h.addTarget(specs, m[2]);
+    return t === null ? fail() : [{ type: "draw", who: { k: "you" }, n: "X", xRef: { kind: "stat", ref: "it", stat: m[1] === "mana value" ? "mv" : m[1] } }];
+  }
+  if ((m = text.match(/^you gain (\w+) life, draw (\w+) cards, then (.+)$/i))) {
+    const parts = [`You gain ${m[1]} life`, `Draw ${m[2]} cards`, m[3][0].toUpperCase() + m[3].slice(1)].map(part => h.sentence(part, specs));
+    return parts.every(Boolean) ? parts.flat() : fail();
+  }
+  if ((m = s.match(/^put (?:up to (\w+)|any number of) permanent cards from your hand onto the battlefield$/))) return [{ type: "handDrop", max: m[1] ? numOf(m[1]) : 99 }];
+  if ((m = s.match(/^return (three|four|five|six) target (nonland permanents|creatures) to their owners' hands$/))) {
+    const out = [];
+    for (let i = 0; i < numOf(m[1]); i += 1) {
+      const t = h.addTarget(specs, `target ${m[2] === "creatures" ? "creature" : "nonland permanent"}`);
+      if (t === null) return fail();
+      specs[t] = { ...specs[t], limitGroup: mark };
+      out.push({ type: "bounce", t });
+    }
+    return out;
+  }
+  if ((m = s.match(/^put (target .+) into its owner's library (second|third|fourth) from the top$/))) {
+    const t = h.addTarget(specs, m[1]);
+    return t === null ? fail() : [{ type: "tuck", t, pos: "top" }, { type: "sink", t, n: { second: 1, third: 2, fourth: 3 }[m[2]] }];
+  }
+  if (/^(?:then )?put (?:all cards revealed this way that weren't put onto the battlefield|the rest) into your graveyard$/.test(s)) return [{ type: "lookRest", to: "graveyard" }];
+  if (/^then shuffle the rest into your library$/.test(s)) return [{ type: "lookRest", to: "bottom" }, { type: "shuffleLib" }];
+  if ((m = text.match(/^(put any number of .+? cards from among them onto the battlefield) and the rest into your hand$/i))) {
+    const effects = again(m[1]);
+    return effects ? [...effects, { type: "peakTake", filter: {}, all: true, to: "hand" }] : fail();
+  }
+  if ((m = s.match(/^look at the top (\w+) cards of (that player's|target opponent's) library, exile one of them face down, then put the rest into their graveyard$/)) && numOf(m[1])) {
+    const who = whoOf(m[2].replace(/'s$/, ""), specs, h);
+    return who ? [{ type: "peakSteal", who, n: numOf(m[1]), rest: "graveyard" }] : fail();
+  }
+  if ((m = text.match(/^that player (may search their library for .+)$/i)) && specs.length > 0) return again(`Its controller ${m[1]}`);
+  if ((m = text.match(/^you add ((?:\{[wubrgc]\})+) and (draw .+)$/i))) {
+    const parts = [`Add ${m[1]}`, m[2][0].toUpperCase() + m[2].slice(1)].map(part => h.sentence(part, specs));
+    return parts.every(Boolean) ? parts.flat() : fail();
+  }
+  if ((m = text.match(/^you gain (\w+) life and get ((?:\{e\})+)$/i))) {
+    const parts = [`You gain ${m[1]} life`, `You get ${m[2].toUpperCase()}`].map(part => h.sentence(part, specs));
+    return parts.every(Boolean) ? parts.flat() : fail();
+  }
+  if (/^if you can't, sacrifice ~$/.test(s)) return [{ type: "elseSacrifice" }];
+  if (/^you may repeat this process any number of times$/.test(s)) return [{ type: "repeatAll" }];
+  if (/^then if an opponent controls more lands than you, repeat this process once$/.test(s)) return null;
+  if ((m = text.match(/^(.+) for each permanent put into a graveyard this way(.*)$/i))) return again(`${m[1]} for each permanent destroyed this way${m[2]}`);
+  if ((m = text.match(/^for each permanent put into a graveyard this way, (.+)$/i))) return again(`For each permanent destroyed this way, ${m[1]}`);
+  if ((m = text.match(/^add x mana of any one color, where x is (.+)$/i))) {
+    const q = h.parseQuantity(m[1].toLowerCase(), phrase => h.parseTargetSpec(phrase));
+    return q ? [{ type: "manaAny", n: q }] : fail();
+  }
+  if ((m = text.match(/^(target .+?|enchanted creature|~) gets ([+-][\dx]+\/[+-][\dx]+) or ([+-][\dx]+\/[+-][\dx]+) until end of turn(, where x is .+)?$/i))) {
+    const first = h.sentence(`${m[1]} gets ${m[2]} until end of turn${m[4] ?? ""}`, specs);
+    const used = specs.length;
+    const second = first && h.sentence(`${m[1]} gets ${m[3]} until end of turn${m[4] ?? ""}`, specs);
+    if (!second || first.length !== 1 || second.length !== 1) return fail();
+    specs.length = used;
+    return [{ type: "either", options: [{ effects: first }, { effects: [{ ...second[0], ...(first[0].t !== undefined ? { t: first[0].t } : {}) }] }] }];
+  }
+  if ((m = text.match(/^(untap it) and (all .+ you control)$/i))) {
+    const parts = [m[1], `Untap ${m[2]}`].map(part => h.sentence(part, specs));
+    return parts.every(Boolean) ? parts.flat() : fail();
+  }
+  if ((m = s.match(/^([a-z]+) and ([a-z]+) you control gain ([a-z ]+) until end of turn$/)) && [m[1], m[2]].every(word => h.isSubtype(h.singular(word)))) {
+    const parts = [m[1], m[2]].map(word => h.sentence(`${word[0].toUpperCase()}${word.slice(1)} you control gain ${m[3]} until end of turn`, specs));
+    return parts.every(Boolean) ? parts.flat() : fail();
+  }
+  if ((m = text.match(/^equipment you control (gain .+)$/i))) {
+    const effects = again(`Auras you control ${m[1]}`);
+    return effects?.length === 1 && effects[0].group ? [{ ...effects[0], group: { scope: "you", spec: { kind: "artifact", subtypes: ["equipment"] } } }] : fail();
+  }
+  if ((m = text.match(/^counter target spell with mana value x or less, where x is (the number of .+)$/i))) {
+    const q = h.parseQuantity(m[1].toLowerCase(), phrase => h.parseTargetSpec(phrase));
+    const effects = q && again("Counter target spell");
+    return effects?.length === 1 ? [{ type: "ifCond", cond: { kind: "peak", what: "spellMv", t: effects[0].t, q }, effects }] : fail();
+  }
+  if (/^return an? (instant or sorcery|creature|artifact) card at random from your graveyard to your hand$/.test(s)) return [{ type: "randomBack", types: s.match(/an? ([a-z ]+?) card/)[1].split(" or ") }];
+  if ((m = s.match(/^sacrifice an? (food|treasure|clue|blood) token$/))) return again(`Sacrifice a ${m[1]}`);
+  if ((m = text.match(/^(create (?:an?|two|three|that many|x) )((?:tapped )?)(?!\S*\/)([a-z ]+? creature tokens?(?: with [a-z, ]+?)?(?: and| with) "~'s power and toughness are each equal to .+")$/i))) return again(`${m[1]}${m[2]}0/0 ${m[3]}`);
+  if ((m = text.match(/^(put an? \+1\/\+1 counter on target .+?), then (double the number of \+1\/\+1 counters on) that creature$/i))) {
+    const effects = again(m[1]);
+    return effects?.length === 1 && effects[0].t !== undefined ? [...effects, { type: "doubleCounters", t: effects[0].t }] : fail();
+  }
   if ((m = text.match(/^create an x\/(\d+) (.+), where x is (.+)$/i))) {
     const effects = again(`Create a 1/${m[1]} ${m[2]}`);
     const q = h.parseQuantity(m[3].toLowerCase(), phrase => h.parseTargetSpec(phrase));
@@ -502,6 +770,18 @@ const KEEPS_GROUP = new Set(["tapEach", "tapSet", "countersEach", "countersAll",
 export function bindEach(before, whole) {
   const seen = flat(before);
   const walk = list => list.every(effect => {
+    if (["ifDid", "peakPlay", "playExiled"].includes(effect.type) || /Last$/.test(effect.type)) {
+      const prior = [...before, ...whole.slice(0, Math.max(0, whole.indexOf(effect)))].at(-1);
+      if (prior?.type === "emblem" && prior.turn) return false; // „If you do“ gehört in den Auslöser, nicht dahinter
+    }
+    if (effect.type === "elseSacrifice") return [...before, ...whole.slice(0, whole.indexOf(effect))].at(-1)?.type === "sacrificeOwn";
+    if (effect.type === "repeatAll") {
+      if (effect.effects) return true;
+      const loop = [...before, ...whole.slice(0, whole.indexOf(effect))];
+      if (loop.length === 0) return false;
+      effect.effects = loop.map(item => ({ ...item }));
+      return true;
+    }
     if (effect.type === "eachCounters") {
       const last = seen.filter(entry => entry.type !== "eachCounters").at(-1);
       if (!last) return false;
@@ -528,6 +808,22 @@ export function bindEach(before, whole) {
 
 export function describePeak(effect) {
   switch (effect.type) {
+    case "manaRider": return "Der damit bezahlte Zauber bekommt einen Vorteil.";
+    case "madeToken": return `Erzeugt ${effect.n}× ${effect.def.name}.`;
+    case "deadBack": return effect.to === "hand" ? "Die Karte kommt auf die Hand ihres Besitzers zurück." : "Die Karte kehrt aufs Schlachtfeld zurück.";
+    case "payLifeX": return "Du darfst Leben bezahlen.";
+    case "graveExile": return "Passende Karten aus dem Friedhof kommen ins Exil.";
+    case "graveRise": return "Passende Karten kehren aus allen Friedhöfen aufs Schlachtfeld zurück.";
+    case "tokensForGone": return "Ein Token je zerstörter Karte für deren Beherrscher.";
+    case "tide": return `Bis zum Zugende: Jedes für Mana getappte ${effect.land} ergibt ein zusätzliches Mana.`;
+    case "doublePool": return "Verdoppelt dein ungenutztes Mana.";
+    case "doom": return "Am Ende des nächsten Zuges verlierst du das Spiel.";
+    case "cleanse": return "Jeder Gegner verliert alle Marken.";
+    case "handDrop": return "Lege bleibende Karten aus der Hand aufs Schlachtfeld.";
+    case "sink": return "Die Karte kommt tiefer in die Bibliothek.";
+    case "elseSacrifice": return "Sonst wird diese Karte geopfert.";
+    case "repeatAll": return "Der Vorgang darf wiederholt werden.";
+    case "randomBack": return "Nimm eine zufällige passende Karte aus dem Friedhof auf die Hand.";
     case "discardRandom": return "Wirf eine zufällige Karte ab.";
     case "lifeSet": return "Setzt den Lebenspunktestand neu.";
     case "gyOpen": return "Bis zum Zugende darfst du Karten aus deinem Friedhof spielen.";
@@ -552,4 +848,13 @@ export function describePeak(effect) {
     case "stripCounters": return "Entferne Marken vom Ziel.";
     default: return null;
   }
+}
+
+/** „Whenever a creature dies this turn, …“: gilt wie ein Emblem bis zum Zugende. `undefined`: Der Satz ist kein solcher Auslöser. */
+export function turnWatch(raw, h) {
+  const text = clean(raw);
+  const m = text.match(/^whenever (.+?) this turn, (.+)$/i) || text.match(/^until end of turn, whenever (.+?), (.+)$/i);
+  if (!m || /\b(?:that|those|target|chosen)\b|player taps/i.test(m[1]) || /\btarget\b/i.test(m[2])) return undefined;
+  const made = h.emblem(`You get an emblem with "Whenever ${m[1]}, ${m[2].replace(/"/g, "'")}."`);
+  return made ? [{ ...made[0], turn: true }] : undefined;
 }

@@ -66,6 +66,10 @@ function parseSpend(text, helpers) {
       spend.ability = {};
       continue;
     }
+    if (/^activate (?:equip abilities|an equip ability)$/.test(part)) {
+      spend.ability = { equip: true };
+      continue;
+    }
     const use = part.match(/^activate (?:abilities|an ability) of (.+?)(?: sources?)?( of the chosen type)?$/);
     if (cast) {
       const words = cast[1].replace(/ spells$/, " spell").replace(/^an? /, "");
@@ -79,6 +83,37 @@ function parseSpend(text, helpers) {
     } else return null;
   }
   return spend;
+}
+
+/** „If that mana is spent on a creature spell, it gains haste“: Vorteil für den Zauber, der damit bezahlt wird. */
+export function manaRider(sentence, helpers) {
+  const m = sentence.trim().toLowerCase().replace(/\.$/, "").match(/^(?:(?:if|when) (?:any of )?(?:that|this) mana is spent (?:on|to cast)|(?:if|when) you spend this mana to cast) (your commander|an? .+?)(?: spell)?, (.+)$/);
+  if (!m) return null;
+  let words = m[1];
+  const rider = {};
+  if (words === "your commander") rider.commander = true;
+  else {
+    const mv = words.match(/^a spell with mana value (\d+) or (greater|less)$/);
+    if (mv) rider.mv = [Number(mv[1]), mv[2]];
+    else {
+      const color = words.match(/^a (white|blue|black|red|green) (.+)$/);
+      if (color) words = `a ${color[2]}`;
+      const filter = helpers.castFilter(`${words} spell`);
+      if (!filter) return null;
+      if (color) rider.color = { white: "W", blue: "U", black: "B", red: "R", green: "G" }[color[1]];
+      rider.filter = filter;
+    }
+  }
+  let act = m[2];
+  if (/^(?:it|that creature|that spell) gains haste(?: until end of turn)?$/.test(act)) return { ...rider, haste: true };
+  if (/^(?:it|that spell) can't be countered$/.test(act)) return { ...rider, sureFor: true };
+  if (/^(?:it|that creature) enters with an additional \+1\/\+1 counter on it$/.test(act)) return { ...rider, counters: 1 };
+  const often = "the number of times it's been cast from the command zone this game";
+  if (act === `it enters with a number of additional +1/+1 counters on it equal to ${often}`) return { ...rider, counters: "casts" };
+  if (act === `scry x, where x is ${often}`) return { ...rider, effects: [{ type: "scry", n: "casts" }] };
+  act = act.replace(/^copy that spell and you may choose new targets for the copy$/, "copy that spell. you may choose new targets for the copy");
+  const inner = helpers.parseEffectText(act[0].toUpperCase() + act.slice(1).replace(/\. you/, ". You"));
+  return inner.unparsed.length || inner.specs.length || inner.effects.length === 0 ? null : { ...rider, effects: inner.effects };
 }
 
 /**
@@ -117,7 +152,8 @@ export function parseManaLine(effectText, helpers) {
       if (!more || out.cond || out.instead) return null;
       out.instead = { ...more, cond };
       out.cond = { kind: "not", cond };
-    } else if (text === "when that mana is spent to cast a creature spell that shares a creature type with your commander, scry 1") out.rider = { kinScry: 1 };
+    } else if (manaRider(text, helpers)) out.rider = manaRider(text, helpers);
+    else if (text === "when that mana is spent to cast a creature spell that shares a creature type with your commander, scry 1") out.rider = { kinScry: 1 };
     else if ((m = text.match(/^activate only if (.+)$/))) {
       out.cond = helpers.condition(m[1]);
       if (!out.cond) return null;

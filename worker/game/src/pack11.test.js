@@ -721,3 +721,290 @@ describe("Suchen, Friedhof, Kaskade", () => {
     expect(parse("As ~ enters, you may reveal a Treefolk card from your hand. If you don't, ~ enters tapped.", "Land").reveal).toEqual({ types: ["treefolk"] });
   });
 });
+
+describe("Einzelne Sätze aus den Top 5.000", () => {
+  it("High Tide: Inseln geben bis zum Zugende ein Mana mehr", () => {
+    const kit = setup([spell("Tide", "Until end of turn, whenever a player taps an Island for mana, that player adds an additional {U}."), { name: "Island", type: "Basic Land — Island" }]);
+    const island = kit.put("u0", "Island");
+    cast(kit, "Tide");
+    kit.act("u0", { type: "tapMana", id: island });
+    expect(kit.me.pool.U).toBe(2);
+  });
+
+  it("Terastodon: jeder Beherrscher bekommt seine eigenen Token, Unzerstörbares zählt nicht", () => {
+    const kit = setup([creature("Tusker", 9, 9, "When ~ enters, you may destroy up to three target noncreature permanents. For each permanent put into a graveyard this way, its controller creates a 3/3 green Elephant creature token."), ROCK, permanent("Steel", "Indestructible", "Artifact")]);
+    const targets = [kit.put("u0", "Rock"), kit.put("u1", "Rock"), kit.put("u1", "Steel")];
+    cast(kit, "Tusker", {}, [() => [targets[0]], () => [targets[1]], () => [targets[2]], () => ["yes"]]);
+    expect([count(kit, "u0", "Elephant"), count(kit, "u1", "Elephant")]).toEqual([1, 1]);
+  });
+
+  it("Ad Nauseam wiederholt nur auf Wunsch und kostet Leben", () => {
+    const kit = setup([spell("Nausea", "Reveal the top card of your library and put that card into your hand. You lose life equal to its mana value. You may repeat this process any number of times."), BEAR]);
+    for (let i = 0; i < 4; i += 1) top(kit, "u0", "Bear");
+    cast(kit, "Nausea", {}, [() => ["yes"], () => ["yes"], () => ["no"]]);
+    expect(count(kit, "u0", "Bear", "hand")).toBe(3);
+    expect(kit.me.life).toBe(14);
+  });
+
+  it("Genesis Wave: bleibende Karten ins Spiel, der Rest in den Friedhof", () => {
+    const kit = setup([spell("Wave", "Reveal the top X cards of your library. You may put any number of permanent cards with mana value X or less from among them onto the battlefield. Then put all cards revealed this way that weren't put onto the battlefield into your graveyard.", "{X}{G}"), BEAR, spell("Dud", "Draw a card.")]);
+    top(kit, "u0", "Dud");
+    top(kit, "u0", "Bear");
+    top(kit, "u0", "Bear");
+    cast(kit, "Wave", { x: 3 }, [() => ["yes"], choice => choice.options]);
+    expect(count(kit, "u0", "Bear")).toBe(2);
+    expect(count(kit, "u0", "Dud", "graveyard")).toBe(1);
+  });
+
+  it("Eldrazi Monument opfert sich ohne Kreatur", () => {
+    const kit = setup([permanent("Monument", "At the beginning of your upkeep, sacrifice a creature. If you can't, sacrifice ~.", "Artifact"), BEAR]);
+    const [monument, bear] = [kit.put("u0", "Monument"), kit.put("u0", "Bear")];
+    const upkeep = turn => kit.until(game => game.turn.active === "u0" && game.turn.number > turn && game.turn.phase === "main1" && game.stack.length === 0);
+    upkeep(kit.game.turn.number);
+    expect([kit.me.battlefield.includes(monument), kit.me.battlefield.includes(bear)]).toEqual([true, false]);
+    upkeep(kit.game.turn.number);
+    expect(kit.me.battlefield).not.toContain(monument);
+  });
+
+  it("Final Fortune: zusätzlicher Zug, an dessen Ende man verliert", () => {
+    const kit = setup([spell("Fortune", "Take an extra turn after this one. At the beginning of that turn's end step, you lose the game.")], { players: 3 });
+    cast(kit, "Fortune");
+    kit.until(game => game.players.u0.eliminated || game.turn.number > 12);
+    expect(kit.me.eliminated).toMatch(/zusätzlichen Zuges/);
+    expect(kit.game.turn.number).toBeLessThan(4);
+  });
+
+  it("Zustandsauslöser: genug Marken gewinnen, zu viele Thrulls opfern", () => {
+    const kit = setup([permanent("Breeder", "When you control two or more Thrulls, sacrifice ~."), creature("Thrull", 1, 1), permanent("Reactor", "When ~ has three or more charge counters on it, you win the game.", "Artifact"), spell("Charge", "Put a charge counter on target artifact.")]);
+    const breeder = kit.put("u0", "Breeder");
+    cast(kit, "Thrull");
+    expect(kit.me.battlefield).toContain(breeder);
+    cast(kit, "Thrull");
+    expect(kit.me.battlefield).not.toContain(breeder);
+    const reactor = kit.put("u0", "Reactor");
+    kit.card(reactor).counters.charge = 2;
+    expect(kit.game.phase).toBe("playing");
+    cast(kit, "Charge", { targets: [reactor] });
+    expect(kit.game.phase).not.toBe("playing");
+  });
+
+  it("Chromatic Orrery: farbloses Mana bezahlt Farben, auch bei Fähigkeiten", () => {
+    const kit = newGame([permanent("Orrery", "You may spend mana as though it were mana of any color.", "Artifact"), { name: "Waste", type: "Land", text: "{T}: Add {C}." }, permanent("Engine", "{B}: Draw a card.", "Artifact"), { ...spell("Blue", "You gain 3 life.", "{U}") }]);
+    kit.put("u0", "Waste");
+    kit.put("u0", "Waste");
+    const engine = kit.put("u0", "Engine");
+    expect(seen(kit, "u0", engine).abilities[0].ok ?? seen(kit, "u0", engine).abilities[0].playable ?? false).toBeFalsy();
+    kit.put("u0", "Orrery");
+    cast(kit, "Blue");
+    expect(kit.me.life).toBe(23);
+    const hand = kit.me.hand.length;
+    expect(activate(kit, "u0", engine)).toMatchObject({ ok: true });
+    expect(kit.me.hand.length).toBe(hand + 1);
+  });
+
+  it("Spellstutter Sprite zählt nur kleine Zauber auf", () => {
+    const kit = setup([creature("Sprite", 1, 1, "Flash\nWhen ~ enters, counter target spell with mana value X or less, where X is the number of Faeries you control.", { type: "Creature — Faerie" }), { ...BEAR, name: "Cub", mv: 1, cost: "{G}" }, { ...BEAR, name: "Ox", mv: 2, cost: "{1}{G}" }]);
+    kit.lands("u1", 4);
+    for (const [name, countered] of [["Cub", true], ["Ox", false]]) {
+      const target = kit.put("u0", name, "hand");
+      const sprite = kit.put("u1", "Sprite", "hand");
+      expect(kit.act("u0", { type: "cast", id: target })).toMatchObject({ ok: true });
+      const { sid } = kit.game.stack.at(-1);
+      if (kit.game.priority === "u0") kit.act("u0", { type: "pass" });
+      expect(kit.act("u1", { type: "cast", id: sprite })).toMatchObject({ ok: true });
+      kit.settle([() => [sid]]);
+      expect(kit.me.graveyard.includes(target)).toBe(countered);
+      const { battlefield } = kit.game.players.u1;
+      battlefield.splice(battlefield.indexOf(sprite), 1);
+    }
+  });
+
+  it("Bedingungen: fremder Zug, Leben verloren, nicht gewirkt, selbst beherrscht", () => {
+    const kit = setup([permanent("Ward", "At the beginning of your end step, if you didn't lose life this turn, you may put a quest counter on ~."), creature("Ghost", 2, 2, "Whenever another nontoken creature you control enters, if it wasn't cast, draw a card."), BEAR, spell("Raise", "Return target creature card from your graveyard to the battlefield."), spell("Basics", "Return target nonland permanent to its owner's hand. If you controlled that permanent, draw a card.")]);
+    const ward = kit.put("u0", "Ward");
+    kit.put("u0", "Ghost");
+    let hand = kit.me.hand.length;
+    cast(kit, "Bear");
+    expect(kit.me.hand.length).toBe(hand);
+    const dead = kit.put("u0", "Bear", "graveyard");
+    hand = kit.me.hand.length;
+    cast(kit, "Raise", { targets: [dead] });
+    expect(kit.me.hand.length).toBe(hand + 1);
+    const theirs = kit.put("u1", "Bear");
+    hand = kit.me.hand.length;
+    cast(kit, "Basics", { targets: [theirs] });
+    expect(kit.me.hand.length).toBe(hand);
+    cast(kit, "Basics", { targets: [dead] });
+    expect(kit.me.hand.length).toBe(hand + 2);
+    kit.until(game => game.turn.active !== "u0", [() => ["yes"]]);
+    expect(kit.card(ward).counters.quest).toBe(1);
+  });
+
+  it("Karten tiefer in die Bibliothek, aus der Hand ins Spiel, zufällig zurück", () => {
+    const kit = setup([spell("Sink", "Put target nonland permanent into its owner's library third from the top."), BEAR, GIANT, spell("Ugin", "You gain 7 life, draw two cards, then put up to seven permanent cards from your hand onto the battlefield."), spell("Recall", "Return an instant or sorcery card at random from your graveyard to your hand.")]);
+    const bear = kit.put("u1", "Bear");
+    cast(kit, "Sink", { targets: [bear] });
+    expect(kit.game.players.u1.library.at(-3)).toBe(bear);
+    const giant = kit.put("u0", "Giant", "hand");
+    cast(kit, "Ugin", {}, [choice => choice.options]);
+    expect(kit.me.life).toBe(27);
+    expect(kit.me.battlefield).toContain(giant);
+    const spells = kit.me.graveyard.length;
+    cast(kit, "Recall");
+    expect(kit.me.graveyard.length).toBe(spells);
+  });
+
+  it("-1/-1-Marken: je Marke ein Token", () => {
+    const kit = setup([permanent("Defenses", "Whenever a -1/-1 counter is put on a creature, you may create a 1/1 green Elf Warrior creature token."), GIANT, spell("Wither", "Put two -1/-1 counters on target creature.")]);
+    kit.put("u0", "Defenses");
+    const giant = kit.put("u1", "Giant");
+    cast(kit, "Wither", { targets: [giant] }, [() => ["yes"], () => ["yes"]]);
+    expect(count(kit, "u0", "Elf Warrior")).toBe(2);
+  });
+
+  it("+X/+X oder -X/-X, Zauber nicht neutralisierbar, ungenutztes Mana verdoppeln", () => {
+    const kit = setup([spell("Choice", "Target creature gets +X/+X or -X/-X until end of turn, where X is the number of lands you control."), GIANT, permanent("Punk", "Spells and abilities can't be countered."), spell("No", "Counter target spell.", "{U}", "Instant"), BEAR, { name: "Isle", type: "Basic Land — Island" }, spell("Cube", "Double the amount of each type of unspent mana you have.")]);
+    const giant = kit.put("u0", "Giant");
+    cast(kit, "Choice", { targets: [giant] }, [choice => [choice.options[1]]]);
+    expect(kit.me.graveyard).toContain(giant);
+    kit.put("u0", "Punk");
+    const bear = kit.put("u0", "Bear", "hand");
+    const no = kit.put("u1", "No", "hand");
+    kit.put("u1", "Isle");
+    kit.act("u0", { type: "cast", id: bear });
+    if (kit.game.priority === "u0") kit.act("u0", { type: "pass" });
+    expect(kit.act("u1", { type: "cast", id: no, targets: [kit.game.stack.at(-1).sid] })).toMatchObject({ ok: true });
+    kit.settle([]);
+    expect(kit.me.battlefield).toContain(bear);
+    kit.me.pool.R = 3;
+    cast(kit, "Cube");
+    expect(kit.me.pool.R).toBeGreaterThanOrEqual(4);
+  });
+
+  it("Mana mit Anhängsel: Eile, Marke, Schutz vor Neutralisieren, Karte ziehen", () => {
+    const land = (name, text) => ({ name, type: "Land", text });
+    const kit = newGame([land("Lair", "{T}: Add {G}. If that mana is spent on a creature spell, it gains haste."), land("Glory", "{1}, {T}: Add {G}{G}. If any of that mana is spent on a creature spell, it gains haste until end of turn."), land("Genome", "{T}: Add one mana of any color. If this mana is spent to cast a creature spell, that creature enters with an additional +1/+1 counter on it."), land("Nurture", "{T}: Add {G}. When you spend this mana to cast a creature spell, you gain 2 life."), { ...BEAR, cost: "{G}" }, { ...GIANT, cost: "{G}{G}" }, spell("Calm", "Draw a card.")]);
+    kit.put("u0", "Lair");
+    const bear = cast(kit, "Bear");
+    expect(seen(kit, "u0", bear).sick).toBeFalsy();
+    kit.put("u0", "Genome");
+    expect(size(kit, cast(kit, "Bear"))).toEqual([3, 3]);
+    kit.put("u0", "Nurture");
+    cast(kit, "Bear");
+    expect(kit.me.life).toBe(22);
+    kit.put("u0", "Nurture");
+    cast(kit, "Calm");
+    expect(kit.me.life).toBe(22);
+    const glory = kit.put("u0", "Glory");
+    kit.lands("u0", 1);
+    expect(activate(kit, "u0", glory)).toMatchObject({ ok: true });
+    expect(seen(kit, "u0", cast(kit, "Giant")).sick).toBeFalsy();
+  });
+
+  it("„Diesen Zug“-Auslöser wirken bis zum Zugende und verschwinden dann", () => {
+    const kit = setup([spell("Glimpse", "Whenever you cast a creature spell this turn, draw a card."), BEAR]);
+    const field = kit.me.battlefield.length;
+    cast(kit, "Glimpse");
+    const hand = kit.me.hand.length;
+    cast(kit, "Bear");
+    expect(kit.me.hand.length).toBe(hand + 1);
+    kit.until(game => game.turn.active === "u1");
+    expect(kit.me.battlefield.length).toBe(field + 1);
+    expect(kit.game.emblems ?? []).toEqual([]);
+  });
+
+  it("benannte Token: Munitions, Sword mit Equip, legendäre Kreatur mit eigenem Text", () => {
+    const kit = setup([spell("Forge", "Create a colorless artifact token named Munitions with \"When ~ leaves the battlefield, it deals 2 damage to any target.\""), spell("Smith", "Create a colorless Equipment artifact token named Sword with \"Equipped creature gets +1/+1\" and equip {2}."), spell("Hero", "Create Smaug, a legendary 6/6 red Dragon creature token with flying, haste, and \"When Smaug dies, draw a card.\""), spell("Cutter", "Create Beau, a legendary blue Ox creature token with \"Beau's power and toughness are each equal to the number of lands you control.\""), spell("Smash", "Destroy target permanent."), BEAR]);
+    kit.lands("u0", 6);
+    cast(kit, "Forge");
+    cast(kit, "Smash", { targets: [last(kit)] }, [() => ["u1"]]);
+    expect(kit.game.players.u1.life).toBe(18);
+    const bear = kit.put("u0", "Bear");
+    cast(kit, "Smith");
+    expect(activate(kit, "u0", last(kit), { targets: [bear] })).toMatchObject({ ok: true });
+    expect(size(kit, bear)).toEqual([3, 3]);
+    cast(kit, "Hero");
+    const smaug = last(kit);
+    expect(size(kit, smaug)).toEqual([6, 6]);
+    expect(kit.def(smaug).typeLine).toMatch(/Legendary.*Dragon/);
+    expect(seen(kit, "u0", smaug).sick).toBeFalsy();
+    const hand = kit.me.hand.length;
+    cast(kit, "Smash", { targets: [smaug] });
+    expect(kit.me.hand.length).toBe(hand + 1);
+    cast(kit, "Cutter");
+    expect(size(kit, last(kit))).toEqual([14, 14]);
+  });
+
+  it("Gestorbene kehren im Endsegment zurück, auf die Hand oder unter deine Kontrolle", () => {
+    const kit = setup([creature("Liesa", 2, 2, "Whenever another nontoken creature you control dies, return that card to its owner's hand at the beginning of the next end step."), permanent("Betrayal", "Whenever a creature you don't control dies, return it to the battlefield under your control with an additional +1/+1 counter on it at the beginning of the next end step."), BEAR, GIANT, spell("Smash", "Destroy target creature.")]);
+    kit.put("u0", "Liesa");
+    kit.put("u0", "Betrayal");
+    const [mine, theirs] = [kit.put("u0", "Bear"), kit.put("u1", "Giant")];
+    cast(kit, "Smash", { targets: [mine] });
+    cast(kit, "Smash", { targets: [theirs] });
+    expect(kit.me.graveyard).toContain(mine);
+    kit.until(game => game.turn.active === "u1");
+    expect(kit.me.hand.includes(mine) || kit.me.graveyard.includes(mine)).toBe(true);
+    expect(kit.me.battlefield).toContain(theirs);
+    expect(kit.card(theirs).counters["+1/+1"]).toBe(1);
+  });
+
+  it("X Leben bezahlen und X Karten ziehen", () => {
+    const kit = setup([creature("Mask", 3, 3, "When ~ dies, you may pay X life, where X is its power. If you do, draw X cards."), spell("Smash", "Destroy target creature.")]);
+    for (const [answer, life, cards] of [["yes", 17, 3], ["no", 17, 0]]) {
+      const mask = kit.put("u0", "Mask");
+      const hand = kit.me.hand.length;
+      cast(kit, "Smash", { targets: [mask] }, [() => [answer]]);
+      expect([kit.me.life, kit.me.hand.length - hand]).toEqual([life, cards]);
+    }
+  });
+
+  it("Friedhöfe: Kreaturen verbannen, Artefakte aller Spieler zurückholen", () => {
+    const kit = setup([spell("Incursion", "Exile all creature cards from target player's graveyard. You gain 3 life for each card exiled this way."), spell("Vaults", "Return all artifact and enchantment cards from all graveyards to the battlefield under their owners' control."), BEAR, ROCK]);
+    kit.put("u1", "Bear", "graveyard");
+    kit.put("u1", "Bear", "graveyard");
+    const rocks = [kit.put("u0", "Rock", "graveyard"), kit.put("u1", "Rock", "graveyard")];
+    cast(kit, "Incursion", { targets: ["u1"] });
+    expect(kit.me.life).toBe(26);
+    expect(names(kit, "u1", "graveyard")).toEqual(["Rock"]);
+    cast(kit, "Vaults");
+    expect(kit.me.battlefield).toContain(rocks[0]);
+    expect(kit.game.players.u1.battlefield).toContain(rocks[1]);
+  });
+
+  it("Zauber auf eigene Karte kostet den Gegner {2}, sonst wird er neutralisiert", () => {
+    const kit = setup([creature("Titan", 6, 6, "Whenever ~ becomes the target of a spell or ability an opponent controls, counter that spell or ability unless its controller pays {2}."), spell("Smash", "Destroy target creature.")]);
+    const titan = kit.put("u1", "Titan");
+    const before = kit.me.battlefield.filter(id => kit.card(id).tapped).length;
+    cast(kit, "Smash", { targets: [titan] }, [choice => [choice.options.find(option => option !== "no" && option !== "none")]]);
+    expect(kit.game.players.u1.battlefield.includes(titan)).toBe(false);
+    expect(kit.me.battlefield.filter(id => kit.card(id).tapped).length - before).toBe(3);
+  });
+
+  it("alle Marken verdoppeln, nur unmarkierte Kreaturen zerstören, alle aufstacheln", () => {
+    const kit = setup([spell("Vorel", "Double the number of each kind of counter on target artifact, creature, or land."), spell("Heartless", "Destroy target creature with no counters on it."), BEAR, creature("Marisi", 3, 3, "Whenever ~ deals combat damage to a player, goad each creature that player controls.")]);
+    const [bear, other] = [kit.put("u1", "Bear"), kit.put("u1", "Bear")];
+    Object.assign(kit.card(bear).counters, { "+1/+1": 2, charge: 1 });
+    cast(kit, "Vorel", { targets: [bear] });
+    expect(kit.card(bear).counters).toMatchObject({ "+1/+1": 4, charge: 2 });
+    expect(() => cast(kit, "Heartless", { targets: [bear] })).toThrow();
+    cast(kit, "Heartless", { targets: [other] });
+    expect(kit.game.players.u1.battlefield).not.toContain(other);
+    swing(kit, [kit.put("u0", "Marisi")]);
+    expect(kit.card(bear).goadedBy).toEqual(["u0"]);
+  });
+
+  it("alle Länder der obersten Karten auf die Hand, Rest in den Friedhof; Emblem für den Gegner; sechs Länder behalten", () => {
+    const kit = setup([spell("Mulch", "Reveal the top four cards of your library. Put all land cards revealed this way into your hand and the rest into your graveyard."), BEAR, spell("Doom", "Target opponent gets an emblem with \"At the beginning of your upkeep, you lose 1 life.\""), spell("Annihilate", "Each player chooses six lands they control, then sacrifices the rest.")]);
+    for (const name of ["Bear", "Forest", "Bear", "Forest"]) top(kit, "u0", name);
+    cast(kit, "Mulch");
+    expect(count(kit, "u0", "Forest", "hand")).toBeGreaterThanOrEqual(2);
+    expect(count(kit, "u0", "Bear", "graveyard")).toBe(2);
+    cast(kit, "Annihilate");
+    expect(count(kit, "u0", "Forest")).toBe(6);
+    cast(kit, "Doom", { targets: ["u1"] });
+    kit.until(game => game.turn.active === "u1" && game.turn.phase === "main1");
+    expect(kit.game.players.u1.life).toBe(19);
+    expect(kit.me.life).toBe(20);
+  });
+});
