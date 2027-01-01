@@ -3,6 +3,8 @@
  * Regeltext (`re`, Kartenname als „~“) und führt ihn in `run` aus; Rückfragen landen mit `s.ask(…, "schritt", daten)` in `steps`.
  * Daten eines Schritts müssen serialisierbar sein, weil der Spielstand zwischen Frage und Antwort gespeichert wird.
  */
+import { MORE } from "./scriptsMore.js";
+
 const NUM = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, ten: 10 };
 const PERMANENT = ["artifact", "battle", "creature", "enchantment", "land", "planeswalker"];
 const TYPES = [...PERMANENT, "instant", "sorcery"];
@@ -10,6 +12,7 @@ const YES = { yes: "Ja", no: "Nein" };
 const SHARED = ["first strike", "flying", "deathtouch", "double strike", "haste", "hexproof", "indestructible", "lifelink", "menace", "reach", "skulk", "trample", "vigilance"];
 
 const SCRIPTS = [
+  ...MORE,
   {
     id: "scrollRack",
     re: /^exile any number of cards from your hand face down\. put that many cards from the top of your library into your hand\. then look at the exiled cards and put them on top of your library in any order\.?$/i,
@@ -705,10 +708,24 @@ export function scriptText(text) {
   return null;
 }
 
+/** Einzelner Satz eines längeren Textes; seine Ziele beginnen bei `at`. */
+export function scriptSentence(text, specs) {
+  const plain = String(text ?? "").replace(/\s+/g, " ").trim();
+  for (const script of MORE) {
+    const m = script.part && plain.match(script.re);
+    const data = m && (script.data ? script.data(m) : {});
+    if (!data) continue;
+    const at = specs.length;
+    specs.push(...(script.specs?.(m) ?? []));
+    return [{ type: "script", id: script.id, ...(at > 0 ? { at } : {}), ...(Object.keys(data).length > 0 ? { opts: data } : {}) }];
+  }
+  return null;
+}
+
 export const describeScript = effect => (effect.type === "script" ? BY_ID[effect.id]?.label ?? null : null);
 
 /** Werkzeuge für einen Ablauf; `rest` sind die Wirkungen, die nach der Frage noch folgen. */
-function tools(game, ctx, k, script, opts, rest) {
+function tools(game, ctx, k, script, opts, rest, at = 0) {
   const me = game.players[ctx.controller];
   const name = ctx.sourceName ?? "Effekt";
   const s = {
@@ -716,6 +733,9 @@ function tools(game, ctx, k, script, opts, rest) {
     source: game.cards[ctx.source] ?? null,
     card: id => game.cards[id],
     def: id => (game.cards[id] ? k.defOf(game, game.cards[id]) : null),
+    target: n => ctx.targets?.[at + n] ?? null,
+    /** Schritt zu einem späteren Zeitpunkt („at the beginning of the next end step“). */
+    later: (when, stage, data) => s.effects([{ type: "later", at: when, effects: [{ type: "script", id: script.id, stage, data, ...(at > 0 ? { at } : {}), opts }] }]),
     nameOf: id => k.nameOf(game, id),
     log: text => k.addLog(game, text),
     everyone: () => [ctx.controller, ...k.opponents(game, ctx.controller)].filter(id => !game.players[id].eliminated),
@@ -727,7 +747,7 @@ function tools(game, ctx, k, script, opts, rest) {
     again: (stage, data = null) => script.steps[stage](s, [], data, opts),
     ask: (options, min, max, prompt, stage, data = null, { userId = ctx.controller, kind = "cards", labels, differentNames } = {}) => k.openChoice(game, {
       userId, kind, prompt: `${name}: ${prompt}`, options, min, max, ...(labels ? { labels } : {}), queue: rest, ctx,
-      step: { type: "mechanic", what: "script", id: script.id, stage, data, opts, ...(differentNames ? { differentNames: true } : {}) }
+      step: { type: "mechanic", what: "script", id: script.id, stage, data, opts, ...(at > 0 ? { at } : {}), ...(differentNames ? { differentNames: true } : {}) }
     }),
     yes: (prompt, stage, data, userId = ctx.controller) => s.ask(["yes", "no"], 1, 1, prompt, stage, data, { userId, kind: "yesno", labels: YES }),
     pull(zone, ids, who = ctx.controller) {
@@ -760,7 +780,7 @@ function tools(game, ctx, k, script, opts, rest) {
 export function runScript(game, effect, ctx, rest, k) {
   const script = BY_ID[effect.id];
   if (!script) return false;
-  const s = tools(game, ctx, k, script, effect.opts ?? {}, rest);
+  const s = tools(game, ctx, k, script, effect.opts ?? {}, rest, effect.at ?? 0);
   if (effect.stage) script.steps[effect.stage](s, [], effect.data, effect.opts ?? {});
   else script.run(s, effect.opts ?? {});
   if (!game.choice) return false;
@@ -772,6 +792,6 @@ export function runScript(game, effect, ctx, rest, k) {
 /** Antwort auf eine Frage; stellt der Schritt eine weitere Frage, warten die übrigen Wirkungen dort weiter. */
 export function scriptStep(game, step, ids, ctx, k) {
   const script = BY_ID[step.id];
-  const s = tools(game, ctx, k, script, step.opts ?? {}, []);
+  const s = tools(game, ctx, k, script, step.opts ?? {}, [], step.at ?? 0);
   script.steps[step.stage](s, ids, step.data, step.opts ?? {});
 }

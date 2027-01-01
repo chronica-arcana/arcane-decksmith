@@ -3,7 +3,7 @@
  * Wirkungen stehen in rareEffects.js.
  */
 import { lower } from "./popularText.js";
-import { describeScript } from "./scripts.js";
+import { describeScript, scriptSentence } from "./scripts.js";
 import { addAlt } from "./keywordText.js";
 
 const clean = raw => raw.trim().replace(/\.$/, "");
@@ -145,6 +145,8 @@ export function rareSentence(raw, specs, h) {
     specs.length = mark;
     return null;
   };
+  const script = scriptSentence(text, specs);
+  if (script) return script;
   let m;
   // ---------- Mana ----------
   if (/^spend this mana only /.test(s)) {

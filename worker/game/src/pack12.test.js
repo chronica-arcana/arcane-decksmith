@@ -242,4 +242,13 @@ describe("Kartenpaket 12", () => {
     expect(kit.me.battlefield).toContain(bear);
     expect(kit.me.graveyard).toContain(land);
   });
+
+  it("Kess: ein Zauber je eigenem Zug aus dem Friedhof, danach ins Exil", () => {
+    const kit = setup([creature("Kess", 3, 4, "Once during each of your turns, you may cast an instant or sorcery spell from your graveyard. If a spell cast this way would be put into your graveyard, exile it instead."), spell("Gain", "You gain 3 life.")]);
+    kit.put("u0", "Kess");
+    const [one, two] = [kit.put("u0", "Gain", "graveyard"), kit.put("u0", "Gain", "graveyard")];
+    kit.cast(one);
+    expect(kit.me.exile).toContain(one);
+    expect(kit.act("u0", { type: "cast", id: two, targets: [] }).ok).toBe(false);
+  });
 });

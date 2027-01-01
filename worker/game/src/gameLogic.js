@@ -3689,6 +3689,7 @@ function dropTurnEmblems(game) {
 }
 function noteDestroyed(ctx, card, holder, plain = false) {
   ctx.destroyedCount = (ctx.destroyedCount ?? 0) + 1;
+  ctx.destroyedIds = [...(ctx.destroyedIds ?? []), card.id];
   ctx.destroyedOf = { ...(ctx.destroyedOf ?? {}), [holder]: (ctx.destroyedOf?.[holder] ?? 0) + 1 };
   if (!card.token && !plain) ctx.destroyedNontoken = (ctx.destroyedNontoken ?? 0) + 1;
 }
@@ -5373,7 +5374,6 @@ const MECH = {
   takeControl: (...args) => takeControl(...args), permanents: game => game.seats.flatMap(id => game.players[id].battlefield).map(id => game.cards[id]),
   fits: (game, id, spec, controller, source) => validTargets(game, spec, controller, { colors: [], id: source?.id ?? null }, { counting: true }).includes(id),
   hasKeyword: (...args) => hasKeyword(...args), holds: (...args) => evalCondition(...args),
-  cardFilterOk: (def, filter) => cardFilterOk(def, filter),
   castFilterOk: (def, filter) => castFilterOk(def, filter), hasSubtype, turnFaceUp: (...args) => turnFaceUp(...args), applyPay: (...args) => applyPay(...args), shuffle,
   addLog, tick, newId, nameOf, defOf, powerOf, toughnessOf, isSick, onBattlefield: (game, id) => onBattlefield(game, id), leaveTo, tapCard, putCounters: (...args) => putCounters(...args), createToken,
   openChoice, runEffects, emit, fireTriggers, evalQuantity, playersOf, refreshShapes, queueCopies: (...args) => queueCopies(...args),
