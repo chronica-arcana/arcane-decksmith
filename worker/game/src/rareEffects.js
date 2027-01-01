@@ -1,4 +1,6 @@
 /** Wirkungen, Bedingungen und Dauerregeln zu rareText.js (Kartenpaket 12). `undefined` = nicht zuständig. */
+import { runScript, scriptStep } from "./scripts.js";
+
 const COLORS = ["W", "U", "B", "R", "G", "C"];
 
 /** Eine Fähigkeit gibt Mana, das nur für bestimmte Zwecke taugt: Stand des Manapools davor. */
@@ -22,6 +24,37 @@ export function takeLocked(game, id) {
   return false;
 }
 
+const GRAVE_TYPES = ["artifact", "battle", "creature", "enchantment", "planeswalker"];
+
+/** Muldrotha: je Typ bleibender Karten ein Zauber pro Zug; merkt sich den verbrauchten Typ. */
+export function useGraveType(game, player, def) {
+  const used = player.graveTypes?.turn === game.turn.number ? player.graveTypes.list : [];
+  const type = GRAVE_TYPES.find(word => def.types[word] && !used.includes(word));
+  player.graveTypes = { turn: game.turn.number, list: type ? [...used, type] : used };
+}
+
+/** Eine bleibende Karte verleiht Karten im Friedhof Rückblende, Escape oder Retrace (Lier, Underworld Breach, Six). */
+export function lentGrave(game, userId, card, k) {
+  if (!k.gameUses(game, "graveLend", rules => rules.graveLend)) return null;
+  const player = game.players[userId];
+  if (!player?.graveyard.includes(card.id)) return null;
+  const def = k.defOf(game, card);
+  if (def.types.land || !def.manaCost) return null;
+  for (const id of player.battlefield) {
+    for (const rule of k.defOf(game, game.cards[id]).rules?.graveLend ?? []) {
+      if (rule.myTurn && game.turn.active !== userId) continue;
+      if (rule.filter && !k.cardFilterOk(def, rule.filter)) continue;
+      if (rule.words && !rule.words.some(word => k.hasSubtype(def, word))) continue;
+      if (rule.perType) {
+        const used = player.graveTypes?.turn === game.turn.number ? player.graveTypes.list : [];
+        if (!GRAVE_TYPES.some(word => def.types[word] && !used.includes(word))) continue;
+      }
+      return rule;
+    }
+  }
+  return null;
+}
+
 /** Manapool für die Anzeige: freies und zweckgebundenes Mana zusammen. */
 export function shownPool(player) {
   if (!player.lockedMana?.length) return player.pool;
@@ -31,6 +64,7 @@ export function shownPool(player) {
 }
 
 export function runRare(game, effect, ctx, rest, k) {
+  if (effect.type === "script") return runScript(game, effect, ctx, rest, k);
   const player = game.players[ctx.controller];
   const name = ctx.sourceName ?? "Effekt";
   switch (effect.type) {
@@ -155,6 +189,10 @@ export function rareAmount(game, ctx, q, k) {
 }
 
 export function rareStep(game, step, ids, userId, ctx, k) {
+  if (step.what === "script") {
+    scriptStep(game, step, ids, ctx, k);
+    return true;
+  }
   if (step.what === "orderTop") {
     const { library } = game.players[step.who];
     for (const id of ids) library.splice(library.indexOf(id), 1);

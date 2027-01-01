@@ -194,4 +194,52 @@ describe("Kartenpaket 12", () => {
     kit.settle();
     expect(kit.me.life).toBe(before + 1);
   });
+
+  it("Underworld Breach verleiht Escape: drei andere Karten gehen mit ins Exil", () => {
+    const kit = setup([permanent("Breach", "Each nonland card in your graveyard has escape. The escape cost is equal to the card's mana cost plus exile three other cards from your graveyard."), BEAR, GIANT]);
+    const bear = kit.put("u0", "Bear", "graveyard");
+    const giants = [1, 2, 3].map(() => kit.put("u0", "Giant", "graveyard"));
+    expect(kit.act("u0", { type: "cast", id: bear, targets: [] }).ok).toBe(false);
+    kit.put("u0", "Breach");
+    kit.cast(bear, { pay: giants });
+    expect(kit.me.battlefield).toContain(bear);
+    expect(kit.me.exile).toEqual(expect.arrayContaining(giants));
+    expect(kit.act("u0", { type: "cast", id: kit.put("u0", "Bear", "graveyard"), targets: [] }).ok).toBe(false);
+  });
+
+  it("Lier verleiht Rückblende, der Zauber geht danach ins Exil", () => {
+    const kit = setup([permanent("Lier", "Each instant and sorcery card in your graveyard has flashback. The flashback cost is equal to that card's mana cost."), spell("Gain", "You gain 3 life."), BEAR]);
+    kit.put("u0", "Lier");
+    const gain = kit.put("u0", "Gain", "graveyard");
+    const { life } = kit.me;
+    kit.cast(gain);
+    expect(kit.me.life).toBe(life + 3);
+    expect(kit.me.exile).toContain(gain);
+    expect(kit.act("u0", { type: "cast", id: kit.put("u0", "Bear", "graveyard"), targets: [] }).ok).toBe(false);
+  });
+
+  it("Muldrotha erlaubt je Kartentyp einen Zauber und ein Land aus dem Friedhof", () => {
+    const field = { name: "Field", type: "Land", cost: "", text: "{T}: Add {C}." };
+    const kit = setup([creature("Muldrotha", 6, 6, "During each of your turns, you may play a land and cast a permanent spell of each permanent type from your graveyard."), BEAR, ROCK, field]);
+    kit.put("u0", "Muldrotha");
+    const [one, two] = [kit.put("u0", "Bear", "graveyard"), kit.put("u0", "Bear", "graveyard")];
+    const rock = kit.put("u0", "Rock", "graveyard");
+    kit.cast(one);
+    expect(kit.act("u0", { type: "cast", id: two, targets: [] }).ok).toBe(false);
+    kit.cast(rock);
+    const land = kit.put("u0", "Field", "graveyard");
+    expect(kit.act("u0", { type: "playLand", id: land }).ok).toBe(true);
+    expect(kit.me.battlefield).toEqual(expect.arrayContaining([one, rock, land]));
+  });
+
+  it("Six: im eigenen Zug dürfen Permanents gegen ein abgeworfenes Land zurück", () => {
+    const field = { name: "Field", type: "Land", cost: "", text: "{T}: Add {C}." };
+    const kit = setup([creature("Treefolk", 2, 4, "During your turn, nonland permanent cards in your graveyard have retrace."), BEAR, field]);
+    kit.put("u0", "Treefolk");
+    const bear = kit.put("u0", "Bear", "graveyard");
+    const land = kit.put("u0", "Field", "hand");
+    kit.cast(bear, { pay: [land] });
+    expect(kit.me.battlefield).toContain(bear);
+    expect(kit.me.graveyard).toContain(land);
+  });
 });

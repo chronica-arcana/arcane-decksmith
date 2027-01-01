@@ -21,7 +21,7 @@ import { deriveDef, maskDef } from "./shapes.js";
 import { DUNGEONS } from "./dungeons.js";
 import { allRules, buildFaces, enteredFace, enterFace, faceDef, otherFaces, sweepFaces, syncDay, turnDay } from "./faces.js";
 import { factHolds } from "./conditions.js";
-import { lockedSources, markPool, shownPool, takeLocked } from "./rareEffects.js";
+import { lentGrave, lockedSources, markPool, shownPool, takeLocked, useGraveType } from "./rareEffects.js";
 import { flipWon, lifeAfterDamage, noteTokens, replaceCounters, replaceDamage, replaceDeath, replaceDraw, replaceGain, replaceLoss, replaceMill, entryBarred, skimDraws, tokenTwice, settleTokens, sweepGraveyards } from "./replaceEffects.js";
 import { endCopies, resolvePermanentCopy } from "./copyEffects.js";
 import { describeLimit } from "./limitText.js";
@@ -30,7 +30,7 @@ import { sweepWhile } from "./tapEffects.js";
 import { endLeases, sweepLeases } from "./controlEffects.js";
 import { mechAmount, mechHolds, forageWith, mechanicStep, partnerOf, pickEvidence, enterRoom, raiseSpeed, ringBearer, runMechanic, stagedDef, startEngines, takeInitiative } from "./mechanics.js";
 import { buildDef } from "./cardFacts.js";
-import { describeEffect, parseCardText } from "./cardText.js";
+import { COMMON_HELPERS, describeEffect, parseCardText } from "./cardText.js";
 import { fanOnly } from "./fanEffects.js";
 import { lentCascades, cantLose, gainBarred, handMax, keptMana, peakFits } from "./peakEffects.js";
 import { swapWho } from "./laterText.js";
@@ -702,6 +702,7 @@ function drawCards(game, userId, count) {
     player.hand.push(player.library.pop()); // oben = Ende der Liste
     drawn += 1;
     const top = game.cards[player.hand.at(-1)];
+    top.drawnTurn = game.turn?.number;
     if (game.phase === "playing" && player.drawTurn !== game.turn?.number && defOf(game, top).rules?.altCosts?.some(rule => rule.timing === "miracle")) {
       top.miracle = game.turn.number;
     }
@@ -911,6 +912,7 @@ function resetCardState(card) {
   card.chosenColor = null;
   delete card.side;
   delete card.landFrom;
+  delete card.drawnTurn;
   delete card.landPlayed;
   card.foretoldTurn = undefined;
   card.playUntil = undefined;
@@ -2247,7 +2249,7 @@ function applyPay(game, userId, picks, name, selfId) {
 const freeCastOk = (game, userId, card, zone) => Boolean(card.freeCast && !(card.freeCast.back && card.face !== "b") && card.freeCast.by === userId && (card.freeCast.from === undefined ? card.freeCast.turn === game.turn.number : game.turn.number >= card.freeCast.from) && ["graveyard", "exile", "hand"].includes(zone));
 const impulseOk = (game, userId, card, zone) => zone === "exile" && ((card.onAdventure === userId && !card.face) || card.preparedBy) ? true : zone === "exile" && card.playBy === userId && (card.playUntil ?? -1) >= game.turn.number && (card.playFrom ?? 0) <= game.turn.number;
 /** „You may play lands from your graveyard.“ */
-const landsFromGraveyard = (game, userId) => game.players[userId].gyOpenTurn === game.turn.number || game.players[userId].battlefield.some(id => defOf(game, game.cards[id]).rules?.landsFromGraveyard);
+const landsFromGraveyard = (game, userId) => game.players[userId].gyOpenTurn === game.turn.number || game.players[userId].battlefield.some(id => defOf(game, game.cards[id]).rules?.landsFromGraveyard || (defOf(game, game.cards[id]).rules?.graveLandOnce && game.players[userId].graveLandTurn !== game.turn.number));
 /** „Your opponents can't cast spells during your turn.“ */
 const castLocked = (game, userId) =>
   game.turn.active !== userId &&
@@ -3157,7 +3159,7 @@ function respondable(game, userId) {
 /** Kopiert ein Effekt ein Ziel auf dem Stapel? */
 const copiesStack = effects => (effects ?? []).some(effect => (["copyStack", "copySpell"].includes(effect.type) && effect.t !== undefined) || copiesStack(effect.effects));
 /** Hat der Spieler eine bezahlbare Fähigkeit auf dem Schlachtfeld, die etwas auf dem Stapel neutralisiert (Siren Stormtamer)? */
-const countersStack = effects => (effects ?? []).some(effect => effect.type === "counterSpell" || countersStack(effect.effects));
+const countersStack = effects => (effects ?? []).some(effect => effect.type === "counterSpell" || (effect.type === "script" && effect.id === "spellskite") || countersStack(effect.effects));
 const canCounterFromField = (game, userId) =>
   game.players[userId].battlefield.some(id => {
     const card = game.cards[id];
@@ -3916,6 +3918,7 @@ function targetsOf(game, spec, controller, src = { colors: [], id: null }, { cou
         return game.stack
           .filter(item => {
             // „Counter target activated or triggered ability“ / „spell, activated ability, or triggered ability“
+            if (spec.rare === "redirectable" && !(src?.id && MECH.redirectSlot(game, item, src.id) >= 0)) return false;
             if (spec.rare === "notFromHand" && (item.kind !== "spell" || (item.fromHand && game.cards[item.cardId]?.owner === item.controller && !game.cards[item.cardId]?.origOwner))) return false;
             if (spec.singleTarget && (item.targets ?? []).filter(Boolean).length !== 1) return false;
             if (spec.ctrl && (spec.ctrl === "you") !== (item.controller === controller)) return false;
@@ -5354,12 +5357,23 @@ const MECH = {
     fireDiscards(game, ids, by);
   },
   destroyCard: (...args) => destroyCard(...args), dealDamage: (...args) => dealDamage(...args), drawCards: (...args) => drawCards(...args), lastCards: ctx => lastCards(ctx),
+  parseEffects: text => COMMON_HELPERS.parseEffectText(text).effects,
+  auraFits: (game, id, target) => {
+    const def = defOf(game, game.cards[id]);
+    return targetsLegal(game, def.rules?.spell?.specs ?? [], [target], game.cards[id].owner, srcOfDef(def, id), { checkLimit: false });
+  },
+  /** Welches Ziel eines Zaubers oder einer Fähigkeit darf auf `id` umgelenkt werden? (-1 = keines) */
+  redirectSlot: (game, item, id) => {
+    const source = item.cardId ? srcOfCard(game, game.cards[item.cardId]) : item.source && game.cards[item.source] ? srcOfCard(game, game.cards[item.source]) : undefined;
+    return specsOfItem(game, item).findIndex((spec, index) => item.targets?.[index] && item.targets[index] !== id && validTargets(game, spec, item.controller, source).includes(id));
+  },
   gameUses: (...args) => gameUses(...args), enteredThisTurn: (...args) => enteredThisTurn(...args),
   copyDef: (...args) => copyDef(...args), plainDef: (...args) => plainDef(...args), createCopyToken: (...args) => createCopyToken(...args), enterBattlefield: (...args) => enterBattlefield(...args),
   joinAttack: (...args) => joinAttack(...args), copyOnStack: (...args) => copyOnStack(...args),
   takeControl: (...args) => takeControl(...args), permanents: game => game.seats.flatMap(id => game.players[id].battlefield).map(id => game.cards[id]),
   fits: (game, id, spec, controller, source) => validTargets(game, spec, controller, { colors: [], id: source?.id ?? null }, { counting: true }).includes(id),
   hasKeyword: (...args) => hasKeyword(...args), holds: (...args) => evalCondition(...args),
+  cardFilterOk: (def, filter) => cardFilterOk(def, filter),
   castFilterOk: (def, filter) => castFilterOk(def, filter), hasSubtype, turnFaceUp: (...args) => turnFaceUp(...args), applyPay: (...args) => applyPay(...args), shuffle,
   addLog, tick, newId, nameOf, defOf, powerOf, toughnessOf, isSick, onBattlefield: (game, id) => onBattlefield(game, id), leaveTo, tapCard, putCounters: (...args) => putCounters(...args), createToken,
   openChoice, runEffects, emit, fireTriggers, evalQuantity, playersOf, refreshShapes, queueCopies: (...args) => queueCopies(...args),
@@ -9581,6 +9595,11 @@ function chooseAction(game, userId, action, random, now) {
       break;
     case "mechanic":
       mechanicStep(game, step, ids, userId, ctx, MECH);
+      if (step.what === "script" && game.choice) {
+        // Der Ablauf fragt weiter: die übrigen Wirkungen folgen erst nach der letzten Antwort
+        game.choice.queue = [...(game.choice.queue ?? []), ...choice.queue];
+        choice.queue = [];
+      }
       if (ctx?.next) {
         choice.queue = [...ctx.next, ...choice.queue]; // Folgefrage derselben Wirkung
         delete ctx.next;
@@ -9652,6 +9671,7 @@ function gyCastOk(game, userId, card, zone) {
   const rule = defOf(game, card).rules?.gyCast;
   if (rule && (!rule.cond || evalCondition(game, { controller: userId, source: card.id, targets: [] }, rule.cond))) return true;
   if (game.players[userId].gyOpenTurn === game.turn.number && game.players[userId].graveyard.includes(card.id) && !defOf(game, card).types.land) return true; // Yawgmoth's Will
+  if (lentGrave(game, userId, card, MECH)) return true; // Underworld Breach, Lier, Six, Muldrotha
   if (card.gyPermit && card.gyPermit.by === userId && card.gyPermit.turn === game.turn.number) return true; // „you may cast target … card from your graveyard“
   return Boolean(gyOncePermission(game, userId, card));
 }
@@ -9672,7 +9692,7 @@ function gyOncePermission(game, userId, card) {
 
 /** Kosten für das Wirken aus dem Friedhof (Retrace, Jump-start, Escape) – nur, wenn die Karte das selbst kann. */
 function gyCostRule(game, card) {
-  const rule = defOf(game, card).rules?.gyCast;
+  const rule = defOf(game, card).rules?.gyCast ?? (card.gyPermit?.turn === game.turn.number || game.players[card.owner]?.gyOpenTurn === game.turn.number ? null : lentGrave(game, card.owner, card, MECH));
   return rule && (rule.extras || rule.mana) && !(card.gyPermit && card.gyPermit.turn === game.turn.number) ? rule : null;
 }
 
@@ -10492,6 +10512,7 @@ function playLandSide(game, userId, action) {
   found.player.battlefield.push(found.card.id);
   found.card.landFrom = found.zone;
   found.card.landPlayed = true;
+  if (found.zone === "graveyard") found.player.graveLandTurn = game.turn.number;
   enterBattlefield(game, found.card);
   game.turn.landsPlayed += 1;
   fireGlobal(game, "landPlayed", found.card);
@@ -10568,7 +10589,8 @@ function castCard(game, userId, action, altRule) {
   const impulse = Boolean(found && impulseOk(game, userId, found.card, found.zone));
   const free = Boolean(found && freeCastOk(game, userId, found.card, found.zone));
   const gyCast = Boolean(found && (gyCastOk(game, userId, found.card, found.zone) || topPlayOk(game, userId, found.card, found.zone)));
-  const gyOnce = found && found.zone === "graveyard" && !defOf(game, found.card).rules?.gyCast && !flashback ? gyOncePermission(game, userId, found.card) : null;
+  const lentRule = found?.zone === "graveyard" && !flashback && !free && !defOf(game, found.card).rules?.gyCast && game.players[userId].gyOpenTurn !== game.turn.number && found.card.gyPermit?.turn !== game.turn.number ? lentGrave(game, userId, found.card, MECH) : null;
+  const gyOnce = !lentRule && found && found.zone === "graveyard" && !defOf(game, found.card).rules?.gyCast && !flashback ? gyOncePermission(game, userId, found.card) : null;
   const blocked = def ? castBlock(game, userId, def, found.zone) : null;
   if (blocked) return fail(blocked);
   if (!found || !def || (found.zone !== "hand" && found.zone !== "command" && !flashback && !foretold && !impulse && !free && !gyCast && !altRule)) {
@@ -10679,7 +10701,7 @@ function castCard(game, userId, action, altRule) {
   found.card.revealed = false;
   const greatestPower = player.battlefield.reduce((max, id) => (defOf(game, game.cards[id]).types.creature ? Math.max(max, powerOf(game, game.cards[id])) : max), 0);
   found.card.faceDown = false;
-  game.stack.push({ sid: newId(game, "s"), kind: "spell", controller: userId, cardId: found.card.id, x, flashback, mode, targets: specs.length > 0 ? action.targets : [], greatestPower, fromExile: found.zone === "exile", fromHand: found.zone === "hand", fromGy: found.zone === "graveyard", inMain: mainPhase, ...(foretold ? { alt: "foretell" } : altRule ? { alt: String(altRule.after ?? altRule.label ?? "").split(" ")[0].toLowerCase().replace(/\W/g, "") } : {}), ...(kickTimes > 0 ? { kicked: true, kickCount: kickTimes } : {}), ...(gyOnce?.entersTapped ? { entersTapped: true } : {}), evoked, ...(overloaded ? { overloaded: true } : {}), ...(modeList ? { modeList } : {}), ...(freeInfo?.exileAfter || (found.zone === "graveyard" && found.card.gyPermit?.exileAfter) ? { exileAfter: true } : {}), ...(mutating ? { mutate: action.mutate, over: action.over !== false } : {}) });
+  game.stack.push({ sid: newId(game, "s"), kind: "spell", controller: userId, cardId: found.card.id, x, flashback, mode, targets: specs.length > 0 ? action.targets : [], greatestPower, fromExile: found.zone === "exile", fromHand: found.zone === "hand", fromGy: found.zone === "graveyard", inMain: mainPhase, ...(foretold ? { alt: "foretell" } : altRule ? { alt: String(altRule.after ?? altRule.label ?? "").split(" ")[0].toLowerCase().replace(/\W/g, "") } : {}), ...(kickTimes > 0 ? { kicked: true, kickCount: kickTimes } : {}), ...(gyOnce?.entersTapped ? { entersTapped: true } : {}), evoked, ...(overloaded ? { overloaded: true } : {}), ...(modeList ? { modeList } : {}), ...(freeInfo?.exileAfter || (found.zone === "graveyard" && (found.card.gyPermit?.exileAfter || lentRule?.exileAfter || gyOnce?.exileAfter)) ? { exileAfter: true } : {}), ...(mutating ? { mutate: action.mutate, over: action.over !== false } : {}) });
   game.stack.at(-1).paidSacrifice = paidSacrifice;
   game.stack.at(-1).paidDiscard = discardedBy(extraPay.picks);
   noteRiders(game, userId, plan, game.stack.at(-1), def);
@@ -10714,6 +10736,7 @@ function castCard(game, userId, action, altRule) {
     delete player.nextCreature;
   }
   if (gyOnce) player.gyOnceTurn = game.turn.number;
+  if (lentRule?.perType) useGraveType(game, player, def);
   game.priority = userId;
   game.passed = [];
   addLog(game, `${player.name} wirkt ${def.name}${paid}.`);
@@ -10742,6 +10765,8 @@ function castCard(game, userId, action, altRule) {
     player.castsThisTurn = 0;
   }
   player.castsThisTurn += 1;
+  player.castMv = (player.castMvTurn === game.turn.number ? player.castMv : 0) + (def.manaValue ?? 0);
+  player.castMvTurn = game.turn.number;
   if (def.types.instant || def.types.sorcery) (player.castNames ??= {})[def.name] = (player.castNames[def.name] ?? 0) + 1; // „you've cast another spell named ~ this game“
   if (player.noncreatureTurn !== game.turn.number) {
     player.noncreatureTurn = game.turn.number;

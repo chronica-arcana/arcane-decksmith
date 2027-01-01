@@ -1,3 +1,4 @@
+import { scriptText } from "./scripts.js";
 import { rareLine } from "./rareText.js";
 import { fanEarly, fanTrigger } from "./fanText.js";
 import { gemJoin } from "./gemText.js";
@@ -2718,6 +2719,8 @@ export function summarize({ effects, unparsed, specs = [] }) {
 
 /** Mehrere Sätze eines Effekt-Textes. */
 function parseEffectText(text) {
+  const script = scriptText(text);
+  if (script) return script;
   // „Repeat the following process X times.“ gilt für alles, was folgt
   const process = text.match(/^\s*repeat the following process x times\. (.+)$/is);
   if (process) {

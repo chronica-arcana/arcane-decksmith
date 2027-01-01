@@ -3,6 +3,7 @@
  * Wirkungen stehen in rareEffects.js.
  */
 import { lower } from "./popularText.js";
+import { describeScript } from "./scripts.js";
 import { addAlt } from "./keywordText.js";
 
 const clean = raw => raw.trim().replace(/\.$/, "");
@@ -34,6 +35,26 @@ export function rareLine(line, result, h) {
     // Dauerwirkungen für andere Kreaturen gelten, solange der Kommandant da ist
     if (parts.every(part => /^(?:other )?creatures you control |^creature tokens you control /i.test(part))) return parts.map(part => `As long as you control your commander, ${part[0].toLowerCase()}${part.slice(1)}`);
     return parts.length === 1 && /^(?:when|whenever|at) /i.test(parts[0]) ? lines : null;
+  }
+  // ---------- Wirken aus dem Friedhof ----------
+  const lend = rule => Boolean((result.graveLend = [...(result.graveLend ?? []), rule]));
+  const PERMANENTS = ["artifact", "battle", "creature", "enchantment", "planeswalker"];
+  const SPELLS = ["instant", "sorcery"];
+  const kindOf = words => (words === "nonland" ? {} : words === "nonland permanent" ? { filter: { anyTypes: PERMANENTS } } : /^instant (?:and|or) sorcery$/.test(words) ? { filter: { anyTypes: SPELLS } } : PERMANENTS.includes(words) ? { filter: { anyTypes: [words] } } : null);
+  if ((m = s.match(/^each (.+?) card in your graveyard has escape\. the escape cost is equal to the card's mana cost plus exile (\w+) other cards from your graveyard$/)) && kindOf(m[1]) && numOf(m[2])) return lend({ ...kindOf(m[1]), extras: [{ kind: "exileGrave", n: numOf(m[2]) }] });
+  if ((m = s.match(/^(during your turn, )?(?:each )?(.+?) cards? in your graveyard (?:has|have) (flashback|retrace)(?:\. (?:the|its) flashback cost is equal to (?:that card's|the card's|its) mana cost)?$/))) {
+    const words = m[2].split(" and ");
+    const kind = kindOf(m[2]) ?? (words.every(word => h.isSubtype(word)) ? { words } : null);
+    if (kind && (m[3] === "retrace" || /mana cost$/.test(s))) return lend({ ...kind, ...(m[1] ? { myTurn: true } : {}), ...(m[3] === "retrace" ? { extras: [{ kind: "discard", n: 1, what: "land" }] } : { exileAfter: true }) });
+  }
+  if (/^during each of your turns, you may play a land and cast a permanent spell of each permanent type from your graveyard$/.test(s)) {
+    result.graveLandOnce = true;
+    return lend({ filter: { anyTypes: PERMANENTS }, myTurn: true, perType: true });
+  }
+  if (/^during your turn, you may cast instant and sorcery spells from your graveyard by paying 1 life in addition to their other costs$/.test(s)) return lend({ filter: { anyTypes: SPELLS }, myTurn: true, extras: [{ kind: "life", n: 1 }] });
+  if (/^once during each of your turns, you may cast an instant or sorcery spell from your graveyard\. if a spell cast this way would be put into your graveyard, exile it instead$/.test(s)) {
+    result.gyCastOnce = { filter: { anyTypes: SPELLS }, exileAfter: true };
+    return true;
   }
   // ---------- Dauerregeln ----------
   if (/^your life total can't change$/.test(s)) return (result.lifeFixed = true);
@@ -195,6 +216,7 @@ export function rareSentence(raw, specs, h) {
 }
 
 export function describeRare(effect) {
+  if (effect.type === "script") return describeScript(effect);
   switch (effect.type) {
     case "lockMana": return "Dieses Mana zahlt nur für bestimmte Zauber oder Fähigkeiten.";
     case "exilesOwn": return `Der verteidigende Spieler schickt ${effect.n} seiner Permanents ins Exil.`;
