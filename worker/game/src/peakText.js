@@ -3,6 +3,7 @@
  * Wo möglich wird ein Satz in eine schon bekannte Form gebracht; neue Wirkungen stehen in peakEffects.js.
  */
 import { lower } from "./popularText.js";
+import { describeRare, rareCondition, rareLine, rareQuantity, rareSentence, rareTrigger } from "./rareText.js";
 
 const clean = raw => raw.trim().replace(/\.$/, "");
 const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, x: "X" };
@@ -92,7 +93,7 @@ export function peakCondition(raw) {
   if ((m = t.match(/^(?:it|that creature) didn't have ([a-z ]+)$/)) && h_keyword(m[1])) return peak("hadNoKeyword", { word: m[1] });
   if (/^its toughness was less than 1$/.test(t)) return peak("toughnessBelow", { n: 1 });
   if (/^(?:the discarded card wasn't|it wasn't) a land card$/.test(t)) return { kind: "discardedType", type: "land", non: true };
-  return null;
+  return rareCondition(t);
 }
 
 /** Mengen: „1 plus …“, „… minus one“, Friedhöfe der Gegner, in diesem Zug erzeugte Spielsteine. */
@@ -132,8 +133,7 @@ export function peakQuantity(t, parseSpec, again) {
   if (/^the number of tokens you created this turn$/.test(t)) return { kind: "peak", what: "tokensMade" };
   if ((m = t.match(/^the number of (untapped |tapped )?(creatures|artifacts|lands|permanents) (?:target opponent|defending player|they|that player) controls?$/))) return { kind: "peak", what: "theirs", type: m[2].slice(0, -1), ...(m[1] ? { tapped: m[1] === "tapped " } : {}) };
   if ((m = t.match(/^the number of (white|blue|black|red|green) (creature |artifact |instant |sorcery )?cards? in your graveyard$/))) return { kind: "peak", what: "graveColor", color: { white: "W", blue: "U", black: "B", red: "R", green: "G" }[m[1]], ...(m[2] ? { type: m[2].trim() } : {}) };
-  if (/^the amount of noncombat damage dealt to your opponents this turn$/.test(t)) return null;
-  return null;
+  return rareQuantity(t);
 }
 
 const MANA = { white: "W", blue: "U", black: "B", red: "R", green: "G", colorless: "C" };
@@ -168,7 +168,7 @@ export function peakTrigger(condition, h) {
   }
   if (/^you create one or more creature tokens$/.test(condition)) return { event: "tokenCreated", batch: true, scope: scope("you"), only: { types: ["creature"] } };
   if (/^a goaded creature attacks$/.test(condition)) return { event: "w:attacks", sub: { spec: { kind: "creature" } }, only: { goaded: true } };
-  return null;
+  return rareTrigger(condition, h);
 }
 
 /** Ganze Zeilen; `true` (erledigt), neue Zeile(n) oder `null`. */
@@ -293,7 +293,7 @@ export function peakEarly(line, result, h) {
     const word = text => text.toLowerCase().replace(/^other | creatures|(?: you control)$/g, "").replace(/ you control$/, "").trim();
     if ([m[1], m[2]].every(text => h.isSubtype(h.singular(word(text))))) return [`${m[1]} ${m[3]}`, `${m[2][0].toUpperCase()}${m[2].slice(1)} ${m[3]}`];
   }
-  return null;
+  return rareLine(line, result, h);
 }
 
 export function peakSentence(raw, specs, h) {
@@ -813,7 +813,7 @@ export function peakSentence(raw, specs, h) {
       specs.length = mark;
     }
   }
-  return null;
+  return rareSentence(raw, specs, h);
 }
 
 const flat = list => list.flatMap(effect => [effect, ...(Array.isArray(effect.effects) ? flat(effect.effects) : [])]);
@@ -903,7 +903,7 @@ export function describePeak(effect) {
     case "cantLoseTurn": return "Du kannst in diesem Zug nicht verlieren.";
     case "exilePile": return `Schicke ${effect.n} passende Karte(n) aus deinem Friedhof ins Exil.`;
     case "stripCounters": return "Entferne Marken vom Ziel.";
-    default: return null;
+    default: return describeRare(effect);
   }
 }
 

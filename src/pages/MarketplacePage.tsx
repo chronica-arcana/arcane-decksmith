@@ -1,32 +1,38 @@
-import { useEffect, useMemo, useState } from "react";
-import CardFilterBar from "../components/CardFilterBar";
-import {
-  activeFilterCount,
-  emptyCardFilters,
-  filterCards,
-  type CardFilterState
-} from "../cardFilters";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import CardFilterDialog from "../components/CardFilterDialog";
+import CollectionFilterDialog from "../components/CollectionFilterDialog";
+import { IconButton } from "../components/Icon";
+import { activeFilterCount, emptyCardFilters, type CardFilterState } from "../cardFilters";
 import { finishCountsFor } from "../collectionState";
+import { limitGroups } from "../collectionView";
 import {
   loadFilteredMarketPage,
+  loadMarketSets,
   marketplaceSupported,
   type MarketCursor
 } from "../marketDb";
 import {
   MAX_DISPLAY_NAME,
   clampOffer,
+  listingFilterFor,
+  listingRefinerFor,
   listingTotal,
   marketFilterFor,
   validateDisplayName,
+  type CardFacts,
   type MarketListing,
   type OfferInput
 } from "../marketplace";
-import type { CardRecord } from "../types";
+import { getCards } from "../scryfall";
+import type { CardRecord, DeckRecord } from "../types";
+import { useCollectionFilters, type CollectionFilters } from "../useCollectionFilters";
 import "../marketplace.css";
 
 type MarketplacePageProps = {
   uid: string;
   collection: CardRecord[];
+  /** Für den Filter „Deck-Nutzung“. */
+  decks: DeckRecord[];
   myListings: MarketListing[];
   displayName: string;
   /** Fehlermeldung, falls die eigenen Marktplatz-Daten nicht geladen werden konnten. */
@@ -57,6 +63,49 @@ function offeredLabel(listing: MarketListing): string {
   if (listing.offered.nonfoil > 0) parts.push(`Non-Foil ${listing.offered.nonfoil}×`);
   if (listing.offered.foil > 0) parts.push(`Foil ${listing.offered.foil}×`);
   return parts.join(" · ");
+}
+
+/** Nachgeschlagene Karten bleiben für die Sitzung gemerkt, damit weitere Filterklicks nicht erneut laden. */
+const knownFacts = new Map<string, CardFacts>();
+
+async function lookupFacts(cardIds: string[], collection: CardRecord[]): Promise<Map<string, CardFacts>> {
+  const wanted = new Set(cardIds);
+  for (const card of collection) if (wanted.has(card.id)) knownFacts.set(card.id, card);
+  const missing = cardIds.filter(id => !knownFacts.has(id));
+  if (missing.length > 0) for (const card of await getCards(missing)) knownFacts.set(card.id, card);
+  return knownFacts;
+}
+
+/** Symbolleiste wie in der Sammlung: Filterknopf, Trefferzahl und Zurücksetzen. */
+function FilterToolbar({ count, note, onOpen, onReset, children }: { count: number; note?: string; onOpen: () => void; onReset: () => void; children?: ReactNode }) {
+  return (
+    <div className="icon-toolbar" role="toolbar" aria-label="Karten filtern">
+      <IconButton icon="filter" label="Suche und Filter" badge={count} onClick={onOpen} />
+      {children}
+      {note && <span className="muted icon-toolbar-note">{note}</span>}
+      {count > 0 && <button type="button" className="linkbtn" onClick={onReset}>Filter zurücksetzen</button>}
+    </div>
+  );
+}
+
+/** Symbolleiste samt Filterfenster für eigene Karten. */
+function CollectionFilterControls({ view, resultLabel }: { view: CollectionFilters; resultLabel: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <FilterToolbar count={view.count} note={resultLabel} onOpen={() => setOpen(true)} onReset={view.reset} />
+      {open && <CollectionFilterDialog view={view} resultLabel={resultLabel} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function NoMatches() {
+  return (
+    <div className="panel collection-empty-state">
+      <strong>Keine Karten für diese Filter gefunden.</strong>
+      <span className="muted">Passe Suche oder Filter an.</span>
+    </div>
+  );
 }
 
 function ListingCard({ listing, own }: { listing: MarketListing; own: boolean }) {
@@ -91,18 +140,36 @@ function BrowseTab({ uid, collection, refreshToken }: { uid: string; collection:
   const [moreBusy, setMoreBusy] = useState(false);
   const [missingInMySets, setMissingInMySets] = useState(false);
   const [hideOwned, setHideOwned] = useState(false);
-  const accept = useMemo(
-    () => marketFilterFor(collection, { missingInMySets, hideOwned }),
-    [collection, missingInMySets, hideOwned]
-  );
+  const [filters, setFilters] = useState<CardFilterState>(emptyCardFilters);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [marketSets, setMarketSets] = useState<Array<{ set: string; setName?: string }>>([]);
+  const accept = useMemo(() => {
+    const checks = [marketFilterFor(collection, { missingInMySets, hideOwned }), listingFilterFor(filters)].filter(check => check !== null);
+    return checks.length > 0 ? (listing: MarketListing) => checks.every(check => check(listing)) : null;
+  }, [collection, missingInMySets, hideOwned, filters]);
+  const refine = useMemo(() => listingRefinerFor(filters, ids => lookupFacts(ids, collection)), [collection, filters]);
+  const filtering = accept !== null || refine !== null;
+  const filterCount = activeFilterCount(filters) + (missingInMySets ? 1 : 0) + (hideOwned ? 1 : 0);
+  const resetFilters = () => {
+    setFilters(emptyCardFilters());
+    setMissingInMySets(false);
+    setHideOwned(false);
+  };
+  const openFilter = () => {
+    setFilterOpen(true);
+    loadMarketSets()
+      .then(setMarketSets)
+      .catch(cause => console.error("Sets des Marktplatzes konnten nicht geladen werden:", cause));
+  };
 
-  const key = `${search}#${refreshToken}#${missingInMySets}#${hideOwned}`;
+  const filterKey = [filters.colors, filters.types, filters.sets, filters.mana].map(values => [...values].sort().join(",")).join("|");
+  const key = `${search}#${refreshToken}#${missingInMySets}#${hideOwned}#${filterKey}`;
   const loading = page?.key !== key;
 
   useEffect(() => {
     let active = true;
 
-    loadFilteredMarketPage({ search, accept })
+    loadFilteredMarketPage({ search, accept, refine })
       .then(result => {
         if (active) setPage({ key, listings: result.listings, cursor: result.cursor, hasMore: result.hasMore, error: "" });
       })
@@ -122,13 +189,13 @@ function BrowseTab({ uid, collection, refreshToken }: { uid: string; collection:
     return () => {
       active = false;
     };
-  }, [key, search, accept]);
+  }, [key, search, accept, refine]);
 
   const loadMore = async () => {
     if (!page || !page.cursor || moreBusy) return;
     setMoreBusy(true);
     try {
-      const next = await loadFilteredMarketPage({ search, cursor: page.cursor, accept });
+      const next = await loadFilteredMarketPage({ search, cursor: page.cursor, accept, refine });
       setPage(current =>
         current && current.key === key
           ? { ...current, listings: [...current.listings, ...next.listings], cursor: next.cursor, hasMore: next.hasMore }
@@ -172,16 +239,29 @@ function BrowseTab({ uid, collection, refreshToken }: { uid: string; collection:
           </button>
         )}
       </form>
-      <div className="market-filters" role="group" aria-label="Angebote filtern">
-        <label>
-          <input type="checkbox" checked={missingInMySets} onChange={event => setMissingInMySets(event.target.checked)} />
-          Nur fehlende aus meinen Sets
-        </label>
-        <label>
-          <input type="checkbox" checked={hideOwned} onChange={event => setHideOwned(event.target.checked)} />
-          Dubletten ausblenden
-        </label>
-      </div>
+      <FilterToolbar count={filterCount} onOpen={openFilter} onReset={resetFilters}>
+        <div className="market-filters" role="group" aria-label="Schnellfilter">
+          <label>
+            <input type="checkbox" checked={missingInMySets} onChange={event => setMissingInMySets(event.target.checked)} />
+            Nur fehlende aus meinen Sets
+          </label>
+          <label>
+            <input type="checkbox" checked={hideOwned} onChange={event => setHideOwned(event.target.checked)} />
+            Dubletten ausblenden
+          </label>
+        </div>
+      </FilterToolbar>
+      {filterOpen && (
+        <CardFilterDialog
+          cards={marketSets.length > 0 ? marketSets : page?.listings ?? []}
+          filters={filters}
+          onChange={setFilters}
+          resultLabel={loading ? "Suche läuft…" : `${page?.listings.length ?? 0}${page?.hasMore ? "+" : ""} ${page?.listings.length === 1 && !page.hasMore ? "Angebot" : "Angebote"}`}
+          canReset={filterCount > 0}
+          onReset={resetFilters}
+          onClose={() => setFilterOpen(false)}
+        />
+      )}
       <p className="muted market-hint">
         Die Suche findet Karten, deren Name mit deiner Eingabe beginnt. Ohne Suche siehst du die neuesten Angebote.
         {missingInMySets && " Als deine Sets zählen alle Sets, aus denen du mindestens eine Karte besitzt."}
@@ -197,17 +277,17 @@ function BrowseTab({ uid, collection, refreshToken }: { uid: string; collection:
       ) : page && page.listings.length === 0 ? (
         <div className="panel collection-empty-state">
           <strong>
-            {accept
+            {filtering
               ? page.hasMore ? "Unter den bisher durchsuchten Angeboten passt keines." : "Kein Angebot passt zu diesen Filtern."
               : search ? "Keine Angebote zu dieser Suche." : "Noch keine Angebote im Marktplatz."}
           </strong>
-          {accept && page.hasMore ? (
+          {filtering && page.hasMore ? (
             <button className="secondary" type="button" onClick={() => void loadMore()} disabled={moreBusy}>
               {moreBusy ? "Suche…" : "Weitersuchen"}
             </button>
           ) : (
             <span className="muted">
-              {accept ? "Schalte einen Filter aus, um mehr zu sehen." : search ? "Versuche einen anderen Namensanfang." : "Biete in deiner Sammlung Karten zum Tausch an."}
+              {filtering ? "Schalte einen Filter aus, um mehr zu sehen." : search ? "Versuche einen anderen Namensanfang." : "Biete in deiner Sammlung Karten zum Tausch an."}
             </span>
           )}
         </div>
@@ -324,21 +404,34 @@ function MyOfferRow({
   );
 }
 
+/** Karte zu einem eigenen Angebot; ist sie nicht mehr in der Sammlung, zählen die Angaben des Angebots. */
+function cardOfListing(listing: MarketListing, card: CardRecord | undefined): CardRecord {
+  return card ?? {
+    id: listing.cardId, name: listing.name, set: listing.set, setName: listing.setName, collectorNumber: listing.collectorNumber, lang: listing.lang,
+    foil: false, count: 0, addedAt: 0, updatedAt: 0, manaValue: 0, colors: [], colorIdentity: [], typeLine: listing.typeLine
+  };
+}
+
 function MineTab({
   collection,
+  decks,
   myListings,
   displayName,
   onSaveOffers,
   onRemoveListing
-}: Pick<MarketplacePageProps, "collection" | "myListings" | "displayName" | "onSaveOffers" | "onRemoveListing">) {
+}: Pick<MarketplacePageProps, "collection" | "decks" | "myListings" | "displayName" | "onSaveOffers" | "onRemoveListing">) {
   const cardsById = useMemo(() => new Map(collection.map(card => [card.id, card] as const)), [collection]);
+  const listingByCard = useMemo(() => new Map(myListings.map(listing => [listing.cardId, listing] as const)), [myListings]);
+  const offeredCards = useMemo(() => myListings.map(listing => cardOfListing(listing, cardsById.get(listing.cardId))), [myListings, cardsById]);
+  const view = useCollectionFilters(offeredCards, decks);
   const [name, setName] = useState(displayName);
   const [nameBusy, setNameBusy] = useState(false);
   const [message, setMessage] = useState("");
 
   const nameCheck = validateDisplayName(name);
   const nameChanged = nameCheck.ok && nameCheck.name !== displayName;
-  const copies = myListings.reduce((sum, listing) => sum + listingTotal(listing.offered), 0);
+  const shown = view.filtered.flatMap(card => listingByCard.get(card.id) ?? []);
+  const copies = shown.reduce((sum, listing) => sum + listingTotal(listing.offered), 0);
 
   const saveName = async () => {
     if (!nameCheck.ok) return;
@@ -386,35 +479,41 @@ function MineTab({
         </div>
       ) : (
         <>
-          <p className="muted">{myListings.length} Karten · {copies} Exemplare im Marktplatz</p>
-          <div className="market-offer-list">
-            {myListings.map(listing => (
-              <MyOfferRow
-                key={`${listing.id}-${listing.offered.nonfoil}-${listing.offered.foil}`}
-                listing={listing}
-                card={cardsById.get(listing.cardId)}
-                disabled={false}
-                onSave={async (nonfoil, foil) => {
-                  const card = cardsById.get(listing.cardId);
-                  if (!card) return;
-                  try {
-                    await onSaveOffers([{ card, nonfoil, foil }], displayName || listing.ownerName);
-                    setMessage("");
-                  } catch (cause) {
-                    reportError(cause);
-                  }
-                }}
-                onRemove={async () => {
-                  try {
-                    await onRemoveListing(listing);
-                    setMessage("");
-                  } catch (cause) {
-                    reportError(cause);
-                  }
-                }}
-              />
-            ))}
-          </div>
+          <CollectionFilterControls view={view} resultLabel={`${shown.length} Karten · ${copies} Exemplare im Marktplatz`} />
+          {shown.length === 0 && <NoMatches />}
+          {view.groups.map(([groupName, cards]) => cards.length > 0 && (
+            <div key={groupName} className="collection-group">
+              {view.group !== "none" && <h3 className="group-title">{groupName}</h3>}
+              <div className="market-offer-list">
+                {cards.flatMap(({ id }) => listingByCard.get(id) ?? []).map(listing => (
+                  <MyOfferRow
+                    key={`${listing.id}-${listing.offered.nonfoil}-${listing.offered.foil}`}
+                    listing={listing}
+                    card={cardsById.get(listing.cardId)}
+                    disabled={false}
+                    onSave={async (nonfoil, foil) => {
+                      const card = cardsById.get(listing.cardId);
+                      if (!card) return;
+                      try {
+                        await onSaveOffers([{ card, nonfoil, foil }], displayName || listing.ownerName);
+                        setMessage("");
+                      } catch (cause) {
+                        reportError(cause);
+                      }
+                    }}
+                    onRemove={async () => {
+                      try {
+                        await onRemoveListing(listing);
+                        setMessage("");
+                      } catch (cause) {
+                        reportError(cause);
+                      }
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
         </>
       )}
     </>
@@ -536,13 +635,11 @@ function AddCard({
 
 function AddTab({
   collection,
+  decks,
   myListings,
   displayName,
   onSaveOffers
-}: Pick<MarketplacePageProps, "collection" | "myListings" | "displayName" | "onSaveOffers">) {
-  const [query, setQuery] = useState("");
-  const [filters, setFilters] = useState<CardFilterState>(emptyCardFilters);
-  const [sort, setSort] = useState("name");
+}: Pick<MarketplacePageProps, "collection" | "decks" | "myListings" | "displayName" | "onSaveOffers">) {
   const [limit, setLimit] = useState(ADD_PAGE_SIZE);
   const [nameInput, setNameInput] = useState<string | null>(null);
 
@@ -556,19 +653,10 @@ function AddTab({
 
   const owned = useMemo(() => collection.filter(card => card.count > 0), [collection]);
 
-  const filtered = useMemo(
-    () =>
-      filterCards(owned, query, filters).sort((a, b) =>
-        sort === "mv"
-          ? a.manaValue - b.manaValue || a.name.localeCompare(b.name, "de")
-          : sort === "count"
-            ? b.count - a.count || a.name.localeCompare(b.name, "de")
-            : a.name.localeCompare(b.name, "de", { sensitivity: "base" })
-      ),
-    [owned, query, filters, sort]
-  );
-
-  const shown = filtered.slice(0, limit);
+  const view = useCollectionFilters(owned, decks);
+  const copies = view.filtered.reduce((sum, card) => sum + card.count, 0);
+  const shown = limitGroups(view.groups, limit);
+  const hidden = view.filtered.length - limit;
 
   const offer = async (card: CardRecord, nonfoil: number, foil: number) => {
     if (!nameCheck.ok) throw new Error(nameCheck.error);
@@ -609,65 +697,36 @@ function AddTab({
         )}
       </div>
 
-      <div className="collection-controls panel">
-        <div className="collection-control-row">
-          <label className="collection-search-field">
-            <span className="sr-only">Sammlung durchsuchen</span>
-            <input
-              value={query}
-              onChange={event => {
-                setQuery(event.target.value);
-                setLimit(ADD_PAGE_SIZE);
-              }}
-              placeholder="Deine Sammlung durchsuchen…"
-            />
-          </label>
+      <CollectionFilterControls view={view} resultLabel={`${view.filtered.length} Kartenarten · ${copies} Exemplare`} />
 
-          <select value={sort} onChange={event => setSort(event.target.value)} aria-label="Sortierung">
-            <option value="name">Name</option>
-            <option value="mv">Mana Value</option>
-            <option value="count">Anzahl</option>
-          </select>
-        </div>
-
-        <CardFilterBar
-          name="market-filter"
-          cards={owned}
-          filters={filters}
-          onChange={next => {
-            setFilters(next);
-            setLimit(ADD_PAGE_SIZE);
-          }}
-          resultLabel={`${filtered.length} Kartenarten${activeFilterCount(filters) > 0 || query ? " gefunden" : ""}`}
-        />
-      </div>
-
-      {filtered.length === 0 ? (
-        <div className="panel collection-empty-state">
-          <strong>Keine Karten für diese Filter gefunden.</strong>
-          <span className="muted">Passe Suche oder Filter an.</span>
-        </div>
+      {view.filtered.length === 0 ? (
+        <NoMatches />
       ) : (
         <>
-          <div className="market-grid">
-            {shown.map(card => (
-              <AddCard
-                key={card.id}
-                card={card}
-                listing={listingByCard.get(card.id)}
-                canOffer={nameCheck.ok}
-                onOffer={offer}
-              />
-            ))}
-          </div>
-          {filtered.length > shown.length && (
+          {shown.map(([groupName, cards]) => (
+            <div key={groupName} className="collection-group">
+              {view.group !== "none" && <h3 className="group-title">{groupName}</h3>}
+              <div className="market-grid">
+                {cards.map(card => (
+                  <AddCard
+                    key={card.id}
+                    card={card}
+                    listing={listingByCard.get(card.id)}
+                    canOffer={nameCheck.ok}
+                    onOffer={offer}
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
+          {hidden > 0 && (
             <div className="market-more">
               <button
                 className="secondary"
                 type="button"
                 onClick={() => setLimit(current => current + ADD_PAGE_SIZE)}
               >
-                Weitere Karten anzeigen ({filtered.length - shown.length})
+                Weitere Karten anzeigen ({hidden})
               </button>
             </div>
           )}
@@ -751,6 +810,7 @@ export default function MarketplacePage(props: MarketplacePageProps) {
         <MineTab
           key={props.displayName}
           collection={props.collection}
+          decks={props.decks}
           myListings={props.myListings}
           displayName={props.displayName}
           onSaveOffers={props.onSaveOffers}
@@ -759,6 +819,7 @@ export default function MarketplacePage(props: MarketplacePageProps) {
       ) : (
         <AddTab
           collection={props.collection}
+          decks={props.decks}
           myListings={props.myListings}
           displayName={props.displayName}
           onSaveOffers={props.onSaveOffers}

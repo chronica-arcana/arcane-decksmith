@@ -3,7 +3,7 @@ export const SUBTYPES = new Set(
   (
     "adventure advisor aenar aetherborn alien ally andorian android angel antelope ape arcane archer archon armadillo artificer " +
     "assassin astartes atog attraction aura aurochs avatar azra background badger bajoran barbarian bard basilisk bat bear " +
-    "beast beaver beeble beholder berserker betazoid bird bison boar bobblehead bolian book borg brikar bringer brushwagg " +
+    "assembly-worker blinkmoth beast beaver beeble beholder berserker betazoid bird bison boar bobblehead bolian book borg brikar bringer brushwagg " +
     "caitian camel capybara cardassian carrier cartouche case cat centaur child chimera citizen class cleric clown clue " +
     "cockatrice communicator construct coward coyote crab crocodile curse custodes cyberman cyclops dalek dauthi demigod demon denobulan " +
     "detective devil dinosaur djinn doctor dog dragon drake dreadnought drix drone druid dryad dwarf echidna edosian " +

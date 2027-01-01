@@ -1,5 +1,6 @@
 /** Wirkungen zu fanText.js; `undefined`, wenn nicht zuständig. */
 import { gemHolds, gemStep, runGem } from "./gemEffects.js";
+import { rareAmount, rareHolds } from "./rareEffects.js";
 import { peakOnly, peakAmount, peakHolds, peakStep, runPeak } from "./peakEffects.js";
 
 const half = (n, round) => (round === "up" ? Math.ceil(n / 2) : Math.floor(n / 2));
@@ -240,6 +241,7 @@ export function fanStep(game, step, ids, userId, ctx, k) {
 }
 
 export function fanAmount(game, ctx, q, k) {
+  if (q.kind === "rare") return rareAmount(game, ctx, q, k);
   if (q.kind === "peak") return peakAmount(game, ctx, q, k);
   if (q.kind !== "fan") return undefined;
   switch (q.what) {
@@ -253,6 +255,7 @@ export function fanAmount(game, ctx, q, k) {
 export function fanHolds(game, ctx, cond, k) {
   if (cond.kind === "gem") return gemHolds(game, ctx, cond, k);
   if (cond.kind === "peak") return peakHolds(game, ctx, cond, k);
+  if (cond.kind === "rare") return rareHolds(game, ctx, cond, k);
   if (cond.kind !== "fan") return undefined;
   const me = game.players[ctx.controller];
   const source = game.cards[ctx.source] ?? null;

@@ -1,3 +1,4 @@
+import { cardMatchesFilters, type CardFilterState } from "./cardFilters";
 import { finishCountsFor } from "./collectionState";
 import { collectorKey } from "./setProgress";
 import type { CardFinishCounts, CardRecord } from "./types";
@@ -223,5 +224,32 @@ export function marketFilterFor(
     const ownPrint = prints.has(printKey(listing.set, listing.collectorNumber));
     if (missingInMySets && (ownPrint || !sets.has(listing.set.trim().toLowerCase()))) return false;
     return !(hideOwned && (ownPrint || names.has(listing.name.trim().toLowerCase())));
+  };
+}
+
+/** Kartentyp und Set stehen im Angebot; `null`, wenn danach nicht gefiltert wird. */
+export function listingFilterFor(filters: CardFilterState): ((listing: MarketListing) => boolean) | null {
+  if (filters.types.size === 0 && filters.sets.size === 0) return null;
+  const known = { ...filters, colors: new Set<string>(), mana: new Set<string>() };
+  return listing => cardMatchesFilters({ ...listing, colors: [], manaValue: 0 }, "", known);
+}
+
+export type CardFacts = Pick<CardRecord, "colors" | "manaValue">;
+
+/**
+ * Farbe und Manawert stehen nicht im Angebot und werden je Karte nachgeschlagen.
+ * Angebote, zu denen nichts gefunden wird, fallen weg. `null`, wenn danach nicht gefiltert wird.
+ */
+export function listingRefinerFor(
+  filters: CardFilterState,
+  lookup: (cardIds: string[]) => Promise<Map<string, CardFacts>>
+): ((listings: MarketListing[]) => Promise<MarketListing[]>) | null {
+  if (filters.colors.size === 0 && filters.mana.size === 0) return null;
+  return async listings => {
+    const facts = await lookup([...new Set(listings.map(listing => listing.cardId))]);
+    return listings.filter(listing => {
+      const card = facts.get(listing.cardId);
+      return card !== undefined && cardMatchesFilters({ ...listing, colors: card.colors, manaValue: card.manaValue }, "", filters);
+    });
   };
 }

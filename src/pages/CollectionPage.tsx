@@ -1,39 +1,27 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import CardDetailsModal from "../components/CardDetailsModal";
-import CardFilterDialog from "../components/CardFilterDialog";
+import CollectionFilterDialog from "../components/CollectionFilterDialog";
 import { IconButton } from "../components/Icon";
 import Modal from "../components/Modal";
 import {
   TYPE_ORDER,
-  activeFilterCount,
-  cardMatchesFilters,
-  emptyCardFilters,
   primaryTypeGroup,
-  toggleSetValue,
-  type CardFilterState
+  toggleSetValue
 } from "../cardFilters";
+import { finishCountsFor } from "../collectionState";
+import { COLOR_NAMES } from "../collectionView";
 import { getSets, type ScryfallSet } from "../scryfall";
 import { download, toCsv } from "../importExport";
-import { deckUsageIndex, describeUsage, type DeckUsage } from "../deckUsage";
+import { describeUsage, type DeckUsage } from "../deckUsage";
 import type {
   CardFinish,
   CardRecord,
-  DeckRecord,
-  GroupBy
+  DeckRecord
 } from "../types";
+import { useCollectionFilters } from "../useCollectionFilters";
 
 const ExternalImportDialog = lazy(() => import("../components/ExternalImportDialog"));
 const SetCardsModal = lazy(() => import("../components/SetCardsModal"));
-
-const COLOR_NAMES: Record<string, string> = {
-  W: "Weiß",
-  U: "Blau",
-  B: "Schwarz",
-  R: "Rot",
-  G: "Grün"
-};
-
-const COLOR_ORDER = ["W", "U", "B", "R", "G"];
 
 const EUR_FORMATTER = new Intl.NumberFormat("de-DE", {
   style: "currency",
@@ -48,38 +36,6 @@ function formatEuro(value: number | undefined | null): string {
 
 function finishLabel(finish: CardFinish): string {
   return finish === "foil" ? "Foil" : "Non-Foil";
-}
-
-function finishCountsFor(card: CardRecord): Record<CardFinish, number> {
-  const stored = card.finishCounts;
-
-  if (stored) {
-    const nonfoil = Math.max(0, Math.floor(Number(stored.nonfoil ?? 0)));
-    const foil = Math.max(0, Math.floor(Number(stored.foil ?? 0)));
-
-    if (nonfoil + foil > 0) {
-      return { nonfoil, foil };
-    }
-  }
-
-  return card.foil
-    ? { nonfoil: 0, foil: card.count }
-    : { nonfoil: card.count, foil: 0 };
-}
-
-function highestOwnedUnitValue(card: CardRecord): number | undefined {
-  const counts = finishCountsFor(card);
-  const prices: number[] = [];
-
-  if (counts.nonfoil > 0 && card.priceEur !== undefined) {
-    prices.push(card.priceEur);
-  }
-
-  if (counts.foil > 0 && card.priceEurFoil !== undefined) {
-    prices.push(card.priceEurFoil);
-  }
-
-  return prices.length > 0 ? Math.max(...prices) : undefined;
 }
 
 function collectionValueForCard(card: CardRecord): {
@@ -109,38 +65,6 @@ function collectionValueForCard(card: CardRecord): {
   return { value, unpricedCopies };
 }
 
-function colorGroupName(colors: string[]): string {
-  if (!colors.length) return "Farblos";
-
-  const ordered = COLOR_ORDER.filter(color => colors.includes(color));
-  return ordered.map(color => COLOR_NAMES[color] ?? color).join(" / ");
-}
-
-function compareGroupNames(a: string, b: string, group: GroupBy): number {
-  if (group === "manaValue") {
-    const av = Number(a.replace("MV ", ""));
-    const bv = Number(b.replace("MV ", ""));
-    return av - bv;
-  }
-
-  if (group === "type") {
-    const ai = TYPE_ORDER.indexOf(a);
-    const bi = TYPE_ORDER.indexOf(b);
-    return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
-  }
-
-  if (group === "color") {
-    if (a === "Farblos" && b !== "Farblos") return -1;
-    if (b === "Farblos" && a !== "Farblos") return 1;
-
-    const ac = a.split(" / ").length;
-    const bc = b.split(" / ").length;
-    if (ac !== bc) return ac - bc;
-  }
-
-  return a.localeCompare(b, "de", { numeric: true, sensitivity: "base" });
-}
-
 type CollectionPageProps = {
   cards: CardRecord[];
   onChange: (card: CardRecord) => Promise<void>;
@@ -152,8 +76,6 @@ type CollectionPageProps = {
   onOpenBinder: () => void;
 };
 
-type DeckUsageFilter = "all" | "used" | "unused";
-
 export default function CollectionPage({
   cards,
   onChange,
@@ -162,9 +84,6 @@ export default function CollectionPage({
   decks = [],
   onOpenBinder
 }: CollectionPageProps) {
-  const [query, setQuery] = useState("");
-  const [group, setGroup] = useState<GroupBy>("none");
-  const [sort, setSort] = useState("name");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [setCatalog, setSetCatalog] = useState<ScryfallSet[]>([]);
@@ -172,9 +91,8 @@ export default function CollectionPage({
   const [panel, setPanel] = useState<"filter" | "progress" | "stats" | null>(null);
   const [openSet, setOpenSet] = useState<{ code: string; name: string } | null>(null);
 
-  const [filters, setFilters] = useState<CardFilterState>(emptyCardFilters);
-  const [usageFilter, setUsageFilter] = useState<DeckUsageFilter>("all");
-  const usageIndex = useMemo(() => deckUsageIndex(cards, decks), [cards, decks]);
+  const view = useCollectionFilters(cards, decks);
+  const { filtered, groups, group, usageIndex, count: filterCount, reset: resetFilters } = view;
   const usageOf = (card: CardRecord): DeckUsage[] => usageIndex.get(card.id) ?? [];
 
   useEffect(() => {
@@ -228,30 +146,6 @@ export default function CollectionPage({
         a.name.localeCompare(b.name, "de", { sensitivity: "base" })
       );
   }, [cards, setCatalog]);
-
-  const filtered = useMemo(() => {
-    return cards
-      .filter(card => {
-        if (!cardMatchesFilters(card, query, filters)) return false;
-
-        if (usageFilter !== "all") {
-          const used = (usageIndex.get(card.id)?.length ?? 0) > 0;
-          if (usageFilter === "used" ? !used : used) return false;
-        }
-
-        return true;
-      })
-      .sort((a, b) =>
-        sort === "mv"
-          ? a.manaValue - b.manaValue
-          : sort === "count"
-            ? b.count - a.count
-            : sort === "value"
-              ? (highestOwnedUnitValue(b) ?? -1) - (highestOwnedUnitValue(a) ?? -1) ||
-                a.name.localeCompare(b.name)
-              : a.name.localeCompare(b.name)
-      );
-  }, [cards, filters, query, sort, usageFilter, usageIndex]);
 
   const total = cards.reduce((sum, card) => sum + card.count, 0);
   const visibleTotal = filtered.reduce((sum, card) => sum + card.count, 0);
@@ -382,34 +276,7 @@ export default function CollectionPage({
     };
   }, [cards]);
 
-  const groups = useMemo(() => {
-    if (group === "none") return [["Alle Karten", filtered] as [string, CardRecord[]]];
-
-    const grouped = filtered.reduce<Record<string, CardRecord[]>>((acc, card) => {
-      const key =
-        group === "color"
-          ? colorGroupName(card.colors)
-          : group === "type"
-            ? primaryTypeGroup(card.typeLine)
-            : group === "set"
-              ? card.setName ?? card.set.toUpperCase()
-              : `MV ${card.manaValue}`;
-
-      (acc[key] ??= []).push(card);
-      return acc;
-    }, {});
-
-    return Object.entries(grouped).sort(([a], [b]) => compareGroupNames(a, b, group));
-  }, [filtered, group]);
-
-  const filterCount = activeFilterCount(filters) + (usageFilter === "all" ? 0 : 1) + (query.trim() ? 1 : 0);
   const resultLabel = `${filtered.length} Kartenarten · ${visibleTotal} Exemplare`;
-
-  const resetFilters = () => {
-    setFilters(emptyCardFilters());
-    setUsageFilter("all");
-    setQuery("");
-  };
 
   return (
     <section className="collection-page">
@@ -574,52 +441,7 @@ export default function CollectionPage({
       )}
 
       {panel === "filter" && (
-        <CardFilterDialog
-          cards={cards}
-          filters={filters}
-          onChange={setFilters}
-          resultLabel={resultLabel}
-          canReset={filterCount > 0}
-          onReset={resetFilters}
-          onClose={() => setPanel(null)}
-          before={
-            <div className="filter-fields">
-              <label className="wide">
-                Suche
-                <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Name, Set, Typ oder Kartentext" />
-              </label>
-              <label>
-                Sortierung
-                <select value={sort} onChange={event => setSort(event.target.value)}>
-                  <option value="name">Name</option>
-                  <option value="mv">Mana Value</option>
-                  <option value="count">Anzahl</option>
-                  <option value="value">Wert</option>
-                </select>
-              </label>
-              <label>
-                Gruppierung
-                <select value={group} onChange={event => setGroup(event.target.value as GroupBy)}>
-                  <option value="none">Keine</option>
-                  <option value="color">Farbe</option>
-                  <option value="type">Typ</option>
-                  <option value="set">Set</option>
-                  <option value="manaValue">Mana Value</option>
-                </select>
-              </label>
-              {decks.length > 0 && (
-                <label>
-                  Deck-Nutzung
-                  <select value={usageFilter} onChange={event => setUsageFilter(event.target.value as DeckUsageFilter)}>
-                    <option value="all">Alle Karten</option>
-                    <option value="used">In Decks verwendet</option>
-                    <option value="unused">In keinem Deck</option>
-                  </select>
-                </label>
-              )}
-            </div>
-          }
-        />
+        <CollectionFilterDialog view={view} resultLabel={resultLabel} onClose={() => setPanel(null)} />
       )}
 
       {panel === "progress" && (
