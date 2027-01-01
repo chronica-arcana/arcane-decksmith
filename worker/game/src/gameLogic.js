@@ -10880,6 +10880,9 @@ function declareAttackersAction(game, userId, action, random, now) {
   const attackFail = payCombat(game, userId, attackCost, "Angriffssteuer");
   if (attackFail) return fail(attackFail);
   game.combat = { attackers, blocks: [], done: [], phaseWaiting: true }; // schon für die Bedingungen der Angriffsauslöser
+  // Wer wurde zuletzt von wem angegriffen? Danach verteilen die Bots ihre Angriffe.
+  const raided = new Set(attackers.map(attacker => attackTargetOwner(game, attacker.target)));
+  game.raids = [...(game.raids ?? []), ...[...raided].map(target => ({ by: userId, target, turn: game.turn.number }))].slice(-12);
   for (const attacker of attackers) {
     const card = game.cards[attacker.id];
     card.attackCount = card.attackedTurn === game.turn.number ? (card.attackCount ?? 0) + 1 : 1;
