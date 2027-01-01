@@ -111,6 +111,7 @@ Weiterhin manuell (bewusst nicht automatisiert): Kopieren, Teilen in Stapel (Fac
    - Secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` (`SUPABASE_URL` und `SUPABASE_ANON_KEY` sind durch den Keep-alive schon vorhanden).
    - Variable `SITE_URL` ist vorhanden. Optional `GAME_ALLOWED_ORIGINS` (kommagetrennt, ohne Pfad), wenn mehr als die Seite erlaubt sein soll.
    - Nur bei einem Supabase-Projekt mit altem HS256-Schlüssel zusätzlich das Secret `SUPABASE_JWT_SECRET`.
+   - Optional die Variable `GAME_OWNER_USER_IDS`: Konto-ID(s), die auf der Seite „Spielen“ alle Meldungen „Karte spielt falsch“ sehen (ohne sie sieht jedes Konto nur die eigenen; die eigene Konto-ID steht dort unter „Gemeldete Karten“).
 4. **Actions → „Deploy Spiel-Worker“ → Run workflow.** Beim ersten Lauf legt Cloudflare das Durable Object an.
 5. **Testen:** Im Browser `https://arcane-decksmith-game.<dein-subdomain>.workers.dev/health` öffnen (erwartet `{"ok":true,…}`).
    Danach in der App die versteckte Seite **`#/spielen`** mit zwei Konten in zwei Browsern öffnen: ein Konto erstellt den Raum, das andere tritt mit dem Code bei.
@@ -131,6 +132,16 @@ Durable Objects sind im Gratis-Tarif nur mit SQLite-Speicher verfügbar (hier de
 ## Nächste Schritte
 Mögliche Erweiterungen: Zuschauer, Karten-Zoom per Tastenkürzel, Kartenreihenfolge/Position auf dem Schlachtfeld, Turnier-Statistiken.
 
+
+## Fremde Züge, Ziele, Meldungen
+- **„Bis zu meinem Zug“** (`skipToTurn`): Der Spieler wird nicht mehr nach Antworten gefragt, bis sein Zug beginnt oder etwas ihn, seine Karten oder seine Zauber als Ziel wählt. Blocken und offene Auswahlen kommen weiterhin.
+- **Zielpfeile:** Stapelobjekte tragen in der Sicht `targets` (Karten, Spieler, andere Stapelobjekte; nie Karten aus Händen oder Bibliotheken).
+- **„Karte spielt falsch“** (`src/reportLogic.js`): speichert Karte, Hinweis und die Situation aus Sicht der meldenden Person, ohne Namen und ohne verdeckte Karten anderer. Höchstens 300 Meldungen insgesamt und 30 je Konto und Tag. Abruf über `GET /api/reports`, Löschen über `POST /api/reports/done`.
+
+## Bots
+- **Decks:** eigene Decks oder fertige Commander-Decks (`precon:<Dateiname>`). Die fertigen holt der Raum selbst bei MTGJSON (`src/preconDeck.js`); der Client nennt nur den Dateinamen.
+- **Spielweise** (`src/bot.js`): Sofortzauber werden aufgehoben (Removal für Angreifer und große Bedrohungen, Konter für Wichtiges, Schutz als Antwort, Kampftricks im Kampf), Board-Wipes nur bei klarem Vorteil, X-Zauber mit dem ganzen freien Mana, Zusatzkosten mit dem Wertlosesten, Doppelblocks gegen große Angreifer.
+- **`src/simulate.js`** spielt ganze Bot-Partien ohne Server (Deck-Test im Browser, Messungen in Node).
 
 ## Manuelles Fenster: Vorschläge
 

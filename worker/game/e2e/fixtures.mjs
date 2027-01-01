@@ -40,6 +40,9 @@ export const USERS = {
   dave: { id: "44444444-4444-4444-4444-444444444444", email: "dave@example.com", data: userData("D") }
 };
 
+const printing = (n, name, type, extra = {}) => ({ name, type, count: 1, manaValue: 2, manaCost: "{1}{G}", text: "", identifiers: { scryfallId: `${String(n).padStart(8, "0")}-0000-4000-8000-000000000000`, scryfallOracleId: `o-${name}` }, ...extra });
+const PRECON = { data: { name: "Testdeck", type: "Commander Deck", commander: [printing(1, "Anführerin", "Legendary Creature — Elf")], mainBoard: [printing(2, "Forest", "Basic Land — Forest", { count: 40, manaValue: 0, manaCost: "" }), ...Array.from({ length: 59 }, (_, i) => printing(10 + i, `Bär ${i}`, "Creature — Bear"))] } };
+
 const subOf = token => {
   try { return JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()).sub; } catch { return null; }
 };
@@ -53,6 +56,9 @@ export function startMockSupabase(port = 8797, anonKey = "anon-test-key") {
     const token = (req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
     requests.push({ path: url.pathname, query: url.search, apikey: req.headers.apikey, hasToken: Boolean(token) });
     const send = (code, body) => { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); };
+    // Schein-MTGJSON: ein fertiges Commander-Deck
+    if (url.pathname === "/mtgjson/decks/Testdeck_TST.json") return send(200, PRECON);
+    if (url.pathname.startsWith("/mtgjson/")) return send(404, {});
     if (req.headers.apikey !== anonKey) return send(401, { message: "Invalid API key" });
 
     const me = byId[subOf(token)];

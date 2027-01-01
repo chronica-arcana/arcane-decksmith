@@ -168,7 +168,38 @@ function landDef(game, card, base) {
   return known.get(key);
 }
 
+/**
+ * Zwischenspeicher für reine Lesevorgänge (Ansicht, Bot-Entscheidung, „kann antworten?“): Solange sich nichts ändert, bleiben Definition,
+ * Schlüsselwörter und Dauereffekte einer Karte gleich. `lean` lässt Ziele unbezahlbarer Karten weg.
+ */
+let memo = null;
+function reading(run, lean = false) {
+  if (memo) return run();
+  memo = { defs: new Map(), words: new Map(), statics: new Map(), identity: new Map(), lean };
+  try {
+    return run();
+  } finally {
+    memo = null;
+  }
+}
+/** Innerhalb eines Lesevorgangs kurz etwas verändern (andere Kartenseite): ohne Zwischenspeicher. */
+function unremembered(run) {
+  const saved = memo;
+  memo = null;
+  try {
+    return run();
+  } finally {
+    memo = saved;
+  }
+}
+
 const defOf = (game, card) => {
+  if (!memo) return freshDef(game, card);
+  let def = memo.defs.get(card);
+  if (def === undefined) memo.defs.set(card, (def = freshDef(game, card)));
+  return def;
+};
+const freshDef = (game, card) => {
   if (card.shaped) return game.xdefs[card.shaped] ?? plainDef(game, card);
   return plainDef(game, card);
 };
@@ -219,18 +250,28 @@ function hasSubtype(def, word) {
 }
 
 let staticDepth = 0;
+let statDepth = 0; // „creatures with power 2 or less“: Solche Dauereffekte fragen Stärke ab und dürfen sich nicht gegenseitig aufrufen
 /** Dauereffekte wie „Creatures you control get +1/+1“ (Boni und Schlüsselwörter), die auf diese Karte wirken. */
 function staticEffects(game, card) {
+  if (!memo || staticDepth > 0 || statDepth > 0 || conditionDepth > 0) return freshStatics(game, card);
+  let known = memo.statics.get(card);
+  if (!known) memo.statics.set(card, (known = freshStatics(game, card)));
+  return known;
+}
+/** Karten im Spiel, die Dauereffekte haben könnten. Abgeleitete Fassungen (Landtyp, Raumschiff …) bringen nie eigene mit. */
+const staticSources = game => game.seats.flatMap(userId => game.players[userId].battlefield.map(id => game.cards[id]).filter(source => {
+  const printed = (game.xdefs[source.def] ?? game.defs[source.def])?.rules;
+  return printed?.statics?.length || printed?.stages || source.shaped || source.face || source.doors;
+}));
+const attachedCards = game => game.seats.flatMap(userId => game.players[userId].battlefield.map(id => game.cards[id]).filter(source => source.attachedTo));
+function freshStatics(game, card) {
   const result = { p: 0, th: 0, grants: [], revokes: [] };
   if (!onBattlefield(game, card.id)) return result;
   const isCreature = defOf(game, card).types.creature;
   if (!isCreature && !gameUses(game, "permanents", rules => rules.statics?.some(effect => effect.permanents))) return result;
-  for (const userId of game.seats) {
-    for (const id of game.players[userId].battlefield) {
-      const source = game.cards[id];
-      // Abgeleitete Fassungen (Landtyp, Raumschiff …) bringen nie eigene Dauereffekte mit: ohne sie ist die Karte schnell erledigt
-      const printed = (game.xdefs[source.def] ?? game.defs[source.def])?.rules;
-      if (!printed?.statics?.length && !printed?.stages && !source.shaped && !source.face && !source.doors) continue;
+  const sources = memo ? (memo.sources ??= staticSources(game)) : staticSources(game);
+  for (const source of sources) {
+    {
       for (const effect of defOf(game, source).rules?.statics ?? []) {
         if (!isCreature && !effect.permanents) continue; // „Other permanents you control have indestructible“
         if (!tierOn(source, { minCharge: effect.minCharge })) continue;
@@ -267,12 +308,16 @@ function staticEffects(game, card) {
           // Filter mit Schlüsselwort („creatures with flying get +1/+1“) fragt Dauereffekte ab: Rekursion sperren
           const needsKeywords = Boolean(effect.spec.keyword || effect.spec.noKeyword);
           if (needsKeywords && staticDepth > 0) continue;
+          const needsStats = Boolean(effect.spec.stat || effect.spec.either || effect.spec.pumped || effect.spec.weaker || effect.spec.sumMax !== undefined);
+          if (needsStats && statDepth > 0) continue;
           if (needsKeywords) staticDepth += 1;
+          if (needsStats) statDepth += 1;
           let fits;
           try {
             fits = passesSpecFilter(game, card.id, effect.spec, source.owner, source);
           } finally {
             if (needsKeywords) staticDepth -= 1;
+            if (needsStats) statDepth -= 1;
           }
           if (!fits) continue;
         }
@@ -307,9 +352,8 @@ function staticEffects(game, card) {
     }
   }
   // Ausrüstung und Auren, die an dieser Kreatur hängen
-  for (const userId of game.seats) {
-    for (const id of game.players[userId].battlefield) {
-      const source = game.cards[id];
+  for (const source of memo ? (memo.attached ??= attachedCards(game)) : attachedCards(game)) {
+    {
       if (source.attachedTo !== card.id) continue;
       const attach = defOf(game, source).rules?.attach;
       if (attach) {
@@ -357,6 +401,12 @@ const goadersOf = (game, card) => [
   ...(card.goadWhile ?? []).filter(entry => game.cards[entry.source]?.owner === entry.controller && onBattlefield(game, entry.source)).map(entry => entry.controller)
 ];
 const keywordsOfCard = (game, card) => {
+  if (!memo || staticDepth > 0 || statDepth > 0 || conditionDepth > 0) return freshKeywords(game, card);
+  let known = memo.words.get(card);
+  if (!known) memo.words.set(card, (known = freshKeywords(game, card)));
+  return known;
+};
+const freshKeywords = (game, card) => {
   // Meistgerufene Funktion der Engine: Listen nur anlegen, wenn es dafür etwas einzutragen gibt
   const def = defOf(game, card);
   const { rules } = def;
@@ -583,6 +633,7 @@ function emptyPlayer(name) {
     cmdCasts: {},
     pool: emptyPool(),
     askResponse: true,
+    skipToTurn: false, // „Bis zu meinem Zug“: nicht nachfragen, bis der eigene Zug beginnt oder etwas mich trifft
     autoStart: false, // Karten ziehst du standardmäßig per Klick auf die Bibliothek
     turnStartSeq: 0,
     prompts: []
@@ -682,9 +733,10 @@ function orderFrom(game, fromUserId) {
 
 /**
  * Erstellt ein neues Spiel aus einem Raum (jeder Spieler mit seinem geprüften Deck-Schnappschuss).
- * @param {{ room: object, random?: () => number, now?: number, facts?: Map<string, object> }} input
+ * @param {{ room: object, random?: () => number, now?: number, facts?: Map<string, object>, defCache?: Map<string, object> }} input
+ * `defCache` hebt gelesene Kartentexte zwischen vielen Partien auf (Deck-Test); Kartendaten ändern sich im Spiel nicht.
  */
-export function createGame({ room, random = Math.random, now = Date.now(), facts = new Map() }) {
+export function createGame({ room, random = Math.random, now = Date.now(), facts = new Map(), defCache = null }) {
   const entries = Object.entries(room.players).sort((a, b) => a[1].seat - b[1].seat);
   const game = {
     version: GAME_VERSION,
@@ -724,6 +776,11 @@ export function createGame({ room, random = Math.random, now = Date.now(), facts
     game.players[userId] = player;
     const addDef = card => {
       const key = `${userId}:${card.id}`;
+      const known = defCache?.get(card.id);
+      if (known) {
+        game.defs[key] = known;
+        return key;
+      }
       const both = buildFaces(card, facts.get(card.id), buildDef);
       const def = both ?? buildDef(card, facts.get(card.id));
       if (!both) def.rules = parseCardText({ name: def.name, typeLine: def.typeLine, oracleText: def.oracleText });
@@ -731,6 +788,7 @@ export function createGame({ room, random = Math.random, now = Date.now(), facts
       def.identity = ["W", "U", "B", "R", "G"].filter(color => new RegExp(`\\{[^}]*${color}[^}]*\\}`).test(symbols)); // Farbidentität
       delete def.oracleText;
       game.defs[key] = def;
+      defCache?.set(card.id, def);
       return key;
     };
     for (const card of info.deck.commanders ?? []) {
@@ -1127,6 +1185,12 @@ const ALL_COLORS = ["W", "U", "B", "R", "G"];
 
 /** Farbidentität der eigenen Kommandanten (Manasymbole in Kosten und Text); ohne Kommandant `null`. */
 function commanderIdentity(game, userId) {
+  if (memo?.identity.has(userId)) return memo.identity.get(userId);
+  const colors = freshIdentity(game, userId);
+  memo?.identity.set(userId, colors);
+  return colors;
+}
+function freshIdentity(game, userId) {
   const cards = Object.values(game.cards).filter(card => card.cmd && (card.origOwner ?? card.owner) === userId);
   if (cards.length === 0) return null;
   return ALL_COLORS.filter(color => cards.some(card => (defOf(game, card).identity ?? []).includes(color)));
@@ -1800,6 +1864,7 @@ function startTurn(game, userId, { skipDraw = false } = {}) {
   game.turn.combats = 0;
   game.turn.extraLands = 0;
   game.turn.manualStart = player.autoStart === false && !skipDraw;
+  player.skipToTurn = false;
   player.turnsTaken = (player.turnsTaken ?? 0) + 1;
   game.combat = null;
   game.pendingDiscard = null;
@@ -2681,7 +2746,7 @@ function advanceStep(game, now, random) {
       fireGlobal(game, "endStep", game.turn.active);
       flushTriggers(game);
       // Im Endschritt wird niemand nach Antworten gefragt: Er wird übersprungen, sobald keine Auslöser mehr offen sind.
-      const someoneCanRespond = game.seats.some(id => id !== game.turn.active && !game.players[id].eliminated && game.players[id].askResponse !== false && canRespond(game, id));
+      const someoneCanRespond = game.seats.some(id => id !== game.turn.active && !game.players[id].eliminated && game.players[id].askResponse !== false && !sleeping(game, id) && canRespond(game, id));
       if (game.stack.length === 0 && !game.choice && !someoneCanRespond) advanceStep(game, now, random);
       return;
     case "end": {
@@ -2950,7 +3015,8 @@ const sidePlayable = (game, userId, id, zone) =>
     const options = withFace(game.cards[id], face, () => playOptions(game, userId, id));
     return options?.kind === "spell" && options.ok;
   });
-function canRespond(game, userId) {
+const canRespond = (game, userId) => reading(() => respondable(game, userId), true);
+function respondable(game, userId) {
   const saved = game.priority;
   game.priority = userId;
   try {
@@ -3025,6 +3091,20 @@ const canSplice = (game, userId) =>
 /** Schritte, an deren Ende ein Gegner mit passendem Sofortzauber gefragt wird. */
 const STEP_WINDOWS = new Set(["main1", "attackers", "damage", "main2", "end"]);
 
+/** Zielt dieses Stapelobjekt auf den Spieler, seine Karten oder seine Zauber? */
+function hitsPlayer(game, userId, item) {
+  if (!item || item.controller === userId) return false;
+  return (item.targets ?? []).some(id => id === userId || game.cards[id]?.owner === userId || game.stack.some(other => other.sid === id && other.controller === userId));
+}
+
+/** „Bis zu meinem Zug“ ist an; wird der Spieler zum Ziel, endet es und er wird wieder gefragt. */
+function sleeping(game, userId) {
+  const player = game.players[userId];
+  if (!player.skipToTurn) return false;
+  if (hitsPlayer(game, userId, game.stack.at(-1))) player.skipToTurn = false;
+  return player.skipToTurn;
+}
+
 function settleLoop(game, random, now) {
   for (let guard = 0; guard < 50; guard += 1) {
     if (game.combat?.phaseWaiting && game.stack.length === 0 && !game.choice && !game.pendingDiscard && !game.manual) settleCombatWaiting(game);
@@ -3054,7 +3134,7 @@ function settleLoop(game, random, now) {
     if (game.stack.length === 0) {
       // Ohne Stapel wird nur der aktive Spieler gefragt (Phasen weiterschalten); alle anderen passen von selbst.
       // Ausnahme: Am Ende jedes Schritts darf auch ein Gegner mit leuchtendem Sofortzauber antworten (nur wenn er das so eingestellt hat).
-      const window = STEP_WINDOWS.has(game.turn.phase) && game.players[next].askResponse !== false && canRespond(game, next);
+      const window = STEP_WINDOWS.has(game.turn.phase) && game.players[next].askResponse !== false && !sleeping(game, next) && canRespond(game, next);
       if (next !== game.turn.active && !window) {
         game.passed.push(next);
         continue;
@@ -3063,7 +3143,7 @@ function settleLoop(game, random, now) {
       // Mit Stapel: nur nachfragen, wenn dieser Spieler wirklich antworten kann (Sofortzauber, Blitz, Fähigkeit) und nicht
       // der Besitzer des obersten Eintrags ist. Sonst löst das Spiel den Stapel ohne Zutun auf.
       const top = game.stack.at(-1);
-      const asks = game.players[next].askResponse !== false && (next !== top.controller ? canRespond(game, next) || canCounterFromField(game, next) : canSplice(game, next) || canCopyOwn(game, next, top));
+      const asks = game.players[next].askResponse !== false && !sleeping(game, next) && (next !== top.controller ? canRespond(game, next) || canCounterFromField(game, next) : canSplice(game, next) || canCopyOwn(game, next, top));
       if (!asks) {
         game.passed.push(next);
         continue;
@@ -3284,6 +3364,31 @@ function dealCombatDamage(game, now) {
   if (game.phase === "playing") runStep(false);
 }
 
+/** Muss `checkStateBased` bei irgendeiner Karte eingreifen? (schneller Vorabblick, meist nicht) */
+const anyCritical = game => game.seats.some(userId => game.players[userId].battlefield.some(id => {
+  const card = game.cards[id];
+  if (!card) return false;
+  const def = defOf(game, card);
+  if (card.attachedTo && (game.players[card.attachedTo] ? game.players[card.attachedTo].eliminated : !game.cards[card.attachedTo] || !onBattlefield(game, card.attachedTo))) return true;
+  if (def.rules?.needsPermanent && !card.needQueued) return true;
+  if (def.types.planeswalker && def.loyalty !== null && counterOf(card, "loyalty") <= 0) return true;
+  if (!def.types.creature || card.faceDown || card.pendingClone) return false;
+  const toughness = toughnessOf(game, card);
+  return toughness <= 0 || card.damage >= toughness || Boolean(card.deathtouched && card.damage > 0);
+}));
+
+/** Die erste Gruppe gleichnamiger legendärer Permanents eines Spielers. */
+function legendGroup(game, userId) {
+  const byName = new Map();
+  let free = false;
+  for (const id of game.players[userId].battlefield) {
+    const def = defOf(game, game.cards[id]);
+    if (def.rules?.noLegendRule) free = true;
+    if (def.types.legendary) byName.set(def.name, [...(byName.get(def.name) ?? []), id]);
+  }
+  return free ? undefined : [...byName.values()].find(ids => ids.length > 1);
+}
+
 /** Zustandsbasierte Aktionen: Kreaturen mit tödlichem Schaden oder Widerstandskraft 0, Planeswalker ohne Loyalität. */
 function checkStateBased(game, now) {
   void now;
@@ -3301,7 +3406,7 @@ function checkStateBased(game, now) {
       changed = true;
       refreshShapes(game);
     }
-    for (const userId of game.seats) {
+    if (reading(() => anyCritical(game))) for (const userId of game.seats) {
       for (const id of [...game.players[userId].battlefield]) {
         const card = game.cards[id];
         if (!card) continue;
@@ -3357,13 +3462,7 @@ function checkStateBased(game, now) {
   // Legendenregel: gleichnamige legendäre Permanents eines Spielers – er behält eines.
   if (!game.choice) {
     for (const userId of game.seats) {
-      const byName = new Map();
-      for (const id of game.players[userId].battlefield) {
-        const def = defOf(game, game.cards[id]);
-        if (!def.types.legendary || game.players[userId].battlefield.some(other => defOf(game, game.cards[other]).rules?.noLegendRule)) continue;
-        byName.set(def.name, [...(byName.get(def.name) ?? []), id]);
-      }
-      const group = [...byName.values()].find(ids => ids.length > 1);
+      const group = reading(() => legendGroup(game, userId));
       if (group) {
         game.choice = {
           userId,
@@ -9386,6 +9485,7 @@ export function playOptions(game, userId, id) {
     if (toll > 0 && (player.life < toll || lifeLocked(game, userId))) affordable = false;
   }
   const spell = def.rules?.spell;
+  if (memo?.lean && !(timingOk && affordable)) return { kind: "spell", ok: false, timingOk, pays: [], targets: [], manual: false };
   return {
     kind: "spell",
     ok: timingOk && affordable,
@@ -9427,6 +9527,7 @@ export function abilityOptions(game, userId, card) {
       const sources = manaSources(game, userId, { def, ability: true, costX: /\{X\}/.test(ability.cost.mana ?? "") }).filter(source => source.id !== card.id);
       okNow = planPayment({ manaCost: price, pool: player.pool, sources }).ok;
     }
+    if (memo?.lean && !okNow) return { index: ability.index, ok: false, pays: [], targets: [], manual: false };
     return {
       index: ability.index,
       text: ability.summary || ability.text.replace(/~/g, def.name),
@@ -9527,7 +9628,7 @@ export function gameView(game, viewerId) {
   attachmentCache = null;
   attachmentCache = { game, map: attachmentMap(game) };
   try {
-    return buildGameView(game, viewerId);
+    return reading(() => buildGameView(game, viewerId));
   } finally {
     attachmentCache = null;
   }
@@ -9555,6 +9656,7 @@ function buildGameView(game, viewerId) {
       manaUndo: mine ? undoableTaps(game, p).map(entry => entry.id) : undefined,
       askResponse: p.askResponse,
       autoStart: mine ? p.autoStart : undefined,
+      skipToTurn: mine ? Boolean(p.skipToTurn) : undefined,
       prompts: mine ? p.prompts : [],
       counts: {
         library: p.library.length,
@@ -9590,6 +9692,7 @@ function buildGameView(game, viewerId) {
       kind: item.kind,
       text: item.text ?? "",
       sourceName: item.sourceName ?? "",
+      targets: (item.targets ?? []).filter(id => id && (game.players[id] || (game.cards[id] && !["hand", "library"].includes(locate(game, game.cards[id].owner, id)?.zone)) || game.stack.some(other => other.sid === id))),
       card: item.cardId ? cardView(game, item.cardId, viewerId) : null
     })),
     combat: game.combat
@@ -9728,7 +9831,8 @@ export function applyAction(game, userId, action, { random = Math.random, now = 
   if (game.choice && action.type !== "choose" && !["concede", "dice", "coin"].includes(action.type)) {
     return fail(game.choice.userId === userId ? "Triff zuerst die offene Auswahl." : `${game.players[game.choice.userId].name} trifft gerade eine Auswahl.`);
   }
-  if (game.manual && !MANUAL_ACTIONS.has(action.type) && !["manualDone", "concede", "dice", "coin"].includes(action.type)) {
+  // Liegt neben dem manuellen Fenster noch eine Auswahl offen, geht sie vor (sonst blockieren sich beide)
+  if (game.manual && !(game.choice && action.type === "choose") && !MANUAL_ACTIONS.has(action.type) && !["manualDone", "concede", "dice", "coin"].includes(action.type)) {
     return fail(game.manual.userId === userId ? "Setze zuerst den Kartentext um und bestätige mit „Fertig“." : `${game.players[game.manual.userId].name} setzt gerade einen Kartentext manuell um.`);
   }
   if (MANUAL_ACTIONS.has(action.type) && game.manual?.userId !== userId) {
@@ -9910,6 +10014,16 @@ function handleAction(game, userId, action, random, now) {
       addLog(game, `${player.name} legt eine Fähigkeit auf den Stapel: ${text}`);
       return ok();
     }
+    case "skipToTurn":
+      if (typeof action.value !== "boolean") return fail("Ungültige Einstellung.");
+      if (action.value && (game.phase !== "playing" || game.turn.active === userId)) return fail("Das geht nur, während andere am Zug sind.");
+      player.skipToTurn = action.value && !hitsPlayer(game, userId, game.stack.at(-1));
+      // Wartet das Spiel gerade auf diesen Spieler, passt er sofort
+      if (player.skipToTurn && game.priority === userId && !game.choice && !game.manual && !game.pendingDiscard && !(game.combat?.phaseWaiting && game.stack.length === 0) && !game.passed.includes(userId)) {
+        game.passed.push(userId);
+        settle(game, random, now);
+      }
+      return ok();
     case "autoStart":
       if (typeof action.value !== "boolean") return fail("Ungültige Einstellung.");
       player.autoStart = action.value;
@@ -10130,7 +10244,10 @@ function playLandSide(game, userId, action) {
 }
 
 /** Führt `run` aus, während die Karte die andere Seite zeigt; bei Misserfolg (oder bloßer Ansicht) gilt wieder die alte. */
-function withFace(card, face, run, keep = () => false) {
+function withFace(card, face, run, keep) {
+  return unremembered(() => faced(card, face, run, keep));
+}
+function faced(card, face, run, keep = () => false) {
   const before = { face: card.face, shaped: card.shaped };
   card.face = face;
   delete card.shaped;
@@ -10949,7 +11066,7 @@ function declareBlockersAction(game, userId, action) {
     if (why) return fail(`${bdef.name} kann ${nameOf(game, acard.id)} nicht blocken (${why}).`);
     chosen.push({ blocker: entry.blocker, attacker: entry.attacker });
   }
-  for (const attacker of combat.attackers.filter(a => attackTargetOwner(game, a.target) === userId)) {
+  for (const attacker of combat.attackers.filter(a => game.cards[a.id] && attackTargetOwner(game, a.target) === userId)) {
     const count = chosen.filter(b => b.attacker === attacker.id).length;
     if (count > 1 && singleBlocker(game, game.cards[attacker.id])) return fail(`${nameOf(game, attacker.id)} kann nur von einer Kreatur geblockt werden.`);
     const needed = blockersNeeded(game, game.cards[attacker.id]);
@@ -11136,4 +11253,37 @@ export function playerLeft(game, userId, { random = Math.random, now = Date.now(
 export { poolTotal };
 
 /** Hilfsfunktionen für den Bot (nur lesend). */
-export const _internals = { defOf, powerOf, toughnessOf, hasKeyword, onBattlefield, alive, cannotBlockReason, attackTargetOwner, attackNeedsMet, attackProblem, forcedAttackers, finishTurn };
+/** Größtes bezahlbares X eines Zaubers aus Hand oder Kommandozone bzw. einer Fähigkeit im Spiel (`index`). */
+function affordX(game, userId, id, index = null, cap = 20) {
+  const card = game.cards[id];
+  const def = defOf(game, card);
+  const player = game.players[userId];
+  let fits;
+  if (index !== null) {
+    const ability = abilitiesOf(game, card)[index];
+    const sources = manaSources(game, userId, { def, ability: true, costX: true }).filter(source => source.id !== id);
+    fits = x => planPayment({ manaCost: ability.cost.mana, x, pool: player.pool, sources }).ok;
+  } else {
+    const zone = locate(game, userId, id)?.zone;
+    const tax = zone === "command" ? 2 * (player.cmdCasts[id] ?? 0) : 0;
+    const args = { manaCost: def.manaCost, zone, cardId: id, extraGeneric: tax - costReduction(game, def, userId, zone, { cardId: id }), pool: player.pool, sources: manaSources(game, userId, { def, card, zone }) };
+    fits = x => planWithAlternatives(game, userId, def, { ...args, x }).plan.ok;
+  }
+  let x = 0;
+  while (x < cap && fits(x + 1)) x += 1;
+  return x;
+}
+
+/** Nur die eigenen Karten mit ihren Möglichkeiten (für den Bot; die ganze Ansicht braucht er nicht). */
+function ownView(game, userId) {
+  attachmentCache = { game, map: attachmentMap(game) };
+  try {
+    const { hand, command, battlefield } = game.players[userId];
+    const show = id => cardView(game, id, userId);
+    return { hand: hand.map(show), command: command.map(show), battlefield: battlefield.map(show) };
+  } finally {
+    attachmentCache = null;
+  }
+}
+
+export const _internals = { reading, ownView, affordX, abilitiesOf, subjectMatches, manaSources, defOf, powerOf, toughnessOf, hasKeyword, onBattlefield, alive, cannotBlockReason, attackTargetOwner, attackNeedsMet, attackProblem, forcedAttackers, finishTurn };

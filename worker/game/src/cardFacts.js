@@ -133,6 +133,28 @@ export function buildDef(card, facts = {}) {
   };
 }
 
+/** Zusatzwerte einer Scryfall-Karte für den Spielkern. */
+export function factsOfCard(card) {
+  const face = card.card_faces?.[0];
+  return {
+    layout: card.layout,
+    ...(card.card_faces?.length >= 2 && !["art_series", "double_faced_token", "reversible_card"].includes(card.layout) ? {
+      faces: card.card_faces.slice(0, 2).map(side => ({
+        name: side.name, typeLine: side.type_line ?? "", manaCost: side.mana_cost ?? "", oracleText: side.oracle_text ?? "", power: side.power, toughness: side.toughness, loyalty: side.loyalty, defense: side.defense,
+        colors: side.color_indicator ?? side.colors ?? [], imageUri: side.image_uris?.normal ?? null
+      }))
+    } : {}),
+    power: card.power ?? face?.power,
+    toughness: card.toughness ?? face?.toughness,
+    loyalty: card.loyalty ?? face?.loyalty,
+    keywords: card.keywords ?? [],
+    produced_mana: card.produced_mana ?? [],
+    manaCost: card.mana_cost ?? face?.mana_cost,
+    typeLine: card.type_line ?? face?.type_line,
+    oracleText: card.oracle_text ?? face?.oracle_text
+  };
+}
+
 /** Holt Stärke/Widerstandskraft/Loyalität/Schlüsselwörter bei Scryfall (best effort; Fehler → leere Karte). */
 export async function fetchScryfallFacts(ids, { fetchImpl = fetch, base = "https://api.scryfall.com", timeoutMs = 5000 } = {}) {
   const facts = new Map();
@@ -149,24 +171,7 @@ export async function fetchScryfallFacts(ids, { fetchImpl = fetch, base = "https
       if (!response.ok) continue;
       const data = await response.json();
       for (const card of data.data ?? []) {
-        const face = card.card_faces?.[0];
-        facts.set(card.id, {
-          layout: card.layout,
-          ...(card.card_faces?.length >= 2 && !["art_series", "double_faced_token", "reversible_card"].includes(card.layout) ? {
-            faces: card.card_faces.slice(0, 2).map(side => ({
-              name: side.name, typeLine: side.type_line ?? "", manaCost: side.mana_cost ?? "", oracleText: side.oracle_text ?? "", power: side.power, toughness: side.toughness, loyalty: side.loyalty, defense: side.defense,
-              colors: side.color_indicator ?? side.colors ?? [], imageUri: side.image_uris?.normal ?? null
-            }))
-          } : {}),
-          power: card.power ?? face?.power,
-          toughness: card.toughness ?? face?.toughness,
-          loyalty: card.loyalty ?? face?.loyalty,
-          keywords: card.keywords ?? [],
-          produced_mana: card.produced_mana ?? [],
-          manaCost: card.mana_cost ?? face?.mana_cost,
-          typeLine: card.type_line ?? face?.type_line,
-          oracleText: card.oracle_text ?? face?.oracle_text
-        });
+        facts.set(card.id, factsOfCard(card));
       }
     } catch {
       // Scryfall nicht erreichbar: das Spiel läuft ohne diese Zusatzwerte weiter

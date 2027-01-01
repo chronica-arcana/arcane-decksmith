@@ -64,6 +64,13 @@ export function passInfo(props: ActionBarProps): { label: string; next: "combat"
   return { label: "Zug beenden", next: "end" };
 }
 
+/** Gibt es „Bis zu meinem Zug“ gerade? Nur in fremden Zügen und nur mit einem Spielserver, der es kennt. */
+const canSkip = ({ game, me, isActive }: ActionBarProps) => me.skipToTurn !== undefined && game.phase === "playing" && !isActive && !me.eliminated;
+
+function SkipButton(props: ActionBarProps) {
+  return canSkip(props) ? <button type="button" className="secondary" onClick={() => props.act({ type: "skipToTurn", value: true })}>Bis zu meinem Zug</button> : null;
+}
+
 /** Die einzige Schaltflächenleiste: zeigt nur, was im aktuellen Moment wirklich möglich ist. Prioritäts-Hinweise gibt es bewusst nicht. */
 export default function ActionBar(props: ActionBarProps) {
   const { game, me, act, nameOf } = props;
@@ -273,6 +280,7 @@ export default function ActionBar(props: ActionBarProps) {
         <strong>Reaktion ausspielen? {nameOf(top.controller)} spielt {what}</strong>
         <span className="muted">Die leuchtenden Karten kannst du jetzt spielen.</span>
         <button type="button" className="primary go" onClick={() => act({ type: "pass" })}>Nein</button>
+        <SkipButton {...props} />
       </div>
     );
   }
@@ -284,6 +292,7 @@ export default function ActionBar(props: ActionBarProps) {
         <strong>Reaktion ausspielen?</strong>
         <span className="muted">Die leuchtenden Karten kannst du jetzt spielen.</span>
         <button type="button" className="primary go" onClick={() => act({ type: "pass" })}>Nein</button>
+        <SkipButton {...props} />
       </div>
     );
   }
@@ -305,6 +314,19 @@ export default function ActionBar(props: ActionBarProps) {
             : game.priority
               ? `${nameOf(game.priority)} überlegt …`
               : "";
+  // In fremden Zügen bleibt die Leiste stehen: Hier lässt sich das Nachfragen bis zum eigenen Zug abschalten
+  if (canSkip(props)) {
+    return (
+      <div className="action-bar side hint skip" role="status">
+        {props.me.skipToTurn
+          ? <span className="muted">Läuft bis zu deinem Zug. Hält an, wenn etwas auf dich oder deine Karten zielt.</span>
+          : /^Warten/.test(waiting) && <span className="muted">{waiting}</span>}
+        {props.me.skipToTurn
+          ? <button type="button" className="secondary" onClick={() => act({ type: "skipToTurn", value: false })}>Anhalten</button>
+          : <SkipButton {...props} />}
+      </div>
+    );
+  }
   if (!waiting) return null;
   // „Warten auf Reaktion“ bleibt stehen, solange das Spiel wirklich auf jemanden wartet; bloßes „überlegt“ verschwindet nach kurzer Zeit.
   return /^Warten auf Reaktion/.test(waiting) ? (

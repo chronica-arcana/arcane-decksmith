@@ -141,6 +141,8 @@ export type GamePlayer = {
   askResponse?: boolean;
   /** Karte zu Zugbeginn automatisch ziehen. */
   autoStart?: boolean;
+  /** „Bis zu meinem Zug“ läuft (nur für mich; fehlt bei älterem Spielserver). */
+  skipToTurn?: boolean;
   prompts: { type: "commander"; id: string }[];
   counts: Record<GameZone, number>;
   /** Eigene Hand komplett, bei anderen nur gezeigte Karten. */
@@ -161,7 +163,7 @@ export type GamePlayer = {
 
 export type GameLogLine = { n: number; text: string };
 
-export type StackItem = { sid: string; controller: string; kind: "spell" | "ability"; text: string; sourceName?: string; card: GameCard | null };
+export type StackItem = { sid: string; controller: string; kind: "spell" | "ability"; text: string; sourceName?: string; card: GameCard | null; /** Worauf es zielt: Karten, Spieler oder Stapelobjekte (fehlt bei älterem Spielserver). */ targets?: string[] };
 
 export type GameStep = "draw" | "main1" | "attackers" | "blockers" | "damage" | "main2" | "end";
 
@@ -234,6 +236,7 @@ export type GameAction =
   | { type: "coin" }
   | { type: "askResponse"; value: boolean }
   | { type: "autoStart"; value: boolean }
+  | { type: "skipToTurn"; value: boolean }
   | { type: "drawStep" }
   | { type: "tapMana"; id: string; color?: string }
   | { type: "untapMana"; id: string }
@@ -271,12 +274,18 @@ export type HistoryEntry = {
   players: { userId: string; name: string; deckName: string; eliminated: string | null; life: number }[];
 };
 
+/** Meldung „Karte spielt falsch“ mit der Spielsituation als Text (ohne Namen anderer). */
+export type CardReport = { id: string; at: number; card: string; note: string; situation: string };
+/** `all`: Dieses Konto sieht die Meldungen aller (Betreiber), sonst nur die eigenen. */
+export type CardReports = { all: boolean; you: string; entries: CardReport[] };
+
 export type ServerMessage =
   | { type: "game"; game: GameView }
   | { type: "welcome"; userId: string; code: string }
   | { type: "room"; room: RoomView; instance?: string }
   | { type: "chat"; from: string; userId: string; text: string }
   | { type: "system"; text: string }
+  | { type: "reported"; card: string }
   | { type: "closed"; reason: string }
   | { type: "error"; message: string };
 
@@ -286,6 +295,7 @@ export type ClientMessage =
   | { type: "start" }
   | { type: "rematch" }
   | { type: "sync" }
+  | { type: "report"; cardId: string; note: string }
   | { type: "game"; action: GameAction };
 
 export type ConnectionStatus =
@@ -364,6 +374,8 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
         : null;
     case "system":
       return typeof message.text === "string" ? { type: "system", text: message.text } : null;
+    case "reported":
+      return typeof message.card === "string" ? { type: "reported", card: message.card } : null;
     case "closed":
       return typeof message.reason === "string" ? { type: "closed", reason: message.reason } : null;
     case "error":
@@ -540,6 +552,8 @@ export function createGameApi(options: {
       }
     },
     getHistory: async () => (await call<{ entries: HistoryEntry[] }>("GET", "/api/history")).entries,
+    getReports: () => call<CardReports>("GET", "/api/reports"),
+    finishReport: (id: string) => call<{ ok: true }>("POST", "/api/reports/done", { id }),
     kickPlayer: (userId: string) => call<{ ok: true }>("POST", "/api/rooms/kick", { userId })
   };
 }

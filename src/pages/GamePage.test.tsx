@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RoomView, ServerMessage } from "../gameClient";
 import type { DeckRecord } from "../types";
 
-const api = vi.hoisted(() => ({ getMyRoom: vi.fn(), getHistory: vi.fn(), checkDeck: vi.fn(), createRoom: vi.fn(), joinRoom: vi.fn(), getRoomInfo: vi.fn(), kickPlayer: vi.fn(), leaveRoom: vi.fn(), leaveRoomOnUnload: vi.fn() }));
+const api = vi.hoisted(() => ({ getMyRoom: vi.fn(), getHistory: vi.fn(), checkDeck: vi.fn(), createRoom: vi.fn(), joinRoom: vi.fn(), getRoomInfo: vi.fn(), kickPlayer: vi.fn(), leaveRoom: vi.fn(), leaveRoomOnUnload: vi.fn(), getReports: vi.fn(), finishReport: vi.fn() }));
 const socket = vi.hoisted(() => ({ send: vi.fn(), message: (() => undefined) as (message: unknown) => void, status: (() => undefined) as (status: unknown) => void }));
 vi.mock("../gameClient", async original => ({
   ...(await original<typeof import("../gameClient")>()),
@@ -15,6 +15,14 @@ vi.mock("../gameClient", async original => ({
     return { send: socket.send, close: () => undefined };
   }
 }));
+vi.mock("../precons", async original => ({
+  ...(await original<typeof import("../precons")>()),
+  loadPreconDeckList: () => Promise.resolve([
+    { fileName: "Blink_MOC", name: "Blink", code: "MOC", type: "Commander Deck", releaseDate: "2023-04-21" },
+    { fileName: "BlinkCollector_MOC", name: "Blink Collector's Edition", code: "MOC", type: "Commander Deck", releaseDate: "2023-04-21" },
+    { fileName: "Start_M21", name: "Start", code: "M21", type: "Theme Deck", releaseDate: "2020-07-03" }
+  ])
+}));
 vi.mock("../auth", () => ({ getSession: () => Promise.resolve({ accessToken: "t" }) }));
 vi.mock("../db", () => ({ loadDecks: () => Promise.resolve([{ id: "z", name: "Zombies", format: "commander" }, { id: "e", name: "Elfen", format: "commander" }, { id: "s", name: "Sturm", format: "standard" }] as DeckRecord[]) }));
 
@@ -23,12 +31,15 @@ import GamePage from "./GamePage";
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const tab = (name: RegExp) => fireEvent.click(screen.getByRole("tab", { name }));
 const pick = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const ownBotDeck = (label: string) => fireEvent.click(within(screen.getByRole("group", { name: label })).getByRole("button", { name: "Eigenes Deck" }));
 const enabled = (name: string) => waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(false));
 
 beforeEach(() => {
   vi.clearAllMocks();
   api.getMyRoom.mockResolvedValue(null);
   api.getHistory.mockResolvedValue([]);
+  api.getReports.mockResolvedValue({ all: false, you: "u", entries: [] });
+  api.finishReport.mockResolvedValue({ ok: true });
   api.checkDeck.mockResolvedValue({ ok: true, errors: [], summary: { totalCards: 100 } });
   api.createRoom.mockResolvedValue({ code: "ABC123" });
   api.joinRoom.mockResolvedValue({ code: "XYZ999" });
@@ -54,7 +65,8 @@ describe("Spielen: Auswahl", () => {
     tab(/Gegen Bots/);
     expect(screen.queryByRole("group", { name: "Spieler" })).toBeNull();
     const go = screen.getByRole<HTMLButtonElement>("button", { name: "Weiter zum Spielraum" });
-    pick("Deck des Bots", "z");
+    ownBotDeck("Deck des Bots");
+    pick("Deck des Bots: eigenes Deck", "z");
     await waitFor(() => expect(screen.getAllByText(/Spielbereit/)).toHaveLength(1));
     expect(go.disabled).toBe(true);
     pick("Dein Deck", "e");
@@ -68,15 +80,45 @@ describe("Spielen: Auswahl", () => {
     tab(/Gegen Bots/);
     click("3");
     pick("Dein Deck", "e");
-    pick("Deck von Bot 1", "z");
-    pick("Deck von Bot 2", "e");
+    for (const bot of [1, 2, 3]) ownBotDeck(`Deck von Bot ${bot}`);
+    pick("Deck von Bot 1: eigenes Deck", "z");
+    pick("Deck von Bot 2: eigenes Deck", "e");
     await waitFor(() => expect(screen.getAllByText(/Spielbereit/)).toHaveLength(3));
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Weiter zum Spielraum" }).disabled).toBe(true);
-    pick("Deck von Bot 3", "z");
+    pick("Deck von Bot 3: eigenes Deck", "z");
     await enabled("Weiter zum Spielraum");
     click("2"); // weniger Bots: das dritte Deck zählt nicht mehr
     click("Weiter zum Spielraum");
     await waitFor(() => expect(api.createRoom).toHaveBeenCalledWith({ format: "commander", deckId: "e", botDeckId: "z", botDeckIds: ["z", "e"] }));
+  });
+  it("gibt Bots ohne weitere Auswahl ein zufälliges fertiges Deck oder ein gewähltes", async () => {
+    render(<GamePage uid="u" />);
+    await screen.findByLabelText("Dein Deck");
+    tab(/Gegen Bots/);
+    pick("Dein Deck", "e");
+    await enabled("Weiter zum Spielraum");
+    click("Weiter zum Spielraum");
+    await waitFor(() => expect(api.createRoom).toHaveBeenCalledWith({ format: "commander", deckId: "e", botDeckId: "precon:Blink_MOC", botDeckIds: ["precon:Blink_MOC"] }));
+  });
+  it("bietet nur vollständige Commander-Precons an, im Standard-Format keine", async () => {
+    render(<GamePage uid="u" />);
+    await screen.findByLabelText("Dein Deck");
+    tab(/Gegen Bots/);
+    click("Fertiges Deck");
+    const select = screen.getByLabelText<HTMLSelectElement>("Deck des Bots: fertiges Deck");
+    await waitFor(() => expect([...select.options].map(option => option.text)).toEqual(["Fertiges Deck wählen …", "Blink (2023)"]));
+    click("Standard");
+    expect(screen.queryByRole("button", { name: "Zufällig" })).toBeNull();
+    expect(screen.getByLabelText("Deck des Bots").textContent).toMatch(/Sturm/);
+  });
+  it("zeigt gemeldete Karten und räumt erledigte weg", async () => {
+    api.getReports.mockResolvedValue({ all: false, you: "u-1", entries: [{ id: "r1", at: 1, card: "Sol Ring", note: "Kein Mana", situation: "Zug 3" }] });
+    render(<GamePage uid="u" />);
+    expect(await screen.findByText("Sol Ring")).toBeTruthy();
+    expect(screen.getByText("Deine Konto-ID: u-1")).toBeTruthy();
+    click("Erledigt");
+    await waitFor(() => expect(screen.queryByText("Sol Ring")).toBeNull());
+    expect(api.finishReport).toHaveBeenCalledWith("r1");
   });
   it("tritt einem Raum bei; volle Räume bieten kein Beitreten an", async () => {
     api.getRoomInfo.mockResolvedValueOnce({ code: "XYZ999", format: "standard", hostName: "Ana", status: "open", playerCount: 2, maxPlayers: 2 });

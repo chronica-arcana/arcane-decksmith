@@ -28,6 +28,7 @@ new_sqlite_classes = ["History"]
 SUPABASE_URL = ""
 SUPABASE_ANON_KEY = ""
 ALLOWED_ORIGINS = ""
+OWNER_USER_IDS = ""
 
 [observability]
 enabled = false

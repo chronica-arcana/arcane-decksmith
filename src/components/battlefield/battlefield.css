@@ -45,6 +45,9 @@
 .room-tools { margin-left: auto; display: flex; gap: 6px; }
 .menu-btn { font-size: 1.1rem; padding: 0 12px; }
 .room-notice { position: absolute; left: 50%; top: 52px; transform: translateX(-50%); z-index: 30; padding: 6px 14px; border-radius: 10px; background: #8a2a2af0; color: #fff; }
+.room-notice.good { background: #22623af0; }
+.report-dialog label { display: grid; gap: 6px; }
+.report-dialog textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; }
 
 /* Eine einzige Matte: Gegner oben, Mitte, du unten, Phasen ganz unten */
 .mat { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 4px 10px 4px; gap: 0; overflow: hidden; }
@@ -314,6 +317,10 @@
 
 /* Schaden und Heilung: schwebende Zahlen und Treffer-Blitz */
 .fx-layer { position: absolute; inset: 0; pointer-events: none; z-index: 9400; overflow: hidden; }
+.target-arrows { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 9300; }
+.target-arrows > path { fill: none; stroke-width: 4; stroke-linecap: round; filter: drop-shadow(0 0 3px #000) drop-shadow(0 0 6px #000a); stroke: #ff5a4a; }
+.target-arrows > path.mine { stroke: #7cc4ff; }
+.target-arrows marker path { fill: #ff5a4a; } .target-arrows marker.mine path { fill: #7cc4ff; }
 .fx-float { position: fixed; transform: translate(-50%, -50%); font-family: var(--font-fantasy); font-size: 2rem; font-weight: 800; text-shadow: 0 2px 8px #000, 0 0 12px currentColor; animation: float-up 1.4s ease-out forwards; }
 .fx-float.damage { color: #ff5a4a; } .fx-float.heal { color: #6fe38a; }
 @keyframes float-up { 0% { opacity: 0; transform: translate(-50%, -30%) scale(0.6); } 15% { opacity: 1; transform: translate(-50%, -60%) scale(1.25); } 100% { opacity: 0; transform: translate(-50%, -190%) scale(1); } }
@@ -386,6 +393,8 @@
 .action-bar.side .muted { font-size: 0.7rem; }
 .action-bar.side button { width: 100%; }
 .action-bar.side.hint { opacity: 0.92; }
+.action-bar.side.skip { top: auto; bottom: 128px; transform: none; background: none; border-color: transparent; box-shadow: none; animation: none; }
+.action-bar.side.skip:has(.muted) { background: var(--bar-bg, #14100cee); }
 .bar-dock:has(> .action-bar.side) { padding: 0; }
 .gc-badge.cmd { max-width: none; overflow: visible; text-overflow: clip; font-size: 0.56rem; padding: 0 5px; }
 .gc.sm .gc-badge.cmd { font-size: 0.5rem; padding: 0 3px; }
@@ -504,6 +513,8 @@
   .bar-dock .action-bar strong { font-size: 0.7rem; }
   .bar-dock .action-bar > strong, .bar-dock .action-bar > .muted, .bar-dock .manual-hints { flex: 0 1 auto; min-height: 1.3em; overflow-y: auto; }
   .bar-dock .action-bar > button { flex: none; width: 100%; min-width: 0; min-height: 38px; padding: 2px 6px; }
+  .bar-dock .action-bar.side:not(.manual-panel) > button { font-size: 0.72rem; line-height: 1.15; }
+  .bar-dock .action-bar.side:not(.manual-panel):has(> button + button) > .muted { display: none; }
   .bar-dock .action-bar select { width: 100%; min-height: 34px; }
   .bar-dock .manual-hints button { min-height: 36px; padding: 2px 6px; }
   .bar-dock .manual-card { flex: none; width: auto; max-width: none; height: 54px; align-self: start; border-radius: 4px; }

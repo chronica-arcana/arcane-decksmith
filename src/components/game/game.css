@@ -28,6 +28,13 @@
 .game-history ul { display: grid; gap: 10px; margin: 16px 0 0; padding: 0; list-style: none; }
 .game-history li { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; font-size: 0.9rem; }
 .game-history small { display: block; margin-top: 2px; }
+.game-reports li { grid-template-columns: minmax(0, 1fr) auto; }
+.game-reports pre { max-height: 300px; margin: 6px 0 0; overflow: auto; font-size: 0.78rem; white-space: pre-wrap; }
+.game-reports p { margin: 4px 0; }
+.game-reports-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 14px; }
+.game-report-actions { display: flex; flex-wrap: wrap; gap: 6px; align-content: start; justify-content: end; }
+@media (max-width: 600px) { .game-reports li { grid-template-columns: minmax(0, 1fr); } .game-report-actions { justify-content: start; } }
+.bot-deck { display: grid; gap: 8px; }
 .game-result { color: var(--muted); font-weight: 700; }
 .game-result.won { color: #7ddf9d; }
 .game-result.lost { color: #ff9c9c; }
