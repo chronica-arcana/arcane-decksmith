@@ -98,7 +98,7 @@ export function colorsSpent(spent) {
 }
 
 /** Je kleiner, desto lieber: Nebenwirkungen zählen dagegen, Vorteile für den bezahlten Zauber (`rider`) dafür. */
-export const sideWeight = side => (side.damage ?? 0) * 2 + (side.freeze ? 1 : 0) - (side.gain ? 0.5 : 0) - (side.rider ? 0.25 : 0);
+export const sideWeight = side => (side.damage ?? 0) * 2 + (side.freeze ? 1 : 0) - (side.gain ? 0.5 : 0) - (side.rider ? 0.25 : 0) + (side.after ? (side.after.some(effect => effect.type !== "counters") ? 0.6 : -0.1) : 0);
 const MAX_CHOICES = 300;
 
 /**

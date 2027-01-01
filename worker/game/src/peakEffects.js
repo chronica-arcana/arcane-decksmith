@@ -17,6 +17,8 @@ export function peakFits(game, card, def, want, k) {
 /** „You can't lose the game“ (Platinum Angel, Angel's Grace). */
 export const cantLose = (game, userId, k) => game.turn.cantLose?.includes(userId) || (k.gameUses(game, "cantLose", rules => rules.cantLose) && game.players[userId].battlefield.some(id => k.defOf(game, game.cards[id]).rules?.cantLose));
 
+import { rareHolds, rareStep, runRare } from "./rareEffects.js";
+
 /** Höchstzahl an Handkarten nach „maximum hand size is …“. */
 export function handMax(game, userId, base, k) {
   if (!k.gameUses(game, "handShift", rules => rules.handShift || rules.handMax)) return base;
@@ -379,7 +381,7 @@ export function runPeak(game, effect, ctx, rest, k) {
       if (effect.may) return ask(["yes", "no"], 1, 1, `${k.nameOf(game, source.id)} an die ${effect.n}. Stelle der Bibliothek legen?`, { what: "selfDeep", n: effect.n }, { kind: "yesno" });
       tuckDeep(game, source, effect.n, ctx, k);
       return false;
-    default: return undefined;
+    default: return runRare(game, effect, ctx, rest, k);
   }
 }
 
@@ -542,7 +544,7 @@ export function peakStep(game, step, ids, userId, ctx, k) {
     case "selfDeep":
       if (ids[0] === "yes") tuckDeep(game, game.cards[ctx.source], step.n, ctx, k);
       return true;
-    default: return false;
+    default: return rareStep(game, step, ids, userId, ctx, k);
   }
 }
 

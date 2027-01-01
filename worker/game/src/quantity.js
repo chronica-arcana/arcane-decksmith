@@ -8,6 +8,7 @@
 
 import { broadQuantity } from "./amounts.js";
 import { broadCondition } from "./conditions.js";
+import { rareQuantity } from "./rareText.js";
 import { peakQuantity } from "./peakText.js";
 import { mechCondition, mechQuantity } from "./mechText.js";
 
@@ -102,7 +103,7 @@ export function parseQuantity(text, parseSpec) {
     const other = /^other /.test(m[1]);
     const parsed = parseSpec(`target ${singular(m[1].replace(/^other /, ""))}`);
     const spec = parsed ? { ...parsed, ...(other ? { another: true } : {}), ...(m[3] ? { enteredThisTurn: true } : {}) } : parsed;
-    if (!spec) return null;
+    if (!spec) return done(rareQuantity(t));
     return done({ kind: "count", spec, who: { "you control": "you", "your opponents control": "opp", "on the battlefield": "all", "that player controls": "subject", "target player controls": "subject" }[m[2]] });
   }
   return done(mechQuantity(t) ?? broadQuantity(t, { parseQuantity, parseSpec, singular }) ?? peakQuantity(t, parseSpec, rest => parseQuantity(rest, parseSpec)));

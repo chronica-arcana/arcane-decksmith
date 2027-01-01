@@ -158,7 +158,12 @@ export function parseManaLine(effectText, helpers) {
     else if ((m = text.match(/^activate only if (.+)$/))) {
       out.cond = helpers.condition(m[1]);
       if (!out.cond) return null;
-    } else return null;
+    } else {
+      // „Put a nest counter on ~.“, „Each opponent gains 1 life.“: Zusatzwirkung ohne Ziel und ohne Auswahl
+      const extra = /\bmana\b/.test(text) ? null : helpers.parseEffectText?.(rider[0].toUpperCase() + rider.slice(1));
+      if (!extra || extra.unparsed.length > 0 || extra.specs.length > 0 || extra.effects.length === 0 || !extra.effects.every(effect => (effect.type === "counters" && effect.self) || (["life", "lifeGain"].includes(effect.type) && typeof effect.n === "number"))) return null;
+      out.after = [...(out.after ?? []), ...extra.effects];
+    }
   }
   return out;
 }

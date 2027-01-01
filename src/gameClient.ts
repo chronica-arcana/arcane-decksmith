@@ -125,6 +125,8 @@ export type GamePlayer = {
   poison: number;
   energy: number;
   experience: number;
+  /** Strahlungsmarken. */
+  rad?: number;
   /** Aktuelles Verlies und Raum. */
   dungeon?: { name: string; room: string };
   /** Tempo („Start your engines!“), höchstens 4. */

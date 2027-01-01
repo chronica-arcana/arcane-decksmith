@@ -1,3 +1,4 @@
+import { rareLine } from "./rareText.js";
 import { fanEarly, fanTrigger } from "./fanText.js";
 import { gemJoin } from "./gemText.js";
 import { describePopular, popularLine, popularSentence } from "./popularText.js";
@@ -798,7 +799,18 @@ function pronounOf(events, selfEvent, text) {
   return { much, died, that: that ? "subject" : null, it: own ? "self" : that && !selfEvent ? "subject" : null };
 }
 
-export const COMMON_HELPERS = { condition: text => parseCondition(text, phrase => parseTargetSpec(phrase)), pronoun: () => pronoun, triggerEvent, lendOf, attachQuantity, parseQuantity, parseEffectText: text => parseEffectText(text), singular, parseSentence, addTarget, parseTargetSpec, groupSpec, isSubtype: word => SUBTYPES.has(word), castFilter: words => MANA_HELPERS.castFilter(words), manaRider: text => manaRider(text, COMMON_HELPERS), emblem: text => emblemSentence(text, { parseCard: parseCardText }), isKeyword: word => KEYWORDS.includes(word),
+/** „it“ meint in „When ~ enters, …“ die Karte selbst – außer der Satz davor (oder derselbe) bringt eine andere Karte ins Spiel. */
+function ownPronouns(text) {
+  let other = false;
+  return text.split(/(?<=\.) /).map(sentence => {
+    const brings = /\bcards?\b.* (?:to|onto) the battlefield\b/i.test(sentence) && !/\breturns? (?:it|~|this card)\b/i.test(sentence);
+    const keep = brings || (other && /^(?:put|it|that)\b/i.test(sentence)) || /\beach [^.]* with [^.]*counters? on it\b/i.test(sentence);
+    other = brings;
+    return keep ? sentence : sentence.replace(/\b(on|it deals|returns?|gets?) (?:it|her|him)\b/g, match => match.replace(/\b(?:it|her|him)$/, "~"));
+  }).join(" ");
+}
+
+export const COMMON_HELPERS = { condition: text => parseCondition(text, phrase => parseTargetSpec(phrase)), pronoun: () => pronoun, triggerEvent, lendOf, attachQuantity, parseQuantity, parseEffectText: text => parseEffectText(text), singular, parseSentence, addTarget, parseTargetSpec, groupSpec, isSubtype: word => SUBTYPES.has(word), castFilter: words => MANA_HELPERS.castFilter(words), manaRider: text => manaRider(text, COMMON_HELPERS), manaSpend: line => parseManaLine(line.replace(/^\{T\}: /, ""), MANA_HELPERS)?.spend ?? null, emblem: text => emblemSentence(text, { parseCard: parseCardText }), isKeyword: word => KEYWORDS.includes(word),
   understood: def => {
     const rules = parseCardText({ name: def.name, typeLine: def.typeLine, oracleText: def.oracleText });
     return [...rules.notes, ...rules.triggers.flatMap(item => item.unparsed), ...rules.activated.flatMap(item => item.unparsed)].length === 0 && !rules.spell?.effects?.length && !rules.spell?.unparsed?.length;
@@ -2172,7 +2184,7 @@ function parseKnownSentence(raw, specs) {
     const name = m[4].split(/[ ,]+/).filter(word => word && !["white", "blue", "black", "red", "green", "colorless", "and", "artifact"].includes(word.toLowerCase())).join(" ");
     return [{ type: "token", n, p: Number(m[2]), th: Number(m[3]), name: name || "Token", keywords: ["cant-block"], ...(/artifact/i.test(m[4]) ? { artifact: true } : {}) }];
   }
-  if ((m = s.match(new RegExp(`^(?:Its controller |That player |You )?[Cc]reates? ${N} (?:(tapped and attacking|tapped) )?(\\d+)/(\\d+) ([A-Za-z ,]+?) creature tokens?(?: with ([a-z ,]+?))?$`, "i")))) {
+  if ((m = s.match(new RegExp(`^(?:Its controller |That player |You )?[Cc]reates? ${N} (?:(tapped and attacking|tapped) )?(\\d+)/(\\d+) ([A-Za-z ,-]+?) creature tokens?(?: with ([a-z ,]+?))?$`, "i")))) {
     const entry = m[2] ? (/attacking/i.test(m[2]) ? { tapped: true, attacking: true } : { tapped: true }) : {};
     m = [m[0], m[1], m[3], m[4], m[5], m[6]];
     const tokenWords = (m[5] ?? "").split(/,| and /).map(word => word.trim()).filter(Boolean);
@@ -3613,6 +3625,11 @@ export function parseCardText({ name, typeLine, oracleText }) {
         result.devoid = true;
         continue;
       }
+      if (/^changeling$/i.test(line)) {
+        result.changeling = true;
+        continue;
+      }
+      if (/^(?:prowl|freerunning|web-slinging) \{/i.test(line) && rareLine(line, result, COMMON_HELPERS)) continue;
       const foretell = line.match(/^foretell (\{[^}]+\}(?:\{[^}]+\})*)$/i);
       if (foretell) {
         result.foretell = foretell[1];
@@ -3730,12 +3747,12 @@ export function parseCardText({ name, typeLine, oracleText }) {
       result.grantedAbilities = [...(result.grantedAbilities ?? []), { spec: filter, activated: groupGrant.activated, mana: groupGrant.mana }];
       continue;
     }
-    const grantedTrigger = line.match(/^(artifact creatures|creatures|[a-z]+s) you control have "(.+)"\.?$/i);
+    const grantedTrigger = line.match(/^(artifact creatures|creatures|commanders|[a-z]+s) you control have "(.+)"\.?$/i);
     if (grantedTrigger) {
       const sub = parseCardText({ name: "~", typeLine: "Creature", oracleText: grantedTrigger[2].replace(/\bthis creature\b/gi, "~") });
       if (sub.triggers.length > 0 && sub.notes.length === 0 && sub.triggers.every(trigger => trigger.unparsed.length === 0)) {
         const word = grantedTrigger[1].toLowerCase();
-        result.grantedTriggers = [...(result.grantedTriggers ?? []), ...sub.triggers.map(trigger => ({ what: word === "artifact creatures" ? "artifact" : word === "creatures" ? "creature" : word.replace(/s$/, ""), trigger }))];
+        result.grantedTriggers = [...(result.grantedTriggers ?? []), ...sub.triggers.map(trigger => ({ what: word === "artifact creatures" ? "artifact" : word === "creatures" ? "creature" : word === "commanders" ? "commander" : singular(word), trigger }))];
         continue;
       }
     }
@@ -4667,7 +4684,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
       if (events.every(Boolean)) {
         if (events.some(event => event.multi)) events.splice(0, events.length, ...events.flatMap(event => event.multi ?? [event]));
         const selfEvent = events.every(event => (event.sub?.self && !event.sub.spec && !event.sub.host) || event.event === "selfCast" || ["etb", "attacks", "blocks", "dealsCombatDamage", "dies", "leaves", "dealtDamage", "selfCounter", "becomesBlocked", "becomesTarget", "dealsDamage"].includes(event.event));
-        const effectText = selfEvent ? trigger[3].replace(/\b(on|it deals|returns?|gets?) (?:it|her|him)\b/g, match => match.replace(/\b(?:it|her|him)$/, "~")).replace(/^(you may )?sacrifice it\.?$/i, "$1sacrifice ~") : trigger[3];
+        const effectText = selfEvent ? ownPronouns(trigger[3]).replace(/^(you may )?sacrifice it\.?$/i, "$1sacrifice ~") : trigger[3];
         pronoun = pronounOf(events, selfEvent, effectText);
         let parsed;
         try {
