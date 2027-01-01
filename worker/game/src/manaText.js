@@ -12,8 +12,9 @@ const symbolsOf = text => [...text.matchAll(/\{([WUBRGC])\}/g)].map(match => mat
 const SYMBOLS = "(?:\\{[WUBRGC]\\})+";
 
 function parseAmount(text, helpers) {
-  const special = { "one mana of the chosen color": "chosen", "one mana of any color in your commander's color identity": "identity", "one mana of any color that a land an opponent controls could produce": "oppLands", "one mana of any type that a land you control could produce": "myLands", "one mana of any color among legendary creatures and planeswalkers you control": "legendCreatures", "one mana of any color among legendary permanents you control": "legendPermanents" };
+  const special = { "one mana of any color that a land you control could produce": "myLandColors", "one mana of any color that a basic land you control could produce": "myBasics", "one mana of the chosen color": "chosen", "one mana of any color in your commander's color identity": "identity", "one mana of any color that a land an opponent controls could produce": "oppLands", "one mana of any type that a land you control could produce": "myLands", "one mana of any color among legendary creatures and planeswalkers you control": "legendCreatures", "one mana of any color among legendary permanents you control": "legendPermanents" };
   if (special[text]) return { alts: [[[special[text]]]] };
+  if (text === "two mana of different colors") return { alts: ALL.flatMap((a, i) => ALL.slice(i + 1).map(b => [[a], [b]])) };
   if (text === "one mana of any color") return { alts: [[ALL]] };
   let m;
   if ((m = text.match(/^(\w+) mana of any one color$/)) && NUMBERS[m[1]]) return { alts: ALL.map(color => Array(NUMBERS[m[1]]).fill([color])) };

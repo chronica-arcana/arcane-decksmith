@@ -25,7 +25,7 @@ const stageDefs = new WeakMap();
 /** Welche Stufe gilt gerade (Nummer in `rules.stages`; -1 = Grundtext)? */
 function stageIndex(game, card, rules) {
   if (rules.stageBy === "speed") return (game.players?.[card.owner]?.speed ?? 0) >= 4 ? 0 : -1;
-  const level = rules.stageBy === "class" ? card.classLevel ?? 1 : card.counters?.level ?? 0;
+  const level = rules.stageBy === "side" ? card.side ?? 0 : rules.stageBy === "class" ? card.classLevel ?? 1 : card.counters?.level ?? 0;
   return rules.stages.reduce((found, stage, index) => (level >= stage.min && level <= (stage.max ?? FOREVER) ? index : found), -1);
 }
 /** Kartendefinition der erreichten Stufe. */

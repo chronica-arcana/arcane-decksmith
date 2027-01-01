@@ -76,6 +76,8 @@ export function peakCondition(raw) {
   if ((m = t.match(/^(?:~|it) has fewer than (\w+) ([+-]1\/[+-]1|[a-z]+) counters on it$/)) && numOf(m[1])) return peak("fewerCounters", { n: numOf(m[1]), counter: m[2] });
   if (/^you've drawn more than one card this turn$/.test(t)) return peak("drawnMore", { n: 1 });
   if (/^that player has no cards in hand$/.test(t)) return peak("theirHandEmpty");
+  if ((m = t.match(/^there are (\w+) or more cards in your graveyard$/)) && numOf(m[1])) return peak("yardSize", { n: numOf(m[1]) });
+  if (/^~ attacked this turn$/.test(t)) return { kind: "selfAttacked" };
   if (/^you control a creature with the greatest power among creatures on the battlefield$/.test(t)) return peak("greatest");
   if (/^(?:it|he|she) was cast$/.test(t)) return { kind: "wasCast" };
   if (/^(?:it's not their turn|it isn't their turn|it isn't that player's turn|it's not that player's turn)$/.test(t)) return peak("notTheirTurn");
@@ -100,6 +102,8 @@ export function peakQuantity(t, parseSpec, again) {
     const inner = again(m[2]);
     return inner && { kind: "peak", what: "sum", parts: [inner], plus: numOf(m[1]) };
   }
+  if ((m = t.match(/^the number of (other )?attacking ([a-z]+)s$/)) && (m[2] === "creature" || parseSpec(`target ${m[2]}`)?.subtypes)) return { kind: "count", spec: { kind: "creature", attacking: true, ...(m[1] ? { another: true } : {}), ...(m[2] === "creature" ? {} : { subtypes: [m[2]] }) }, who: "any" };
+  if (/^the number of nontoken creatures that died this turn$/.test(t)) return { kind: "diedThisTurn", nontoken: true };
   if ((m = t.match(/^the number of colors among (other )?(.+?) you control$/))) {
     const spec = parseSpec(`target ${m[2].replace(/s$/, "")}`);
     return spec && !spec.ctrl ? { kind: "peak", what: "colorsOf", spec: { ...spec, ctrl: "you" }, ...(m[1] ? { other: true } : {}) } : null;
@@ -140,6 +144,7 @@ export function peakTrigger(condition, h) {
   let m;
   const scope = owner => ({ owner, another: false });
   const again = text => h.triggerEvent("Whenever", text);
+  if (/^the beginning of each opponent's draw step$/.test(condition)) return { event: "drawStep", scope: { owner: "opp", another: false } };
   if (/^you cast a spell during combat$/.test(condition)) return { ...again("you cast a spell"), needs: { kind: "peak", what: "inCombat" } };
   if ((m = condition.match(/^(.+ dies|.+ is put into a graveyard from the battlefield|one or more .*cards (?:are put into your graveyard from anywhere|leave your graveyard)) during your turn$/))) {
     const found = again(m[1]);
@@ -209,6 +214,37 @@ export function peakEarly(line, result, h) {
       result.castCascade = [...(result.castCascade ?? []), { ...(types.length ? { types } : {}), ...(m[3] ? { min: Number(m[3]) } : {}), ...(m[4] ? { zone: "exile" } : {}), ...(m[1] ? { first: true } : {}) }];
       return true;
     }
+  }
+  if ((m = line.trim().match(/^double all damage ((?!that |creatures you control with).+?) would deal\.?$/i))) return [`If ${m[1].replace(/^sources you control of/, "a source you control of").replace(/^sources/, "a source")} would deal damage, it deals double that damage instead.`];
+  if ((m = line.trim().match(/^~ enters tapped with (.+? counters? on it)\.?$/i))) return ["~ enters tapped.", `~ enters with ${m[1]}.`];
+  if ((m = line.trim().match(/^(as long as [^,]+, )?~ and ([a-z ]+?) you control (have|get|gain) (.+)$/i)) && !/^other /i.test(m[2])) {
+    const verb = { have: "has", get: "gets", gain: "gains" }[m[3].toLowerCase()];
+    const start = m[1] ?? "";
+    return [`${start}~ ${verb} ${m[4]}`, `${start}${start ? "other" : "Other"} ${m[2]} you control ${m[3]} ${m[4]}`];
+  }
+  if ((m = line.trim().match(/^~ has ([a-z ]+) as long as (it|~) (.+?)\.?$/i))) return [`As long as ~ ${m[3]}, ~ has ${m[1]}.`];
+  if ((m = line.trim().match(/^~ gets \+1\/\+1 for each color among (.+?) you control\.?$/i)) && m[1] !== "permanents") return [`~ gets +X/+X, where X is the number of colors among ${m[1]} you control.`];
+  if (/^creatures you control can't have -1\/-1 counters put on them$/.test(s)) return (result.noMinus = true);
+  if (/^instant and sorcery spells you cast have storm$/.test(s)) return (result.castStorm = true);
+  if (/^equipped creature gets \+3\/\+3 and has protection from each color that's not in your commander's color identity$/.test(s)) {
+    result.statics = [...(result.statics ?? []), { scope: "host", permanents: true, p: 3, th: 3, grants: ["protection:notIdentity"] }];
+    return true;
+  }
+  if ((m = line.trim().match(/^(if you would put one or more counters on a (?:permanent|creature or planeswalker you control)) or (player|on yourself), put (twice that many|that many plus one) of each of those kinds of counters on that permanent or player instead\.?$/i))) {
+    result.playerCounters = [...(result.playerCounters ?? []), { by: "you", ...(m[2] === "on yourself" ? { to: "you" } : {}), ...(/twice/.test(m[3]) ? { mult: 2 } : { plus: 1 }) }];
+    return [`${m[1]}, put ${m[3]} of each of those kinds of counters on that permanent instead.`];
+  }
+  if (/^if you would get one or more counters, you get that many plus one of each of those kinds of counters instead$/.test(s)) {
+    result.playerCounters = [...(result.playerCounters ?? []), { to: "you", plus: 1 }];
+    return true;
+  }
+  if ((m = s.match(/^((?:[a-z]+|colorless|instant and sorcery|artifact|creature|enchantment)) spells you cast( from your hand)?(?: with mana value (\d+) or greater)? have "?(cascade(?:, cascade)?)\.?"?$/))) {
+    const typed = m[1].split(" and ");
+    const rule = m[1] === "colorless" ? { colorless: true } : typed.every(word => ["instant", "sorcery", "artifact", "creature", "enchantment"].includes(word)) ? { types: typed } : h.isSubtype(m[1]) ? { subtype: m[1] } : null;
+    if (!rule) return null;
+    const entry = { ...rule, ...(m[3] ? { min: Number(m[3]) } : {}), ...(m[2] ? { zone: "hand" } : {}) };
+    result.castCascade = [...(result.castCascade ?? []), entry, ...(m[4].includes(",") ? [entry] : [])];
+    return true;
   }
   if (/^a deck can have (?:up to \w+|any number of) cards named ~$/.test(s)) return true; // Regel für den Deckbau
   if ((m = line.trim().match(/^[\d,]+ [A-Z][a-z]+ — (.+)$/))) return [m[1]]; // „10,000 Needles — …“
@@ -284,6 +320,25 @@ export function peakSentence(raw, specs, h) {
     return who && numOf(m[2]) ? [{ type: "poison", kind: "experience", who, n: numOf(m[2]) }] : fail();
   }
   if ((m = text.match(/^you ((?:return|create|destroy|exile|put|untap|tap) .+)$/i))) return again(m[1]);
+  if ((m = text.match(/^each player who controls an? (\w+)(?: or an? (\w+)| or (\w+))? (creates .+)$/i))) {
+    const types = [m[1], m[2] ?? m[3]].filter(Boolean).map(word => word.toLowerCase());
+    const inner = types.every(type => ["artifact", "creature", "enchantment", "planeswalker", "land"].includes(type)) && h.sentence(`Create${m[4].slice(7)}`, specs);
+    return inner && specs.length === mark ? [{ type: "eachWho", types, effects: inner }] : fail();
+  }
+  if ((m = text.match(/^if you (win|lose) the flip, (.+)$/i))) {
+    const inner = h.sentence(m[2], specs);
+    return inner ? [{ type: "ifCond", cond: { kind: "peak", what: "coin", won: m[1].toLowerCase() === "win" }, effects: inner }] : fail();
+  }
+  if ((m = text.match(/^(.+?) unless there are (\w+) or more cards in your graveyard$/i)) && numOf(m[2].toLowerCase())) {
+    const inner = h.sentence(m[1].replace(/^then /i, ""), specs);
+    return inner ? [{ type: "ifCond", cond: { kind: "not", cond: { kind: "peak", what: "yardSize", n: numOf(m[2].toLowerCase()) } }, effects: inner }] : fail();
+  }
+  if ((m = s.match(/^exchange (your|target opponent's|target player's) life total with ~'s toughness$/))) {
+    const who = m[1] === "your" ? { k: "you" } : whoOf(m[1].replace(/'s$/, ""), specs, h);
+    return who ? [{ type: "swapLife", who }] : fail();
+  }
+  if ((m = s.match(/^put an? -0\/-1 counter on ~$/))) return [{ type: "counters", n: 1, kind: "-0/-1", self: true }];
+  if ((m = text.match(/^(if there are no [a-z]+ counters on (?:~|it)), (sacrifice|exile) it$/i))) return again(`${m[1]}, ${m[2]} ~`);
   if (h.manaRider) {
     const rider = h.manaRider(text);
     if (rider) return [{ type: "manaRider", rider }];
@@ -365,7 +420,7 @@ export function peakSentence(raw, specs, h) {
   if ((m = text.match(/^(.+? gets?) \+(1|0)\/\+(1|0) until end of turn for each (.+)$/i)) || (m = text.match(/^until end of turn, (.+? gets?) \+(1|0)\/\+(1|0) for each (.+)$/i))) {
     const many = m[4].match(/^(other attacking )?(.+?)( you control)?$/);
     if (/ on (?:it|them)|this way/.test(m[4])) return fail();
-    const plural = many[1] ? null : m[4].replace(/^(other |another )?([^ ]+(?: [^ ]+)??)( you control| on the battlefield| in your hand| in your graveyard|$)/, (_, other, word, tail) => `${other ?? ""}${word.replace(/y$/, "ie").replace(/s$/, "s")}${word.endsWith("s") ? "" : "s"}${tail}`);
+    const plural = many[1] ? `${m[4]}s` : m[4].replace(/^(other |another )?([^ ]+(?: [^ ]+)??)( you control| on the battlefield| in your hand| in your graveyard|$)/, (_, other, word, tail) => `${other ?? ""}${word.replace(/y$/, "ie").replace(/s$/, "s")}${word.endsWith("s") ? "" : "s"}${tail}`);
     return plural ? again(`${m[1]} +${m[2] === "1" ? "X" : "0"}/+${m[3] === "1" ? "X" : "0"} until end of turn, where X is the number of ${plural}`) : fail();
   }
   if ((m = s.match(/^investigate (twice|three times|x times, where x is .+|once for each .+)$/))) {
@@ -808,6 +863,8 @@ export function bindEach(before, whole) {
 
 export function describePeak(effect) {
   switch (effect.type) {
+    case "eachWho": return "Jeder Spieler mit so einer Karte bekommt den Effekt.";
+    case "swapLife": return "Tausche Lebenspunkte und Widerstandskraft.";
     case "manaRider": return "Der damit bezahlte Zauber bekommt einen Vorteil.";
     case "madeToken": return `Erzeugt ${effect.n}× ${effect.def.name}.`;
     case "deadBack": return effect.to === "hand" ? "Die Karte kommt auf die Hand ihres Besitzers zurück." : "Die Karte kehrt aufs Schlachtfeld zurück.";

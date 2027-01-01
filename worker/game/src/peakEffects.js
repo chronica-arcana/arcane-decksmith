@@ -49,11 +49,11 @@ export function runPeak(game, effect, ctx, rest, k) {
       const n = effect.n === "X" ? Math.max(0, effect.xValue ?? ctx.x ?? 0) : effect.n;
       for (const id of k.playersOf(game, effect.who, ctx)) {
         if (effect.kind) {
-          game.players[id][effect.kind] = (game.players[id][effect.kind] ?? 0) + n;
+          game.players[id][effect.kind] = (game.players[id][effect.kind] ?? 0) + k.playerCounters(game, ctx.origController ?? ctx.controller, id, n);
           k.addLog(game, `${game.players[id].name} erhält ${n}× Erfahrung (jetzt ${game.players[id][effect.kind]}, ${name}).`);
           continue;
         }
-        game.players[id].poison += n;
+        game.players[id].poison += k.playerCounters(game, ctx.origController ?? ctx.controller, id, n);
         k.addLog(game, `${game.players[id].name} erhält ${n} Giftmarke${n === 1 ? "" : "n"} (jetzt ${game.players[id].poison}, ${name}).`);
       }
       return false;
@@ -110,6 +110,20 @@ export function runPeak(game, effect, ctx, rest, k) {
       player.graveyard.push(id);
       k.addLog(game, `${player.name} wirft zufällig ${k.nameOf(game, id)} ab (${name}).`);
       k.fireDiscards(game, [id], ctx.controller);
+      return false;
+    }
+    case "eachWho": {
+      const ids = k.alive(game).filter(id => game.players[id].battlefield.some(card => effect.types.some(type => k.defOf(game, game.cards[card]).types[type])));
+      return ids.length === 0 ? false : k.runSequence(game, [{ type: "asEach", who: { k: "ids", ids }, effects: effect.effects }], ctx, rest);
+    }
+    case "swapLife": {
+      const card = game.cards[ctx.source];
+      if (!card || !k.onBattlefield(game, card.id)) return false;
+      for (const id of k.playersOf(game, effect.who, ctx)) {
+        const [life, toughness] = [game.players[id].life, k.toughnessOf(game, card)];
+        k.shiftLife(game, id, toughness - life, name);
+        k.runEffects(game, [{ type: "setBase", self: true, p: k.basePowerOf(game, card), th: life }], { ...ctx, targets: [] });
+      }
       return false;
     }
     case "manaRider":
@@ -558,7 +572,7 @@ export function peakAmount(game, ctx, q, k) {
 export function lentCascades(game, userId, def, zone, k) {
   if (!k.gameUses(game, "castCascade", rules => rules.castCascade)) return 0;
   const before = game.players[userId].castDefs?.turn === game.turn.number ? game.players[userId].castDefs.ids : [];
-  const fits = (rule, other, from) => !(rule.types && !rule.types.some(type => other.types[type])) && !(rule.min && (other.manaValue ?? 0) < rule.min) && !(rule.zone && from !== rule.zone);
+  const fits = (rule, other, from) => !(rule.subtype && !k.hasSubtype(other, rule.subtype)) && !(rule.colorless && k.colorsOfDef(other).length > 0) && !(rule.types && !rule.types.some(type => other.types[type])) && !(rule.min && (other.manaValue ?? 0) < rule.min) && !(rule.zone && from !== rule.zone);
   return game.players[userId].battlefield.flatMap(id => k.defOf(game, game.cards[id]).rules?.castCascade ?? []).filter(rule => fits(rule, def, zone)
     && !(rule.first && (rule.zone ? game.players[userId].exileCastTurn === game.turn.number : before.some(id => game.cards[id] && fits(rule, k.defOf(game, game.cards[id]), null))))).length;
 }
@@ -574,6 +588,8 @@ export function peakHolds(game, ctx, cond, k) {
       const top = Math.max(...powers.map(([power]) => power));
       return powers.some(([power, owner]) => power === top && owner === ctx.controller);
     }
+    case "coin": return ctx.coinWon === cond.won;
+    case "yardSize": return me.graveyard.length >= cond.n;
     case "inCombat": return ["attackers", "blockers", "combat", "damage"].includes(game.turn.phase) || Boolean(game.combat);
     case "notTheirTurn": return game.turn.active !== (game.players[ctx.subject] ? ctx.subject : game.cards[ctx.subjectCard]?.owner);
     case "gainedAndLost": return k.lifeLost(game, ctx.controller) > 0 && me.lifeGainTurn === game.turn.number && (me.lifeGained ?? 0) > 0;

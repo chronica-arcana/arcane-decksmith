@@ -1008,3 +1008,111 @@ describe("Einzelne Sätze aus den Top 5.000", () => {
     expect(kit.me.life).toBe(20);
   });
 });
+
+describe("Belagerungen, Spielermarken und Sammelauslöser", () => {
+  it("Belagerung: nur die Zeile der gewählten Seite gilt", () => {
+    const kit = setup([permanent("Siege", "As Siege enters, choose Khans or Dragons.\n• Khans — At the beginning of your upkeep, draw a card.\n• Dragons — Creatures you control get +2/+2."), BEAR]);
+    const bear = kit.put("u0", "Bear");
+    const siege = cast(kit, "Siege", {}, [["2"]]);
+    expect(kit.card(siege).side).toBe(2);
+    expect(size(kit, bear)).toEqual([4, 4]);
+    expect(kit.def(siege).rules.triggers).toEqual([]);
+  });
+
+  it("doppelte Marken auch für Spieler, „you get that many plus one“ nur für dich", () => {
+    const kit = setup([permanent("Lae", "If you would put one or more counters on a permanent or player, put twice that many of each of those kinds of counters on that permanent or player instead."), spell("Prologue", "Each opponent gets a poison counter.")]);
+    kit.put("u0", "Lae");
+    cast(kit, "Prologue");
+    expect(kit.game.players.u1.poison).toBe(2);
+    expect(parse("If you would get one or more counters, you get that many plus one of each of those kinds of counters instead.")).toMatchObject({ playerCounters: [{ to: "you", plus: 1 }], notes: [] });
+  });
+
+  it("keine −1/−1-Marken auf deinen Kreaturen, wohl aber auf fremden", () => {
+    const kit = setup([permanent("Angel", "Creatures you control can't have -1/-1 counters put on them."), spell("Rot", "Put a -1/-1 counter on target creature."), GIANT]);
+    const [mine, theirs] = [kit.put("u0", "Giant"), kit.put("u1", "Giant")];
+    kit.put("u0", "Angel");
+    cast(kit, "Rot", { targets: [mine] });
+    cast(kit, "Rot", { targets: [theirs] });
+    expect([size(kit, mine), size(kit, theirs)]).toEqual([[5, 5], [4, 4]]);
+  });
+
+  it("Tausch: Lebenspunkte gegen Widerstandskraft", () => {
+    const kit = setup([creature("Tree", 0, 13, "{T}: Exchange target opponent's life total with ~'s toughness.".replace("~", "Tree"))]);
+    const tree = kit.put("u0", "Tree");
+    kit.card(tree).sick = false;
+    expect(activate(kit, "u0", tree, { targets: ["u1"] })).toMatchObject({ ok: true });
+    expect(kit.game.players.u1.life).toBe(13);
+    expect(size(kit, tree)).toEqual([0, 20]);
+  });
+
+  it("„that much damage“ zählt alles, was gleichzeitig eintritt oder abgeworfen wird", () => {
+    const kit = setup([creature("Artillerist", 2, 2, "Whenever one or more artifacts you control enter, Artillerist deals that much damage to each opponent."), creature("Gunner", 2, 2, "Whenever you discard one or more cards, Gunner deals that much damage to each opponent."), spell("Hoard", "Create three Treasure tokens."), spell("Purge", "Discard your hand."), BEAR]);
+    kit.put("u0", "Artillerist");
+    cast(kit, "Hoard");
+    expect(kit.game.players.u1.life).toBe(17);
+    kit.put("u0", "Gunner");
+    kit.me.hand.length = 0;
+    kit.put("u0", "Bear", "hand");
+    kit.put("u0", "Bear", "hand");
+    cast(kit, "Purge");
+    expect(kit.game.players.u1.life).toBe(15);
+  });
+
+  it("Jeder Spieler, der so eine Karte hat, bekommt die Wirkung", () => {
+    const kit = setup([spell("Fade", "Each player who controls an artifact or enchantment creates a 2/2 green Bear creature token."), ROCK]);
+    kit.put("u1", "Rock");
+    cast(kit, "Fade");
+    expect([count(kit, "u0", "Bear"), count(kit, "u1", "Bear")]).toEqual([0, 1]);
+  });
+
+  it("Abwerfen entfällt bei sieben Karten im Friedhof", () => {
+    const kit = setup([spell("Loot", "Draw a card. Then discard a card unless there are seven or more cards in your graveyard."), { ...BEAR, count: 12 }]);
+    kit.me.hand.length = 0;
+    cast(kit, "Loot", {}, [first]);
+    expect(kit.me.hand.length).toBe(0);
+    for (let i = 0; i < 7; i += 1) kit.put("u0", "Bear", "graveyard");
+    cast(kit, "Loot", {}, [first]);
+    expect(kit.me.hand.length).toBe(1);
+  });
+
+  it("Münzwurf: nur die passende Folge", () => {
+    const kit = setup([{ ...spell("Saucer", "Flip a coin. If you win the flip, create a Treasure token.\nDraw a card."), count: 12 }, spell("Loss", "Flip a coin. If you lose the flip, create a Treasure token.")]);
+    let wins = 0;
+    for (let i = 0; i < 6; i += 1) {
+      const before = count(kit, "u0", "Treasure");
+      kit.lands("u0", 2);
+      cast(kit, "Saucer");
+      const log = JSON.stringify(kit.game.log.slice(-4));
+      const won = count(kit, "u0", "Treasure") - before;
+      expect(won).toBe(/gewinnt/.test(log) ? 1 : 0);
+      wins += won;
+    }
+    expect(wins).toBeLessThanOrEqual(6);
+  });
+
+  it("Storm und Cascade für andere Zauber, Mana in zwei Farben, −0/−1-Marke", () => {
+    const kit = setup([creature("Prismari", 4, 4, "Instant and sorcery spells you cast have storm."), spell("Ping", "Each opponent loses 1 life.")]);
+    kit.put("u0", "Prismari");
+    cast(kit, "Ping");
+    cast(kit, "Ping");
+    expect(kit.game.players.u1.life).toBe(17);
+    expect(parse("Colorless spells you cast from your hand with mana value 7 or greater have \"Cascade, cascade.\"").castCascade).toEqual([{ colorless: true, min: 7, zone: "hand" }, { colorless: true, min: 7, zone: "hand" }]);
+    expect(parse("{T}: Add two mana of different colors.", "Land").manaAbilities[0].alts).toHaveLength(10);
+    expect(parse("Whenever ~ blocks, put a -0/-1 counter on it.").triggers[0].effects).toMatchObject([{ kind: "-0/-1", self: true }]);
+  });
+
+  it("Zauber kehrt bei gewonnenem Münzwurf auf die Hand zurück", () => {
+    const kit = setup([spell("Birth", "Create two 1/1 red Elemental creature tokens. Then flip a coin. If you win the flip, return Birth to its owner's hand.")]);
+    const id = cast(kit, "Birth");
+    const won = /gewinnt/.test(JSON.stringify(kit.game.log.slice(-5)));
+    expect(count(kit, "u0", "Elemental")).toBe(2);
+    expect([kit.me.hand.includes(id), kit.me.graveyard.includes(id)]).toEqual([won, !won]);
+  });
+
+  it("„return ~ to its owner's hand“ wirkt auch vom Spielfeld aus", () => {
+    const kit = setup([creature("Drifter", 2, 2, "{G}: Return Drifter to its owner's hand.")]);
+    const id = kit.put("u0", "Drifter");
+    expect(activate(kit, "u0", id)).toMatchObject({ ok: true });
+    expect([kit.me.hand.includes(id), kit.me.battlefield.includes(id)]).toEqual([true, false]);
+  });
+});
