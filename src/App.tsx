@@ -110,6 +110,7 @@ const PreconImportDialog = lazy(() => import("./components/PreconImportDialog"))
 const Markdown = lazy(() => import("./components/Markdown"));
 const GamePage = lazy(() => import("./pages/GamePage"));
 const BinderWindow = lazy(() => import("./components/BinderWindow"));
+const DeckTestDialog = lazy(() => import("./deckTest/DeckTestDialog"));
 const SynergyWindow = lazy(() => import("./synergy/ui/SynergyWindow"));
 import { BINDER_HASH, openBinderWindow, openSynergyWindow, synergyDeckIdFromHash, useAppNavigation } from "./navigation";
 import { BRACKET_LABELS } from "./synergy/bracket";
@@ -3403,6 +3404,7 @@ function Decks({
   const [aiBusyDeckId, setAiBusyDeckId] = useState<string | null>(null);
   const [selectedCard, setSelectedCard] = useState<CardRecord | null>(null);
   const [maxSuggestionCardPrice, setMaxSuggestionCardPrice] = useState("");
+  const [testing, setTesting] = useState(false);
   const [maxSuggestionDeckPrice, setMaxSuggestionDeckPrice] = useState("");
   const [importDeckOpen, setImportDeckOpen] = useState(false);
   const [preconOpen, setPreconOpen] = useState(false);
@@ -3586,6 +3588,17 @@ function Decks({
           {aiBusyDeckId === selectedDeck.id ? "Analysiert…" : "Analyse"}
         </button>
         <button className="secondary" type="button" onClick={() => showSynergies(selectedDeck.id)}>3D-Ansicht</button>
+        {selectedDeck.format === "commander" && (
+          <button
+            className="secondary"
+            type="button"
+            onClick={() => setTesting(true)}
+            disabled={selectedDeck.commanderIds.length === 0 || selectedDeck.cards.length === 0}
+            title="Bots spielen das Deck hunderte Male gegen fertige Commander-Decks"
+          >
+            Deck-Test
+          </button>
+        )}
         <button
           className="secondary"
           type="button"
@@ -3646,6 +3659,12 @@ function Decks({
           <span>Budget gesamt (€)</span>
         </label>
       </div>
+
+      {testing && (
+        <Suspense fallback={null}>
+          <DeckTestDialog deck={selectedDeck} decks={decks} onClose={() => setTesting(false)} />
+        </Suspense>
+      )}
 
       <DeckBoard deck={selectedDeck} pool={selectedDeckPool} onCardClick={setSelectedCard} />
 
