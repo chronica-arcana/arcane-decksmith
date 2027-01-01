@@ -1,3 +1,35 @@
+/** Zusätzliche Prüfung eines Auslösers (`only`). */
+export function peakOnly(game, only, card, def, k) {
+  if (only.types && !only.types.some(type => def.types[type])) return false;
+  return !only.goaded || k.isGoaded(game, card);
+}
+
+/** Zusätzliche Bedingungen einer Zielangabe (`spec.peak`). */
+export function peakFits(game, card, def, want, k) {
+  if (want.colored && k.colorsOfDef(def).length === 0) return false;
+  if (want.historic === false && (def.types.legendary || def.types.artifact || /\bSaga\b/.test(def.typeLine ?? ""))) return false;
+  return true;
+}
+
+/** „You can't lose the game“ (Platinum Angel, Angel's Grace). */
+export const cantLose = (game, userId, k) => game.turn.cantLose?.includes(userId) || (k.gameUses(game, "cantLose", rules => rules.cantLose) && game.players[userId].battlefield.some(id => k.defOf(game, game.cards[id]).rules?.cantLose));
+
+/** Höchstzahl an Handkarten nach „maximum hand size is …“. */
+export function handMax(game, userId, base, k) {
+  if (!k.gameUses(game, "handShift", rules => rules.handShift || rules.handMax)) return base;
+  let max = base;
+  for (const seat of game.seats) for (const id of game.players[seat].battlefield) {
+    const rules = k.defOf(game, game.cards[id]).rules ?? {};
+    if (rules.handMax && seat === userId) max = rules.handMax;
+    const shift = rules.handShift;
+    if (shift && (shift.who === "any" || (shift.who === "you") === (seat === userId))) max += shift.n;
+  }
+  return Math.max(0, max);
+}
+
+/** Farben, deren Mana beim Wechsel der Segmente liegen bleibt. */
+export const keptMana = (game, userId, k) => (k.gameUses(game, "keepMana", rules => rules.keepMana) ? [...new Set(game.players[userId].battlefield.flatMap(id => k.defOf(game, game.cards[id]).rules?.keepMana ?? []))] : []);
+
 /** Wirkungen zu peakText.js; `undefined`, wenn nicht zuständig. */
 const typesIn = (game, ids, k) => new Set(ids.flatMap(id => ["artifact", "battle", "creature", "enchantment", "instant", "land", "planeswalker", "sorcery"].filter(type => k.defOf(game, game.cards[id]).types[type])));
 
@@ -63,6 +95,106 @@ export function runPeak(game, effect, ctx, rest, k) {
       const hint = limit !== undefined ? ` mit Manawert zusammen höchstens ${limit}` : effect.distinct ? " mit verschiedenen Namen" : "";
       return ask(fits, 0, Math.min(effect.max ?? 99, fits.length), `Welche Karten kommen zurück${hint}?`, { what: "pileBack", effect: { to: effect.to, tapped: effect.tapped, distinct: effect.distinct, limit } });
     }
+    case "peakPlay": {
+      const thisTurn = effect.until === "eot" || (effect.until === "endstep" && game.turn.active === ctx.controller && game.turn.phase !== "end");
+      const until = effect.until === "forever" ? 1e9 : game.turn.number + (thisTurn ? 0 : roundsToOwn(game, ctx.controller, k));
+      const ids = (ctx.lastExiled ?? []).filter(id => game.cards[id] && !(effect.castOnly && k.defOf(game, game.cards[id]).types.land));
+      for (const id of ids) {
+        const card = game.cards[id];
+        if (card.owner !== ctx.controller) k.lendCard(game, id, ctx.controller, "exile");
+        Object.assign(card, { playUntil: until, playBy: ctx.controller, ...(effect.any ? { playAny: ctx.controller } : {}) });
+      }
+      if (ids.length > 0) k.addLog(game, `${player.name} darf ${ids.length === 1 ? "die Karte" : `${ids.length} Karten`} ${effect.until === "forever" ? "aus dem Exil spielen, solange sie dort liegen" : thisTurn ? "in diesem Zug aus dem Exil spielen" : "bis zum Ende des nächsten Zuges aus dem Exil spielen"} (${name}).`);
+      return false;
+    }
+    case "peakExileTop": {
+      const n = effect.n === "X" ? effect.xValue ?? ctx.x ?? 0 : effect.n;
+      const attacked = game.combat?.attackers?.find(entry => entry.id === ctx.source)?.target;
+      const who = effect.who.k === "defending" ? [game.players[attacked] ? attacked : game.cards[attacked]?.owner].filter(Boolean) : k.playersOf(game, effect.who, ctx);
+      ctx.lastExiled = [];
+      for (const id of who) {
+        const ids = n > 0 ? game.players[id].library.splice(-n).reverse() : [];
+        game.players[id].exile.push(...ids);
+        ctx.lastExiled.push(...ids);
+        for (const card of ids) if (effect.veil) game.cards[card].faceDown = true;
+        k.addLog(game, `${game.players[id].name} legt ${effect.veil ? `${ids.length} Karte(n) verdeckt` : ids.map(card => k.nameOf(game, card)).join(", ") || "nichts"} ins Exil (${name}).`);
+      }
+      return false;
+    }
+    case "peakSteal": {
+      const [id] = k.playersOf(game, effect.who, ctx);
+      const holder = game.players[id];
+      if (!holder) return false;
+      const pool = holder.library.slice(-effect.n);
+      const options = pool.filter(card => k.cardFilterOk(k.defOf(game, game.cards[card]), effect.filter ?? {}));
+      ctx.lastExiled = [];
+      ctx.stealFrom = id;
+      if (options.length === 0) return false;
+      return ask(options, effect.filter && Object.keys(effect.filter).length ? 0 : 1, 1, `Welche Karte von ${holder.name} geht verdeckt ins Exil?`, { what: "peakSteal", from: id, pool: effect.n < 999 ? pool : null, mix: effect.who.k === "you" });
+    }
+    case "shuffleTheirs": {
+      const id = ctx.stealFrom ?? ctx.targets?.find(target => game.players[target]);
+      if (id && game.players[id]) k.shuffle(game.players[id].library);
+      return false;
+    }
+    case "peakTake": {
+      const fits = (ctx.look?.length ? ctx.look : ctx.lastExiled ?? []).filter(id => player.library.includes(id) || player.exile.includes(id)).filter(id => {
+        const def = k.defOf(game, game.cards[id]);
+        return k.cardFilterOk(def, effect.filter) && !(effect.mvX && (def.manaValue ?? 0) > (ctx.x ?? 0));
+      });
+      if (fits.length === 0) return false;
+      if (effect.all) {
+        takeLooked(game, fits, effect, ctx, k);
+        return false;
+      }
+      const max = Math.min(effect.max, fits.length);
+      return ask(fits, effect.optional ? 0 : max, max, `Welche Karte(n) kommen ${effect.to === "hand" ? "auf die Hand" : "aufs Schlachtfeld"}?`, { what: "peakTake", to: effect.to, tapped: effect.tapped });
+    }
+    case "graveMove": {
+      const max = effect.max === "X" ? ctx.x ?? 0 : effect.max;
+      const from = effect.mine ? [ctx.controller] : game.seats.filter(id => !game.players[id].eliminated && !(effect.opp && id === ctx.controller));
+      const options = from.flatMap(id => game.players[id].graveyard).filter(id => id !== ctx.source && k.cardFilterOk(k.defOf(game, game.cards[id]), effect.filter));
+      if (options.length === 0 || max <= 0) {
+        ctx.lastExiled = [];
+        return false;
+      }
+      return ask(options, 0, Math.min(max, options.length), effect.to === "exile" ? `Welche Karten gehen ins Exil${effect.single ? " (alle aus demselben Friedhof)" : ""}?` : "Welche Karten kommen in die Bibliothek?", { what: "graveMove", to: effect.to, single: effect.single });
+    }
+    case "flashUntil":
+      player.flashUntil = [...(player.flashUntil ?? []), ...effect.words];
+      k.addLog(game, `${player.name} darf bis zum nächsten eigenen Zug wie mit Aufblitzen wirken (${name}).`);
+      return false;
+    case "cantLoseTurn":
+      game.turn.cantLose = [...(game.turn.cantLose ?? []), ...k.playersOf(game, effect.who, ctx)];
+      k.addLog(game, `${player.name} kann in diesem Zug nicht verlieren (${name}).`);
+      return false;
+    case "exilePile": {
+      const options = player.graveyard.filter(id => id !== ctx.source && k.cardFilterOk(k.defOf(game, game.cards[id]), effect.filter));
+      if (options.length < effect.n) {
+        ctx.didMay = false;
+        return false;
+      }
+      return ask(options, effect.n, effect.n, "Welche Karte geht ins Exil?", { what: "exilePile" });
+    }
+    case "stripCounters": {
+      const card = game.cards[ctx.targets[effect.t]];
+      const marks = card && k.onBattlefield(game, card.id) ? Object.entries(card.counters).filter(([, n]) => n > 0) : [];
+      if (marks.length === 0 || effect.max <= 0 || ctx.stripDone === effect.t) return false;
+      if (effect.max >= 99) {
+        for (const [kind, n] of marks) strip(game, card, kind, n, k);
+        return false;
+      }
+      if (marks.length === 1 && !effect.upTo) {
+        strip(game, card, marks[0][0], effect.max, k);
+        return false;
+      }
+      const kinds = marks.map(([kind]) => kind);
+      return k.openChoice(game, {
+        userId: ctx.controller, kind: "yesno", prompt: `${name}: Welche Marke von ${k.nameOf(game, card.id)} entfernen? (noch ${effect.max})`,
+        options: [...kinds, ...(effect.upTo ? ["stop"] : [])], labels: { ...Object.fromEntries(kinds.map(kind => [kind, `${kind}-Marke (${card.counters[kind]})`])), stop: "Fertig" },
+        min: 1, max: 1, queue: [{ ...effect, max: effect.max - 1 }, ...rest], ctx, step: { type: "mechanic", what: "stripCounters", id: card.id, t: effect.t }
+      });
+    }
     case "selfShuffle": {
       if (!source || ctx.isCopy) return false;
       const owner = game.players[source.origOwner ?? source.owner];
@@ -84,6 +216,36 @@ export function runPeak(game, effect, ctx, rest, k) {
       return false;
     default: return undefined;
   }
+}
+
+/** Wie viele Züge bis zum nächsten eigenen Zug dieses Spielers? */
+function roundsToOwn(game, userId, k) {
+  const order = k.alive(game);
+  const gap = (order.indexOf(userId) - order.indexOf(game.turn.active) + order.length) % order.length;
+  return gap === 0 ? order.length : gap;
+}
+
+function takeLooked(game, ids, { to, tapped }, ctx, k) {
+  const player = game.players[ctx.controller];
+  for (const id of ids) {
+    const zone = player.library.includes(id) ? player.library : player.exile;
+    if (!zone.includes(id)) continue;
+    zone.splice(zone.indexOf(id), 1);
+    if (to === "hand") player.hand.push(id);
+    else {
+      k.enterFor(game, game.cards[id], ctx.controller);
+      if (tapped && game.cards[id]) game.cards[id].tapped = true;
+    }
+  }
+  ctx.lastGroup = to === "hand" ? [] : [...ids];
+  k.addLog(game, `${player.name} nimmt ${ids.map(id => k.nameOf(game, id)).join(", ") || "nichts"} ${to === "hand" ? "auf die Hand" : "aufs Schlachtfeld"}.`);
+}
+
+function strip(game, card, kind, n, k) {
+  const gone = Math.min(n, card.counters[kind] ?? 0);
+  card.counters[kind] = (card.counters[kind] ?? 0) - gone;
+  if (card.counters[kind] <= 0) delete card.counters[kind];
+  k.addLog(game, `${gone} ${kind}-Marke(n) von ${k.nameOf(game, card.id)} entfernt.`);
 }
 
 function tuckDeep(game, card, n, ctx, k) {
@@ -135,6 +297,57 @@ export function peakStep(game, step, ids, userId, ctx, k) {
       bringBack(game, taken, step.effect, ctx, k);
       return true;
     }
+    case "peakTake":
+      takeLooked(game, ids, step, ctx, k);
+      return true;
+    case "peakSteal": {
+      const holder = game.players[step.from];
+      for (const id of ids) {
+        holder.library.splice(holder.library.indexOf(id), 1);
+        holder.exile.push(id);
+        game.cards[id].faceDown = true;
+      }
+      ctx.lastExiled = [...ids];
+      if (step.pool) {
+        const left = step.pool.filter(id => !ids.includes(id));
+        holder.library = holder.library.filter(id => !left.includes(id));
+        k.shuffle(left);
+        holder.library.unshift(...left);
+      } else if (step.mix) k.shuffle(holder.library);
+      k.addLog(game, `${game.players[ctx.controller].name} schickt ${ids.length} Karte(n) aus der Bibliothek von ${holder.name} verdeckt ins Exil.`);
+      return true;
+    }
+    case "graveMove": {
+      const homeOf = id => game.seats.find(seat => game.players[seat].graveyard.includes(id));
+      const moved = step.single ? ids.filter(id => homeOf(id) === homeOf(ids[0])) : [...ids];
+      const touched = new Set();
+      for (const id of moved) {
+        const home = game.players[homeOf(id)];
+        home.graveyard.splice(home.graveyard.indexOf(id), 1);
+        if (step.to === "exile") home.exile.push(id);
+        else if (step.to === "bottom") home.library.unshift(id);
+        else home.library.push(id);
+        touched.add(home);
+      }
+      if (step.to === "shuffle") for (const home of touched) k.shuffle(home.library);
+      if (step.to === "exile") ctx.lastExiled = moved;
+      ctx.didMay = moved.length > 0;
+      k.addLog(game, `${moved.map(id => k.nameOf(game, id)).join(", ") || "Keine Karte"} ${step.to === "exile" ? "geht ins Exil" : "kommt in die Bibliothek"}.`);
+      return true;
+    }
+    case "exilePile": {
+      const mine = game.players[ctx.controller];
+      mine.graveyard = mine.graveyard.filter(id => !ids.includes(id));
+      mine.exile.push(...ids);
+      ctx.lastExiled = [...ids];
+      ctx.didMay = ids.length > 0;
+      k.addLog(game, `${mine.name} schickt ${ids.map(id => k.nameOf(game, id)).join(", ")} aus dem Friedhof ins Exil.`);
+      return true;
+    }
+    case "stripCounters":
+      if (ids[0] === "stop") ctx.stripDone = step.t;
+      else strip(game, game.cards[step.id], ids[0], 1, k);
+      return true;
     case "selfDeep":
       if (ids[0] === "yes") tuckDeep(game, game.cards[ctx.source], step.n, ctx, k);
       return true;
@@ -147,6 +360,8 @@ export function peakAmount(game, ctx, q, k) {
   const me = game.players[ctx.controller];
   switch (q.what) {
     case "sum": return Math.max(0, q.parts.reduce((sum, part) => sum + k.evalQuantity(game, ctx, part), q.plus));
+    case "dealt": return game.dealtTally ?? 0;
+    case "destroyed": return q.nontoken ? ctx.destroyedNontoken ?? 0 : ctx.destroyedCount ?? 0;
     case "oppGraveTypes": return typesIn(game, game.seats.filter(id => id !== ctx.controller).flatMap(id => game.players[id].graveyard), k).size;
     case "tokensMade": return game.turn.tokensMade?.[ctx.controller] ?? 0;
     case "graveColor": return me.graveyard.map(id => k.defOf(game, game.cards[id])).filter(def => k.cardFilterOk(def, { colors: [q.color], ...(q.type ? { anyTypes: [q.type] } : {}) })).length;

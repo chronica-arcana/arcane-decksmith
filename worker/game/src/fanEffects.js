@@ -1,6 +1,6 @@
 /** Wirkungen zu fanText.js; `undefined`, wenn nicht zuständig. */
 import { gemHolds, gemStep, runGem } from "./gemEffects.js";
-import { peakAmount, peakHolds, peakStep, runPeak } from "./peakEffects.js";
+import { peakOnly, peakAmount, peakHolds, peakStep, runPeak } from "./peakEffects.js";
 
 const half = (n, round) => (round === "up" ? Math.ceil(n / 2) : Math.floor(n / 2));
 
@@ -290,5 +290,6 @@ export function fanOnly(game, only, source, subject, k) {
   if (!card) return false;
   const def = k.defOf(game, card);
   if (only.filter && !k.cardFilterOk(def, only.filter)) return false;
+  if (!peakOnly(game, only, card, def, k)) return false;
   return !only.mvBelowPower || (def.manaValue ?? 0) < k.powerOf(game, source);
 }

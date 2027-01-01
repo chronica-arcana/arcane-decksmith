@@ -695,8 +695,9 @@ function abilityAction(game, botId, me, skip) {
       const rules = abilitiesOf(game, game.cards[card.id])[ability.index];
       if (!rules || rules.cost.sacrifice || REACTIVE(rules.effects) || onlyTricks(rules.effects)) continue;
       if (rules.cost.extra && ability.pays.some(need => !["life", "tap", "energy", "removeCounter"].includes(need.kind))) continue;
-      const x = hasX(rules.cost.mana) ? affordX(game, botId, card.id, ability.index) : 0;
-      if (hasX(rules.cost.mana) && x < 2) continue;
+      const loyal = rules.cost.loyaltyX ? Math.max(0, (card.counters?.loyalty ?? 0) - 1) : 0; // „−X“: Der Planeswalker soll bleiben
+      const x = hasX(rules.cost.mana) ? affordX(game, botId, card.id, ability.index) : loyal;
+      if ((hasX(rules.cost.mana) && x < 2) || (rules.cost.loyaltyX && x < 1)) continue;
       const pay = payFor(game, botId, ability.pays, 4);
       if (!pay) continue;
       if (rules.effects.some(effect => effect.type === "attach") && card.attachedTo && game.cards[card.attachedTo]?.owner === botId) continue;

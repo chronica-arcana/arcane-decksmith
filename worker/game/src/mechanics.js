@@ -378,7 +378,7 @@ export function runMechanic(game, effect, ctx, rest, k) {
     }
     case "incubate": {
       const n = upTo(effect, game, ctx, k);
-      const times = effect.times === "X" ? (effect.xRef ? k.evalQuantity(game, ctx, effect.xRef) : ctx.x ?? 0) : effect.times ?? 1;
+      const times = effect.times === "X" ? (effect.xValue ?? ctx.x ?? 0) : effect.times ?? 1;
       for (const userId of k.playersOf(game, effect.who, ctx)) {
         for (let i = 0; i < times; i += 1) {
           const id = k.createToken(game, userId, { name: "Incubator", power: null, toughness: null, artifact: true, typeLine: "Token Artifact — Incubator" });

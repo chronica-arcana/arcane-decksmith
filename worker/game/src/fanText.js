@@ -5,7 +5,7 @@
 import { parseQuantity } from "./quantity.js";
 import { parseToll } from "./laterText.js";
 import { countWord, filterOf, lower } from "./popularText.js";
-import { peakCondition, peakEarly } from "./peakText.js";
+import { peakCondition, peakEarly, peakTrigger } from "./peakText.js";
 import { describeGem, gemCondition, gemEarly, gemSentence, gemWhole } from "./gemText.js";
 
 const COUNT = "(an?|one|two|three|four|five|six|x)";
@@ -79,7 +79,7 @@ export function fanTrigger(condition, h) {
   if (condition === "you play another land") return { event: "landPlayed", scope: { owner: "you", another: true } };
   if ((m = condition.match(/^an opponent casts a noncreature spell with mana value less than ~'s power$/))) return { event: "castSpell", castFilter: { nonTypes: ["creature"] }, scope: scope("opp"), only: { mvBelowPower: true } };
   if ((m = condition.match(/^you attack with one or more non-([a-z]+) creatures$/)) && h.isSubtype(m[1])) return { event: "youAttack", attackerSpec: { nonSubtypes: [m[1]] }, scope: scope("you") };
-  return null;
+  return peakTrigger(condition, h);
 }
 
 /** Ganze Zeilen vor allen anderen Regeln: neue Zeile(n), `true` (erledigt) oder `null`. */

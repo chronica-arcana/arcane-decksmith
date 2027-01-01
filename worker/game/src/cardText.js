@@ -2296,9 +2296,9 @@ function parseAbilityCost(text) {
       cost.extra = [...(cost.extra ?? []), { kind: "removeCounter", counter: "any", n: 1 }];
     } else if ((m = part.match(/^Remove an? ([a-z0-9+/-]+) counter from ~$/i))) {
       cost.extra = [...(cost.extra ?? []), { kind: "removeCounter", counter: m[1].toLowerCase(), n: 1 }];
-    } else if ((m = part.match(/^Tap (an|one|two|three|four|five|six|seven) untapped (creature|artifact|land|permanent)s? you control$/i))) {
+    } else if ((m = part.match(/^Tap (an|one|two|three|four|five|six|seven|eight|nine|ten) untapped (creature|artifact|land|permanent)s? you control$/i))) {
       cost.extra = [...(cost.extra ?? []), { kind: "tap", what: m[2].toLowerCase(), n: COUNT_WORD[m[1].toLowerCase()] ?? 1 }];
-    } else if ((m = part.match(/^Tap (an|one|two|three|four|five|six|seven) untapped (.+?) you control$/i)) && groupSpec(m[2].toLowerCase())) {
+    } else if ((m = part.match(/^Tap (an|one|two|three|four|five|six|seven|eight|nine|ten) untapped (.+?) you control$/i)) && groupSpec(m[2].toLowerCase())) {
       const spec = groupSpec(m[2].toLowerCase());
       cost.extra = [...(cost.extra ?? []), { kind: "tap", what: "permanent", spec, n: COUNT_WORD[m[1].toLowerCase()] ?? 1 }];
     } else if ((m = part.match(/^Sacrifice (a|an|another|one|two|three) (creature|artifact|land|enchantment|permanent|nonland permanent|[A-Za-z]+)s?$/i))) {
@@ -4389,9 +4389,9 @@ export function parseCardText({ name, typeLine, oracleText }) {
     if (isKeywordLine(line)) continue;
 
     // Loyalitätsfähigkeit
-    const loyalty = types.planeswalker ? line.match(/^\[?([+−-]?\d+)\]?: (.+)$/) : null; // Scryfall schreibt „+1:“, MTGJSON „[+1]:“
+    const loyalty = types.planeswalker ? line.match(/^\[?([+−-]?\d+|[−-]X)\]?: (.+)$/) : null; // Scryfall schreibt „+1:“, MTGJSON „[+1]:“
     if (loyalty) {
-      const cost = { loyalty: Number(loyalty[1].replace("−", "-")) };
+      const cost = /X/.test(loyalty[1]) ? { loyalty: 0, loyaltyX: true } : { loyalty: Number(loyalty[1].replace("−", "-")) };
       const parsed = parseEffectText(loyalty[2]);
       result.activated.push({ index: result.activated.length, text: line, cost, sorcery: true, ...parsed });
       continue;

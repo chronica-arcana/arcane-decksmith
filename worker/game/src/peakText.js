@@ -26,6 +26,29 @@ function whoOf(text, specs, h) {
   return specs.length === 0 && h.pronoun() ? { k: "subject" } : null;
 }
 
+/** „You may cast that card for as long as it remains exiled, and mana of any type can be spent to cast that spell“. */
+function playSentence(s) {
+  let rest = s;
+  const out = { type: "peakPlay" };
+  const swap = (pattern, set) => {
+    const cut = rest.replace(pattern, "");
+    if (cut !== rest) Object.assign(out, set);
+    rest = cut;
+  };
+  swap(/,? and (?:you may spend mana as though it were mana of any (?:color|type)|mana of any type can be spent) to cast (?:that spell|it|them|those spells|spells this way)$/, { any: true });
+  swap(/,? for as long as (?:it|they|that card|those cards) remains? exiled$/, { until: "forever" });
+  swap(/^for as long as (?:it|they|that card|those cards) remains? exiled, /, { until: "forever" });
+  swap(/ until the end of your next turn$|^until the end of your next turn, /, { until: "next" });
+  swap(/ until your next end step$|^until your next end step, /, { until: "endstep" });
+  swap(/^until end of turn, | (?:until end of turn|this turn)$/, { until: "eot" });
+  const m = rest.match(/^you may (play|cast) (?:that card|those cards|it|them|cards exiled this way|the exiled cards?)$/);
+  if (!m || !out.until) return null;
+  return [{ ...out, ...(m[1] === "cast" ? { castOnly: true } : {}) }];
+}
+
+/** „card you've drawn this turn“ → „cards you've drawn this turn“ */
+const plural = phrase => phrase.replace(/^(\S*(?:card|creature|artifact|land|permanent|counter|opponent))\b/, "$1s");
+
 /** Karten im Friedhof: „creature and planeswalker cards with mana value X or less“, „creature cards of the chosen type“. */
 function pileFilter(text, h) {
   let rest = text.trim();
@@ -80,6 +103,30 @@ export function peakQuantity(t, parseSpec, again) {
   return null;
 }
 
+const MANA = { white: "W", blue: "U", black: "B", red: "R", green: "G", colorless: "C" };
+const NUMBER = { twenty: 20, ten: 10, seven: 7, five: 5, three: 3, two: 2 };
+
+/** Auslöser, die keine frühere Station kennt. */
+export function peakTrigger(condition, h) {
+  let m;
+  const scope = owner => ({ owner, another: false });
+  const again = text => h.triggerEvent("Whenever", text);
+  if ((m = condition.match(/^(an opponent|a player) commits a crime$/))) return { event: "w:crime", who: m[1] === "an opponent" ? "opp" : "any" };
+  if ((m = condition.match(/^a player attacks with (\w+) or more creatures$/)) && numOf(m[1])) return { event: "youAttack", minAttackers: numOf(m[1]), scope: scope("any") };
+  if ((m = condition.match(/^(.+?) is exiled from the battlefield$/))) return again(`${m[1]} is put into exile from the battlefield`);
+  if ((m = condition.match(/^(one or more other|another|a) (creatures?|artifacts?|permanents?) you control leaves? the battlefield without dying$/))) {
+    const found = again(`${m[1] === "a" ? "a" : "another"} ${h.singular(m[2])} you control leaves the battlefield`);
+    return found?.event === "w:leaves" ? { ...found, notTo: "graveyard", ...(m[1].startsWith("one") ? { batch: true } : {}) } : null;
+  }
+  if ((m = condition.match(/^an opponent activates an ability of (?:an? )(.+?)( that isn't a mana ability)?$/))) {
+    const types = m[1].split(/ or (?:an? )?/);
+    return types.every(type => /^(?:creature|artifact|land|planeswalker|enchantment)$/.test(type)) ? { event: "w:ability", who: "opp", only: { types } } : null;
+  }
+  if (/^you create one or more creature tokens$/.test(condition)) return { event: "tokenCreated", batch: true, scope: scope("you"), only: { types: ["creature"] } };
+  if (/^a goaded creature attacks$/.test(condition)) return { event: "w:attacks", sub: { spec: { kind: "creature" } }, only: { goaded: true } };
+  return null;
+}
+
 /** Ganze Zeilen; `true` (erledigt), neue Zeile(n) oder `null`. */
 export function peakEarly(line, result, h) {
   const s = lower(line);
@@ -89,6 +136,40 @@ export function peakEarly(line, result, h) {
     return true;
   }
   if (/^players have no maximum hand size$/.test(s)) return (result.noHandLimitAll = true);
+  if ((m = s.match(/^you don't lose unspent (white|blue|black|red|green|colorless) mana as steps and phases end$/))) {
+    result.keepMana = [...(result.keepMana ?? []), MANA[m[1]]];
+    return true;
+  }
+  if ((m = s.match(/^your maximum hand size is (\w+)$/)) && NUMBER[m[1]]) {
+    result.handMax = NUMBER[m[1]];
+    return true;
+  }
+  if ((m = s.match(/^(each opponent's|your|each player's) maximum hand size is (reduced|increased) by (\w+)$/)) && NUMBER[m[3]]) {
+    result.handShift = { who: { "each opponent's": "opp", your: "you", "each player's": "any" }[m[1]], n: NUMBER[m[3]] * (m[2] === "reduced" ? -1 : 1) };
+    return true;
+  }
+  if (/^you can't lose the game and your opponents can't win the game$/.test(s)) return (result.cantLose = true);
+  if ((m = s.match(/^you may (?:cast (.+) spells without paying their mana costs|pay \{0\} rather than pay the mana cost for (.+) spells you cast)$/))) {
+    const words = (m[1] ?? m[2]).replace(/ creature$/, "").split(/ and | or /);
+    if (words.every(word => /^(?:creature|artifact|enchantment|instant|sorcery)$/.test(word) || h.isSubtype(word))) {
+      result.freeHand = { words };
+      return true;
+    }
+  }
+  if ((m = s.match(/^creatures your opponents control have base toughness (\d+)$/))) {
+    result.shaping = [...(result.shaping ?? []), { scope: "opp", spec: { kind: "creature" }, shape: { thOnly: Number(m[1]) } }];
+    return true;
+  }
+  // „Creatures you control also get +1/+0 … as long as you control six or more creatures“
+  if ((m = line.trim().match(/^((?:other )?creatures you control) (?:also )?((?:get|have) [^."]+) (as long as [^."]+?)\.?$/i))) return [`${m[3][0].toUpperCase()}${m[3].slice(1)}, ${m[1].toLowerCase()} ${m[2]}.`];
+  // „As long as …, ~ gets +2/+2 and other creatures you control get +2/+2 and have trample“
+  if ((m = line.trim().match(/^(as long as .+?), (~ (?:gets|has) .+?) and (other creatures you control (?:get|have) .+)$/i))) return [`${m[1]}, ${m[2]}.`, `${m[1]}, ${m[3]}`];
+  // „Each land and Ally you control has „…““
+  if ((m = line.trim().match(/^each ([a-z]+) and ([a-z]+) you control has (".+")\.?$/i))) return [m[1], m[2]].map(word => `${word[0].toUpperCase()}${word.slice(1).replace(/y$/, "ie")}s you control have ${m[3]}`);
+  // „… lose flying and can't have or gain flying“: das Verlieren gilt ohnehin nach allen Zuweisungen
+  if ((m = line.trim().match(/^(creatures your opponents control lose ([a-z ]+?)) and can't have or gain \2\.?$/i))) return [`${m[1]}.`];
+  if ((m = line.match(/^(.*?)Sacrifice an? ([A-Z][a-z]+) and an? ([A-Z][a-z]+): (.+)$/)) && !/"/.test(m[1])) return [`${m[1]}Sacrifice a ${m[2]}, Sacrifice a ${m[3]}: ${m[4]}`];
+  if ((m = s.match(/^each other ([a-z]+) you control enters with an additional ([+-]1\/[+-]1) counter on it for each (.+) you already control$/)) && h.singular(m[3]) === m[1]) return [`Each other ${m[1]} you control enters with a number of additional ${m[2]} counters on it equal to the number of ${m[1]}s you control.`];
   // „Skeletons you control and other Zombies you control get +1/+1 and have deathtouch“: zwei Gruppen, eine Wirkung
   if ((m = line.trim().match(/^((?:other )?[a-z]+(?: creatures)? you control) and ((?:other )?[a-z]+(?: creatures)? you control) ((?:get|have|gain) .+)$/i)) && !/"/.test(line)) {
     const word = text => text.toLowerCase().replace(/^other | creatures|(?: you control)$/g, "").replace(/ you control$/, "").trim();
@@ -125,6 +206,107 @@ export function peakSentence(raw, specs, h) {
     return effects?.length === 1 && effects[0].n === "X" ? [{ ...effects[0], xRef: { kind: "popX", times: 2 } }] : fail();
   }
   if ((m = s.match(/^((?:that player|each player|you|target player) draws?) (\w+) additional cards?$/))) return again(`${m[1]} ${m[2]} cards`);
+
+  if ((m = s.match(/^they lose half their life, rounded (up|down)$/))) return again(`That player loses half their life, rounded ${m[1]}`);
+  if ((m = text.match(/^((?:target|each|that) (?:player|opponent) loses) life equal to (.+)$/i))) return again(`${m[1]} X life, where X is ${m[2]}`);
+  if (/^you gain life equal to the damage dealt this way$/.test(s)) return [{ type: "life", who: { k: "you" }, n: "X", xRef: { kind: "peak", what: "dealt" } }];
+  if (/^you add (?:\{[wubrgc]\})+$/.test(s)) return again(text.slice(4));
+  if (/^put x ([a-z]+) counters on ~$/.test(s)) return [{ type: "counters", n: "X", kind: s.match(/^put x ([a-z]+)/)[1], self: true }];
+  if ((m = text.match(/^until end of turn, ((?:target|each|creatures|~|other) .*\b(?:gets?|gains?|have|has)\b.+)$/i)) && !/end of turn|"/i.test(m[1])) return again(`${m[1]} until end of turn`);
+  if ((m = text.match(/^((?:up to one )?target .+?) gains ([a-z ,]+?) and gets \+1\/\+0 until end of turn for each (.+)$/i)) || (m = text.match(/^((?:up to one )?target .+?) gains ([a-z ,]+?) and gets \+1\/\+0 for each (.+) until end of turn$/i))) return again(`${m[1]} gains ${m[2]} and gets +X/+0 until end of turn, where X is the number of ${plural(m[3])}`);
+  if ((m = text.match(/^(target .+? gets [+-]\d\/[+-]\d) for each (.+) until end of turn$/i))) return again(`${m[1]} until end of turn for each ${m[2]}`);
+  if ((m = s.match(/^double the power of (target .+?) until end of turn$/))) return again(`${m[1]} gets +X/+0 until end of turn, where X is its power`);
+  if (/^until your next turn, you may cast (sorcery|creature|artifact|enchantment) spells as though they had flash$/.test(s)) return [{ type: "flashUntil", words: [s.split(" ")[7]] }];
+  if (/^you can't lose the game this turn and your opponents can't win the game this turn$/.test(s)) return [{ type: "cantLoseTurn", who: { k: "you" } }];
+
+  // ---------- Karten und Permanents aussuchen ----------
+  if ((m = s.match(new RegExp(`^put (an?|one|two|three) (${COUNTER}) counters? on an? (creature|artifact|permanent|planeswalker) you control$`)))) return [{ type: "popCounter", n: numOf(m[1]), kind: m[2], what: m[3] }];
+  if ((m = s.match(/^return another (creature|artifact|permanent|enchantment) you control to its owner's hand$/))) return [{ type: "bounceOwn", what: m[1], another: true }];
+  if ((m = s.match(/^exile (an?|two|three) ((?:[a-z]+ )?cards?) from your graveyard$/))) {
+    const filter = m[2].startsWith("card") ? {} : pileFilter(m[2].replace(/ cards?$/, " cards"), h)?.filter;
+    return filter ? [{ type: "exilePile", n: numOf(m[1]), filter }] : null;
+  }
+  if ((m = s.match(/^reveal cards from the top of your library until you reveal (?:an? )(basic land|nonland|land|creature|artifact|instant or sorcery) card$/)) && m[1] === "basic land") return [{ type: "digUntil", what: m[1] }];
+  if (/^put that card into your hand and (?:the rest|all other cards revealed this way) into your graveyard$/.test(s)) return [{ type: "digRest", waste: true }];
+  if ((m = text.match(/^otherwise, put that card into your hand$/i))) return again("Otherwise, put it into your hand");
+  if ((m = s.match(/^return each creature (your opponents control|you don't control|you control) (with (?:power|toughness) (?:\d+|x) or (?:less|greater)) to its owner's hand$/))) return again(`Return each creature ${m[2]} ${m[1]} to its owner's hand`);
+  if ((m = s.match(/^return all creatures to their owners' hands except for (.+)$/))) {
+    const words = m[1].split(/,? and |, /).map(h.singular);
+    return words.every(word => h.isSubtype(word)) ? [{ type: "massAct", act: "return", specs: [{ kind: "creature", nonSubtypes: words }] }] : null;
+  }
+  if ((m = s.match(/^return each nonland permanent that's not historic to its owner's hand$/))) return [{ type: "massAct", act: "return", specs: [{ kind: "permanent", nonTypes: ["land"], peak: { historic: false } }] }];
+  if ((m = text.match(/^(.*\b(?:target|each|all) (?:[a-z]+ )?permanents?(?: with mana value (?:\d+|x) or less)?) that(?:'s| are) one or more colors(.*)$/i))) {
+    const effects = again(`${m[1]}${m[2]}`);
+    if (!effects) return null;
+    const marks = [...specs.slice(mark), ...effects.flatMap(effect => [effect.spec, ...(effect.specs ?? [])].filter(Boolean))];
+    if (marks.length === 0) return fail();
+    for (let i = mark; i < specs.length; i += 1) specs[i] = { ...specs[i], peak: { colored: true } };
+    return effects.map(effect => ({ ...effect, ...(effect.spec ? { spec: { ...effect.spec, peak: { colored: true } } } : {}), ...(effect.specs ? { specs: effect.specs.map(spec => ({ ...spec, peak: { colored: true } })) } : {}) }));
+  }
+  if (/^return (?:choose )?two target creatures controlled by different players to their owners' hands$/.test(s)) {
+    const effects = again("Return two target creatures to their owners' hands");
+    if (effects) for (let i = mark; i < specs.length; i += 1) specs[i] = { ...specs[i], distinctControllers: true, limitGroup: mark };
+    return effects;
+  }
+  if ((m = s.match(/^for each (nontoken )?(creature|permanent|artifact|enchantment) destroyed this way, you create a (tapped )?(treasure|food|clue|blood) token$/))) return [{ type: "namedToken", n: 1, name: m[4][0].toUpperCase() + m[4].slice(1), ...(m[3] ? { tapped: true } : {}), perQ: { kind: "peak", what: "destroyed", ...(m[1] ? { nontoken: true } : {}) } }];
+  if ((m = s.match(/^(creatures|permanents|artifacts|nonland permanents) you control phase out$/))) return again(`All ${m[1]} you control phase out`);
+  if ((m = s.match(/^auras, equipment, and modified creatures you control gain ([a-z ]+) until end of turn$/))) {
+    const parts = ["Auras", "Equipment", "Modified creatures"].map(word => h.sentence(`${word} you control gain ${m[1]} until end of turn`, specs));
+    return parts.every(Boolean) ? parts.flat() : fail();
+  }
+  if ((m = s.match(/^remove (a|one|up to (?:one|two|three|four|five)|all) counters? from (target .+)$/))) {
+    const t = h.addTarget(specs, m[2]);
+    return t === null ? fail() : [{ type: "stripCounters", t, max: m[1] === "all" ? 99 : numOf(m[1].replace("up to ", "")), ...(m[1].startsWith("up to") ? { upTo: true } : {}) }];
+  }
+
+  // ---------- Exil: Karten nehmen und daraus spielen ----------
+  const play = playSentence(s);
+  if (play) return play;
+  if ((m = s.match(/^exile the top (?:(\w+) cards|card) of (that player's|target opponent's|target player's|defending player's|each opponent's|each player's|their) library( face down)?$/)) || (m = s.match(/^exile the top (?:(x) cards|card) of (target opponent's) library( face down)?$/))) {
+    const who = m[2] === "defending player's" ? { k: "defending" } : whoOf(m[2] === "their" ? "that player" : m[2].replace(/'s$/, ""), specs, h);
+    const n = m[1] ? numOf(m[1]) : 1;
+    return who && n ? [{ type: "peakExileTop", who, n, ...(m[3] ? { veil: true } : {}) }] : fail();
+  }
+  if ((m = s.match(/^(target opponent|target player|that player|each opponent|each player) exiles the top (?:(\w+) cards|card) of their library( face down)?$/))) {
+    const who = whoOf(m[1], specs, h);
+    const n = m[2] ? numOf(m[2]) : 1;
+    return who && n ? [{ type: "peakExileTop", who, n, ...(m[3] ? { veil: true } : {}) }] : fail();
+  }
+  if ((m = s.match(/^look at the top (?:(\w+) cards|card) of (target opponent's|that player's) library(?:,|, then| and) exile (?:one of them|it|that card)( face down)?(?:, then put the rest on the bottom of that library in a random order)?$/))) {
+    const who = whoOf(m[2].replace(/'s$/, ""), specs, h);
+    return who ? [{ type: "peakSteal", who, n: m[1] ? numOf(m[1]) : 1 }] : fail();
+  }
+  if ((m = s.match(/^search (target opponent's|that player's|your) library for an? (?:(.+) )?card(?: and|,) exile it( face down)?(, then shuffle)?$/))) {
+    const filter = m[2] ? pileFilter(`${m[2]} cards`, h)?.filter : {};
+    const who = m[1] === "your" ? { k: "you" } : whoOf(m[1].replace(/'s$/, ""), specs, h);
+    return filter && who ? [{ type: "peakSteal", who, n: 999, filter }] : fail();
+  }
+  if (/^then that player shuffles$|^that player shuffles$/.test(s)) return [{ type: "shuffleTheirs" }];
+
+  // ---------- Oberste Karten ----------
+  if ((m = s.match(/^(?:reveal|look at) the top (x|that many|\w+) cards of your library$/)) || (m = s.match(/^(?:reveal|look at) (that many) cards from the top of your library$/))) {
+    if (m[1] === "that many") return [{ type: "lookTop", n: "X", xRef: { kind: "eventAmount" } }];
+    return numOf(m[1]) ? [{ type: "lookTop", n: numOf(m[1]) }] : null;
+  }
+  if ((m = s.match(/^(you may )?put (all|any number of|an?|one|up to (?:one|two|three)) (.+?) from among (?:them|those cards) (onto the battlefield|into your hand)( tapped)?(?: and (?:put )?the rest (on the bottom of your library in (?:a random|any) order|into your graveyard))?$/))) {
+    const found = pileFilter(/^cards?$/.test(m[3]) ? "permanent cards" : m[3].replace(/ card$/, " cards"), h);
+    if (!found || found.distinct || found.chosenType) return null;
+    const count = m[2] === "all" ? { all: true } : { max: m[2] === "any number of" ? 99 : numOf(m[2].replace("up to ", "")) };
+    return [{ type: "peakTake", ...found, ...count, ...(m[1] || /^any|^up/.test(m[2]) ? { optional: true } : {}), to: m[4] === "into your hand" ? "hand" : "battlefield", ...(m[5] ? { tapped: true } : {}) }, ...(m[6] ? [{ type: "lookRest", to: /graveyard/.test(m[6]) ? "graveyard" : "bottom" }] : [])];
+  }
+  if ((m = s.match(/^put (one|two) of (?:those cards|them) into your hand and the rest (on the bottom of your library in (?:a random|any) order|into your graveyard)$/))) return [{ type: "peakTake", filter: {}, max: numOf(m[1]), to: "hand" }, { type: "lookRest", to: /graveyard/.test(m[2]) ? "graveyard" : "bottom" }];
+
+  // ---------- Friedhof verlegen ----------
+  if ((m = s.match(/^(shuffle|put) (any number of|up to \w+) target (.*?cards?) from your graveyard (into your library|on the bottom of your library(?: in any order)?)$/)) && (m[1] === "shuffle") === (m[4] === "into your library")) {
+    const filter = /^cards?$/.test(m[3]) ? {} : pileFilter(m[3], h)?.filter;
+    return filter ? [{ type: "graveMove", filter, max: m[2] === "any number of" ? 99 : numOf(m[2].slice(6)), to: m[1] === "shuffle" ? "shuffle" : "bottom", mine: true }] : null;
+  }
+  if ((m = s.match(/^exile (up to (\w+)|any number of) target (.*?cards?) from (graveyards|an opponent's graveyard|a single graveyard|a graveyard)$/))) {
+    const filter = /^cards?$/.test(m[3]) ? {} : pileFilter(m[3], h)?.filter;
+    return filter ? [{ type: "graveMove", filter, max: m[2] ? numOf(m[2]) : 99, to: "exile", ...(/opponent/.test(m[4]) ? { opp: true } : {}), ...(/single/.test(m[4]) ? { single: true } : {}) }] : null;
+  }
+  if ((m = s.match(/^each (player|opponent) chooses an? (creature(?: or planeswalker)?|nonland permanent|artifact|land) they control, then sacrifices the rest$/)) && m[2] !== "nonland permanent") return [{ type: "keepN", who: { k: m[1] === "player" ? "each" : "eachOpp" }, n: 1, what: m[2].replace(" or ", "|") }];
+  if ((m = s.match(/^take (two|three) extra turns after this one$/))) return Array.from({ length: numOf(m[1]) }, () => ({ type: "extraTurn" }));
 
   // ---------- Gruppen ----------
   if ((m = s.match(/^regenerate (?:each|all) (.+)$/))) {
@@ -238,6 +420,15 @@ export function describePeak(effect) {
     case "pileBack": return `Hole ${effect.all ? "alle passenden" : "passende"} Karten aus deinem Friedhof ${effect.to === "hand" ? "auf die Hand" : "aufs Schlachtfeld"} zurück.`;
     case "selfShuffle": return "Mische diese Karte in die Bibliothek.";
     case "selfDeep": return `Lege diese Karte an die ${effect.n}. Stelle der Bibliothek.`;
+    case "peakPlay": return `Diese Karten darfst du ${effect.until === "forever" ? "spielen, solange sie im Exil liegen" : effect.until === "next" ? "bis zum Ende deines nächsten Zuges spielen" : effect.until === "endstep" ? "bis zu deinem nächsten Endsegment spielen" : "in diesem Zug spielen"}${effect.any ? " (Mana beliebiger Farbe)" : ""}.`;
+    case "peakExileTop": return `Schicke die oberste(n) ${effect.n} Karte(n) der Bibliothek ins Exil.`;
+    case "peakSteal": return "Suche eine Karte aus und schicke sie ins Exil.";
+    case "peakTake": return `Nimm passende Karten davon ${effect.to === "hand" ? "auf die Hand" : "aufs Schlachtfeld"}.`;
+    case "graveMove": return effect.to === "exile" ? "Schicke Karten aus Friedhöfen ins Exil." : "Lege Karten aus deinem Friedhof in die Bibliothek.";
+    case "flashUntil": return "Bis zu deinem nächsten Zug darfst du solche Zauber wie mit Aufblitzen wirken.";
+    case "cantLoseTurn": return "Du kannst in diesem Zug nicht verlieren.";
+    case "exilePile": return `Schicke ${effect.n} passende Karte(n) aus deinem Friedhof ins Exil.`;
+    case "stripCounters": return "Entferne Marken vom Ziel.";
     default: return null;
   }
 }

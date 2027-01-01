@@ -296,7 +296,7 @@ export default function Battlefield({
     if (action.type === "cast") cost = (action.altLife ? "" : action.alt !== undefined ? card.altCosts?.find(item => item.index === action.alt)?.cost ?? "" : action.kicked ? `${card.manaCost ?? ""}${(card.kicker?.cost ?? "").repeat(typeof action.kicked === "number" ? action.kicked : 1)}` : action.evoke ? card.evoke?.cost ?? "" : action.overload ? card.overload?.cost ?? "" : action.mutate ? card.mutate?.cost ?? "" : card.manaCost ?? "").replace(/\{X\}/gi, () => `{${action.x ?? 0}}`);
     else if (action.type === "cycle") cost = card.cycle?.cost ?? "";
     else if (action.type === "foretell") cost = "{2}";
-    else cost = (card.abilities?.find(ability => ability.index === action.index)?.costLabel ?? "").replace(/\{T\}/g, "").replace(/\{X\}/gi, () => `{${action.x ?? 0}}`);
+    else cost = (card.abilities?.find(ability => ability.index === action.index)?.costLabel ?? "").replace(/\{T\}|−\{X\}/g, "").replace(/\{X\}/gi, () => `{${action.x ?? 0}}`);
     const sources = me.battlefield.filter(item => item.mana && !item.tapped && !item.sick && item.id !== (action.type === "activate" ? action.id : ""));
     if (!/\{[^}]+\}/.test(cost) || sources.length === 0) return act(action);
     setPayPick({ action, name: card.name ?? "Karte", cost });

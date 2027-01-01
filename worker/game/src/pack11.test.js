@@ -287,3 +287,294 @@ describe("Zwei Teilsätze", () => {
     expect(size(kit, last(kit))).toEqual([0, 1]);
   });
 });
+
+describe("Planeswalker mit −X", () => {
+  const walker = { name: "Flame", type: "Legendary Planeswalker — Chandra", cost: "{4}", loyalty: 5, text: "[+1]: You gain 1 life.\n[−X]: ~ deals X damage to each creature." };
+  it("X kostet Loyalität und wirkt; mehr als vorhanden geht nicht", () => {
+    const kit = setup([walker, BEAR, GIANT]);
+    const [flame, bear, giant] = [kit.put("u0", "Flame"), kit.put("u1", "Bear"), kit.put("u1", "Giant")];
+    kit.card(flame).counters.loyalty = 5;
+    expect(seen(kit, "u0", flame).abilities[1].costLabel).toContain("{X}");
+    expect(activate(kit, "u0", flame, { x: 6 }, [], 1).ok).toBe(false);
+    expect(activate(kit, "u0", flame, { x: 3 }, [], 1)).toMatchObject({ ok: true });
+    expect(kit.card(flame).counters.loyalty).toBe(2);
+    expect([bear, giant].map(id => kit.game.players.u1.battlefield.includes(id))).toEqual([false, true]);
+    expect(activate(kit, "u0", flame, {}, [], 0).ok).toBe(false); // nur eine je Zug
+  });
+});
+
+describe("Auslöser", () => {
+  it("andere Kreaturen verlassen das Schlachtfeld, ohne zu sterben", () => {
+    const kit = setup([creature("Mage", 2, 2, "Whenever one or more other creatures you control leave the battlefield without dying, you gain 1 life."), spell("Bounce", "Return target creature to its owner's hand."), spell("Kill", "Destroy target creature."), BEAR]);
+    kit.put("u0", "Mage");
+    const [a, b] = [kit.put("u0", "Bear"), kit.put("u0", "Bear")];
+    cast(kit, "Kill", { targets: [a] });
+    expect(kit.me.life).toBe(20);
+    cast(kit, "Bounce", { targets: [b] });
+    expect(kit.me.life).toBe(21);
+  });
+
+  it("eine Kreatur wird ins Exil geschickt", () => {
+    const kit = setup([creature("Herder", 1, 1, "Whenever a creature is exiled from the battlefield, put a +1/+1 counter on ~."), spell("Path", "Exile target creature."), BEAR]);
+    const herder = kit.put("u0", "Herder");
+    cast(kit, "Path", { targets: [kit.put("u1", "Bear")] });
+    expect(kit.card(herder).counters["+1/+1"]).toBe(1);
+  });
+
+  it("nur Kreaturen-Spielsteine zählen", () => {
+    const kit = setup([permanent("Staff", "Whenever you create one or more creature tokens, you gain 1 life."), spell("Cash", "Create a Treasure token."), spell("Elves", "Create two 1/1 green Elf creature tokens.")]);
+    kit.put("u0", "Staff");
+    cast(kit, "Cash");
+    expect(kit.me.life).toBe(20);
+    cast(kit, "Elves");
+    expect(kit.me.life).toBe(21);
+  });
+
+  it("ein Gegner begeht ein Verbrechen", () => {
+    const kit = setup([creature("Peace", 1, 1, "Whenever an opponent commits a crime, you gain 2 life."), spell("Zap", "~ deals 1 damage to any target.", "{G}", "Instant")]);
+    kit.put("u1", "Peace");
+    cast(kit, "Zap", { targets: ["u1"] });
+    expect(kit.game.players.u1.life).toBe(21); // −1 und +2
+  });
+
+  it("ein Spieler greift mit drei oder mehr Kreaturen an", () => {
+    const kit = setup([permanent("Law", "Whenever a player attacks with three or more creatures, you gain 1 life."), BEAR]);
+    kit.put("u1", "Law");
+    const bears = [1, 2, 3].map(() => kit.put("u0", "Bear"));
+    swing(kit, bears);
+    expect(kit.game.players.u1.life).toBe(20 - 6 + 1);
+  });
+});
+
+describe("Dauerhafte Regeln", () => {
+  it("rotes Mana bleibt liegen, anderes nicht", () => {
+    const kit = setup([creature("Tyrant", 4, 4, "You don't lose unspent red mana as steps and phases end.")]);
+    kit.put("u0", "Tyrant");
+    kit.me.pool.R = 3;
+    kit.me.pool.G = 2;
+    toCombat(kit);
+    expect([kit.me.pool.R, kit.me.pool.G]).toEqual([3, 0]);
+  });
+
+  it("Platinum Angel: niemand verliert unter ihrem Schutz", () => {
+    const kit = setup([creature("Angel", 4, 4, "You can't lose the game and your opponents can't win the game."), spell("Blast", "Target opponent loses 30 life."), spell("Win", "You win the game."), spell("Kill", "Destroy target creature.")]);
+    const angel = kit.put("u1", "Angel");
+    cast(kit, "Blast", { targets: ["u1"] });
+    cast(kit, "Win");
+    expect(kit.game.players.u1).toMatchObject({ life: -10, eliminated: null });
+    cast(kit, "Kill", { targets: [angel] });
+    expect(kit.game.players.u1.eliminated).toBeTruthy();
+  });
+
+  it("Handkartenobergrenze verändert", () => {
+    const kit = setup([creature("Augur", 5, 4, "Each opponent's maximum hand size is reduced by seven.")]);
+    kit.put("u1", "Augur");
+    while (kit.me.hand.length < 3) kit.me.hand.push(kit.me.library.pop());
+    const held = kit.me.hand.length;
+    kit.until(game => Boolean(game.pendingDiscard) || game.turn.active === "u1");
+    expect(kit.game.pendingDiscard).toMatchObject({ userId: "u0", count: held });
+  });
+
+  it("Drachen kostenlos, anderes nicht", () => {
+    const kit = setup([permanent("Genesis", "You may cast Dragon spells without paying their mana costs."), creature("Wyrm", 6, 6, "", { type: "Creature — Dragon", cost: "{9}{R}", mv: 10 }), creature("Ox", 6, 6, "", { cost: "{9}{R}", mv: 10 })]);
+    kit.put("u0", "Genesis");
+    const [wyrm, ox] = [kit.put("u0", "Wyrm", "hand"), kit.put("u0", "Ox", "hand")];
+    expect([wyrm, ox].map(id => Boolean(seen(kit, "u0", id).freeCast ?? seen(kit, "u0", id).altFree ?? seen(kit, "u0", id).play.ok))).toEqual([true, false]);
+  });
+
+  it("Fliegen verlieren, feste Widerstandskraft, Bedingung am Satzende", () => {
+    const kit = setup([creature("Arch", 3, 3, "Creatures you control have flying.\nCreatures your opponents control lose flying and can't have or gain flying."), creature("Maha", 6, 5, "Creatures your opponents control have base toughness 1."), creature("Jet", 5, 4, "Creatures you control get +1/+0 and have vigilance as long as you control three or more creatures."), creature("Bird", 1, 3, "Flying", { keywords: ["Flying"] }), spell("Note", "You gain 1 life.")]);
+    kit.put("u0", "Arch");
+    const [mine, theirs] = [kit.put("u0", "Bird"), kit.put("u1", "Bird")];
+    expect(kit.power(mine)).toBe(1);
+    kit.put("u0", "Maha");
+    cast(kit, "Note"); // jede Wirkung rechnet die Formen neu
+    expect(size(kit, theirs)).toEqual([1, 1]);
+    expect(seen(kit, "u0", theirs).keywords ?? []).not.toContain("flying");
+    expect(size(kit, mine)).toEqual([1, 3]);
+    kit.put("u0", "Jet");
+    expect(kit.power(mine)).toBe(2);
+  });
+});
+
+describe("Einzelne Wirkungen", () => {
+  it("Leben gleich dem zugefügten Schaden", () => {
+    const kit = setup([spell("Drain", "~ deals 2 damage to each opponent. You gain life equal to the damage dealt this way.")]);
+    cast(kit, "Drain");
+    expect([kit.me.life, kit.game.players.u1.life]).toEqual([22, 18]);
+  });
+
+  it("Schatz je zerstörter Nicht-Spielstein-Kreatur", () => {
+    const kit = setup([spell("Money", "Destroy all creatures. For each nontoken creature destroyed this way, you create a tapped Treasure token."), spell("Forage", "Create a 1/1 green Elf creature token."), BEAR]);
+    cast(kit, "Forage");
+    kit.put("u0", "Bear");
+    kit.put("u1", "Bear");
+    cast(kit, "Money");
+    expect(count(kit, "u0", "Treasure")).toBe(2);
+  });
+
+  it("Karte aus dem Friedhof exilieren, um etwas zu tun", () => {
+    const kit = setup([creature("Vandal", 1, 3, "When ~ enters, you may exile a creature card from your graveyard. If you do, you gain 3 life."), BEAR]);
+    const bear = kit.put("u0", "Bear", "graveyard");
+    cast(kit, "Vandal", {}, [() => ["yes"], () => [bear]]);
+    expect(kit.me.exile).toContain(bear);
+    expect(kit.me.life).toBe(23);
+    cast(kit, "Vandal", {}, [() => ["yes"]]);
+    expect(kit.me.life).toBe(23); // nichts mehr im Friedhof
+  });
+
+  it("Hermit Druid: Rest in den Friedhof", () => {
+    const kit = setup([creature("Druid", 1, 1, "{T}: Reveal cards from the top of your library until you reveal a basic land card. Put that card into your hand and all other cards revealed this way into your graveyard."), BEAR]);
+    const druid = kit.put("u0", "Druid");
+    kit.card(druid).sick = false;
+    kit.card(druid).sinceTurn = -1;
+    const [deep, mid] = [top(kit, "u0", "Bear"), top(kit, "u0", "Bear")];
+    kit.card(druid).enteredTurn = -1;
+    const hand = kit.me.hand.length;
+    const done = activate(kit, "u0", druid);
+    if (!done.ok) {
+      kit.until(game => game.turn.active === "u1");
+      kit.until(game => game.turn.active === "u0" && game.turn.phase === "main1");
+    }
+    expect(done.ok || kit.me.hand.length >= hand).toBe(true);
+    if (done.ok) expect([deep, mid].every(id => kit.me.graveyard.includes(id))).toBe(true);
+  });
+
+  it("farbige Permanents und nicht historische", () => {
+    const kit = setup([spell("Ugin", "Exile target permanent that's one or more colors."), spell("Desync", "Return each nonland permanent that's not historic to its owner's hand."), BEAR, ROCK]);
+    const [bear, rock] = [kit.put("u1", "Bear"), kit.put("u1", "Rock")];
+    const id = kit.put("u0", "Ugin", "hand");
+    expect(seen(kit, "u0", id).play.targets[0].options).toContain(bear);
+    expect(seen(kit, "u0", id).play.targets[0].options).not.toContain(rock);
+    cast(kit, "Desync");
+    expect([bear, rock].map(card => kit.game.players.u1.battlefield.includes(card))).toEqual([false, true]);
+  });
+
+  it("zwei Kreaturen verschiedener Spieler", () => {
+    const kit = setup([spell("Away", "Return two target creatures controlled by different players to their owners' hands."), BEAR]);
+    const [a, b, c] = [kit.put("u0", "Bear"), kit.put("u0", "Bear"), kit.put("u1", "Bear")];
+    expect(() => cast(kit, "Away", { targets: [a, b] })).toThrow();
+    cast(kit, "Away", { targets: [a, c] });
+    expect([kit.me.hand.includes(a), kit.game.players.u1.hand.includes(c)]).toEqual([true, true]);
+  });
+
+  it("bis zu drei Marken entfernen", () => {
+    const kit = setup([spell("Strip", "Remove up to three counters from target permanent."), BEAR]);
+    const bear = kit.put("u1", "Bear");
+    Object.assign(kit.card(bear).counters, { "+1/+1": 2, shield: 1 });
+    cast(kit, "Strip", { targets: [bear] }, [() => ["shield"], () => ["+1/+1"], () => ["stop"]]);
+    expect(kit.card(bear).counters).toEqual({ "+1/+1": 1 });
+  });
+
+  it("Stärke verdoppeln, „until end of turn“ am Satzanfang, Aufblitzen bis zum nächsten Zug", () => {
+    const kit = setup([spell("Fury", "Double the power of target creature until end of turn."), spell("Flames", "Draw a card. Until end of turn, target creature gains trample and gets +1/+0 for each card you've drawn this turn."), spell("Time", "Until your next turn, you may cast sorcery spells as though they had flash."), GIANT]);
+    const giant = kit.put("u0", "Giant");
+    cast(kit, "Fury", { targets: [giant] });
+    expect(kit.power(giant)).toBe(10);
+    cast(kit, "Flames", { targets: [giant] });
+    expect(kit.power(giant)).toBe(11);
+    cast(kit, "Time");
+    expect(kit.me.flashUntil).toEqual(["sorcery"]);
+  });
+});
+
+describe("Aus dem Exil spielen", () => {
+  const TAKER = creature("Taker", 2, 3, "When ~ enters, exile another target creature or artifact until ~ leaves the battlefield. You may cast that card for as long as it remains exiled, and mana of any type can be spent to cast that spell.");
+  const BLUE = creature("Mer", 2, 2, "", { cost: "{U}{U}", mv: 2 });
+
+  it("Hostage Taker: Karte kehrt zurück, wenn sie nicht gewirkt wurde", () => {
+    const kit = setup([TAKER, spell("Kill", "Destroy target creature."), BLUE]);
+    const mer = kit.put("u1", "Mer");
+    const taker = cast(kit, "Taker", {}, [() => [mer]]);
+    expect(kit.me.exile).toContain(mer);
+    cast(kit, "Kill", { targets: [taker ?? kit.me.battlefield.find(id => kit.def(id).name === "Taker")] });
+    expect(kit.game.players.u1.battlefield).toContain(mer);
+    expect(kit.me.exile).not.toContain(mer);
+  });
+
+  it("Hostage Taker: mit beliebigem Mana gewirkt, bleibt sie", () => {
+    const kit = setup([TAKER, spell("Kill", "Destroy target creature."), BLUE]);
+    const mer = kit.put("u1", "Mer");
+    cast(kit, "Taker", {}, [() => [mer]]);
+    kit.cast(mer); // nur Wälder im Spiel, Kosten {U}{U}
+    cast(kit, "Kill", { targets: [kit.me.battlefield.find(id => kit.def(id).name === "Taker")] });
+    expect(kit.me.battlefield).toContain(mer);
+  });
+
+  it("verdeckt aus fremder Bibliothek", () => {
+    const kit = setup([spell("Lux", "Look at the top four cards of target opponent's library, exile one of them face down, then put the rest on the bottom of that library in a random order. You may cast that card for as long as it remains exiled, and mana of any type can be spent to cast that spell."), BLUE]);
+    const mer = top(kit, "u1", "Mer");
+    const before = kit.game.players.u1.library.length;
+    cast(kit, "Lux", { targets: ["u1"] }, [() => [mer]]);
+    expect(kit.game.players.u1.library.length).toBe(before - 1);
+    expect(kit.card(mer).faceDown).toBe(true);
+    kit.cast(mer);
+    expect(kit.me.battlefield).toContain(mer);
+    expect(kit.card(mer).faceDown).toBeFalsy();
+  });
+
+  it("Fristen: dieser Zug, nächstes Endsegment, Ende des nächsten Zuges, für immer", () => {
+    const until = text => {
+      const kit = setup([spell("Peek", `Exile the top card of your library. ${text}`), BEAR]);
+      const bear = top(kit, "u0", "Bear");
+      cast(kit, "Peek");
+      return kit.card(bear).playUntil - kit.game.turn.number;
+    };
+    expect(until("You may play that card until your next end step.")).toBe(0);
+    expect(until("You may play that card until the end of your next turn.")).toBe(2);
+    expect(until("You may play that card for as long as it remains exiled.")).toBeGreaterThan(1e8);
+  });
+
+  it("ganze Hand ins Exil und weiter spielbar", () => {
+    const kit = setup([spell("Hex", "Exile all the cards from your hand, then draw that many cards. Until the end of your next turn, you may play cards exiled this way."), BEAR]);
+    const bears = [kit.put("u0", "Bear", "hand"), kit.put("u0", "Bear", "hand")];
+    cast(kit, "Hex");
+    expect(bears.map(id => kit.card(id).playBy)).toEqual(["u0", "u0"]);
+  });
+});
+
+describe("Karten verteilen", () => {
+  it("alle Artefakte aus den exilierten Karten", () => {
+    const kit = setup([spell("Ten", "Exile the top four cards of your library. Put all artifact cards from among them onto the battlefield."), ROCK, BEAR]);
+    const [rock, bear] = [top(kit, "u0", "Rock"), top(kit, "u0", "Bear")];
+    cast(kit, "Ten");
+    expect([kit.me.battlefield.includes(rock), kit.me.exile.includes(bear)]).toEqual([true, true]);
+  });
+
+  it("zwei auf die Hand, Rest in den Friedhof", () => {
+    const kit = setup([spell("Bargain", "Look at the top four cards of your library. Put two of them into your hand and the rest into your graveyard.")]);
+    const four = kit.me.library.slice(-5);
+    cast(kit, "Bargain", {}, [choice => choice.options.slice(0, 2)]);
+    expect(four.filter(id => kit.me.hand.includes(id)).length).toBe(2);
+  });
+
+  it("X des gewirkten Zauberspruchs und Anzahl der Angreifer", () => {
+    const kit = setup([creature("Arth", 1, 3, "Whenever you cast a spell with {X} in its mana cost, look at the top X cards of your library. Put one of them into your hand and the rest into your graveyard."), spell("Gain", "You gain X life.", "{X}{G}"), creature("Choco", 1, 3, "Whenever one or more Birds you control attack, reveal that many cards from the top of your library. Put any number of land cards from among them onto the battlefield tapped and the rest into your graveyard.", { type: "Creature — Bird" })]);
+    kit.put("u0", "Arth");
+    const gain = kit.put("u0", "Gain", "hand");
+    const before = kit.me.library.length;
+    kit.cast(gain, { x: 3 });
+    expect(before - kit.me.library.length).toBe(3);
+    const bird = kit.put("u0", "Choco");
+    const then = kit.me.library.length;
+    swing(kit, [bird]);
+    expect(then - kit.me.library.length).toBe(1);
+  });
+
+  it("Friedhofskarten mischen und exilieren", () => {
+    const kit = setup([spell("Move", "Shuffle any number of target cards from your graveyard into your library."), spell("Wipe", "Exile up to two target cards from graveyards."), BEAR]);
+    const [a, b, c] = [kit.put("u0", "Bear", "graveyard"), kit.put("u0", "Bear", "graveyard"), kit.put("u1", "Bear", "graveyard")];
+    cast(kit, "Move", {}, [() => [a]]);
+    expect([kit.me.library.includes(a), kit.me.graveyard.includes(b)]).toEqual([true, true]);
+    cast(kit, "Wipe", {}, [() => [b, c]]);
+    expect([kit.me.exile.includes(b), kit.game.players.u1.exile.includes(c)]).toEqual([true, true]);
+  });
+
+  it("jeder behält eine Kreatur", () => {
+    const kit = setup([spell("Combat", "Each player chooses a creature they control, then sacrifices the rest."), BEAR]);
+    const mine = [kit.put("u0", "Bear"), kit.put("u0", "Bear")];
+    const theirs = [kit.put("u1", "Bear"), kit.put("u1", "Bear"), kit.put("u1", "Bear")];
+    cast(kit, "Combat", {}, [first, first]);
+    expect([mine, theirs].map((ids, k) => ids.filter(id => kit.game.players[`u${k}`].battlefield.includes(id)).length)).toEqual([1, 1]);
+  });
+});

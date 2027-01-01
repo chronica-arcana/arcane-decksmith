@@ -31,7 +31,7 @@ import { mechAmount, mechHolds, forageWith, mechanicStep, partnerOf, pickEvidenc
 import { buildDef } from "./cardFacts.js";
 import { describeEffect, parseCardText } from "./cardText.js";
 import { fanOnly } from "./fanEffects.js";
-import { gainBarred } from "./peakEffects.js";
+import { cantLose, gainBarred, handMax, keptMana, peakFits } from "./peakEffects.js";
 import { swapWho } from "./laterText.js";
 import { emptyPool, describeCost, colorsSpent, couldSpend, planPayment, poolTotal, sideWeight } from "./manaPayment.js";
 
@@ -687,7 +687,7 @@ function drawCards(game, userId, count) {
     }
     if (player.library.length === 0) {
       if (game.phase === "playing" && player.battlefield.some(id => defOf(game, game.cards[id]).rules?.emptyDrawWin)) {
-        for (const id of alive(game)) if (id !== userId) eliminate(game, id, `${player.name} gewinnt mit leerer Bibliothek.`, Date.now());
+        for (const id of alive(game)) if (id !== userId && !cantLose(game, id, MECH)) eliminate(game, id, `${player.name} gewinnt mit leerer Bibliothek.`, Date.now());
         break;
       }
       player.drewEmpty = true; // Ziehen aus leerer Bibliothek: Niederlage bei der nächsten Prüfung
@@ -861,6 +861,7 @@ function resetCardState(card) {
   for (const key of ["face", "doors", "protector", "fallen", "prepared", "mustBlock"]) delete card[key];
   delete card.warped;
   delete card.playFrom;
+  delete card.playAny;
   delete card.plotted;
   delete card.playCost;
   delete card.suspended;
@@ -1504,9 +1505,14 @@ function returnFromExile(game, id, reason) {
   const back = game.cards[id];
   if (!back) return;
   const owner = game.players[back.origOwner ?? back.owner];
-  const index = owner.exile.indexOf(id);
+  // „You may cast that card for as long as it remains exiled“ (Hostage Taker): Sie liegt so lange im Exil des Leihenden
+  const zone = back.lent && game.players[back.owner] ? game.players[back.owner].exile : owner.exile;
+  const index = zone.indexOf(id);
   if (index === -1 || owner.eliminated) return;
-  owner.exile.splice(index, 1);
+  zone.splice(index, 1);
+  delete back.lent;
+  delete back.playBy;
+  back.playUntil = undefined;
   owner.battlefield.push(id);
   back.owner = owner === game.players[back.owner] ? back.owner : back.origOwner ?? back.owner;
   enterBattlefield(game, back);
@@ -1801,6 +1807,11 @@ function commanderCount(game, ownerId) {
 function checkElimination(game, userId, now) {
   const player = game.players[userId];
   if (player.eliminated) return;
+  if (cantLose(game, userId, MECH)) {
+    delete player.drewEmpty;
+    delete player.mustLose;
+    return;
+  }
   if (player.life <= 0) eliminate(game, userId, "0 Lebenspunkte", now);
   else if (player.poison >= 10) eliminate(game, userId, "10 Giftmarken", now);
   else if (player.mustLose) eliminate(game, userId, `${player.mustLose} nicht bezahlt`, now);
@@ -1827,6 +1838,7 @@ function clearPools(game) {
       else delete player.combatMana;
     }
     if (player.sticky) player.sticky = { ...kept };
+    for (const color of keptMana(game, userId, MECH)) kept[color] = player.pool?.[color] ?? 0;
     player.pool = kept;
     delete player.manaTaps;
     delete player.manaRiders;
@@ -1861,6 +1873,8 @@ function startTurn(game, userId, { skipDraw = false } = {}) {
   game.turn.fog = false;
   delete game.turn.noGain;
   delete game.turn.tokensMade;
+  delete game.turn.cantLose;
+  delete player.flashUntil;
   game.turn.attackedWith = 0;
   game.turn.attackedOpponents = {};
   game.turn.plan = null; // kommende Phasen dieses Zuges (siehe turnPlan)
@@ -2197,7 +2211,10 @@ function castBlock(game, userId, def, zone) {
 }
 
 /** „If you control a commander, you may cast ~ without paying its mana cost.“ */
-const hasFreeCast = (game, userId, def, zone = null) => (zone === "hand" && gameUses(game, "freeHand", rules => rules.freeHand) && game.players[userId].battlefield.some(id => defOf(game, game.cards[id]).rules?.freeHand)) || Boolean(def.rules?.freeWithCommander) && game.players[userId].battlefield.some(id => game.cards[id].cmd);
+const hasFreeCast = (game, userId, def, zone = null) => (zone === "hand" && gameUses(game, "freeHand", rules => rules.freeHand) && game.players[userId].battlefield.some(id => {
+  const free = defOf(game, game.cards[id]).rules?.freeHand;
+  return free && (free === true || free.words.some(word => (word in def.types ? def.types[word] : hasSubtype(def, word))));
+})) || Boolean(def.rules?.freeWithCommander) && game.players[userId].battlefield.some(id => game.cards[id].cmd);
 
 /**
  * Alle Kostenregeln anderer Karten, die für diesen Zauber gelten, je mit ihrer Häufigkeit: „Spells you cast from your graveyard
@@ -2293,8 +2310,15 @@ function costReduction(game, def, userId, zone = "hand", { targets, cardId = nul
 }
 
 /** Zahlung mit Hilfsmitteln: Delve (Friedhofskarten exilieren) und Convoke (Kreaturen tappen) ersetzen bei Bedarf generisches Mana. */
+/** „You may spend mana as though it were mana of any color“ */
+const washMana = cost => String(cost ?? "").replace(/\{(?:[WUBRG]|[WUBRG2]\/[WUBRG])\}/gi, "{1}");
+const anyMana = (game, userId) => gameUses(game, "anyMana", rules => rules.anyMana) && game.seats.some(seat => game.players[seat].battlefield.some(id => {
+  const rule = defOf(game, game.cards[id]).rules?.anyMana;
+  return rule === "all" || (rule === "you" && seat === userId);
+}));
 function planWithAlternatives(game, userId, def, { zone = "hand", cardId = null, targets, kicked, ...args }) {
   args.manaCost = paintSpell(game, def, userId, zone, args.manaCost, { cardId, targets, kicked });
+  if ((zone === "exile" && game.cards[cardId]?.playAny === userId) || anyMana(game, userId)) args.manaCost = washMana(args.manaCost);
   const first = planPayment(args);
   if (first.ok) return { plan: first, delve: [], convoke: [] };
   const player = game.players[userId];
@@ -2791,8 +2815,9 @@ function advanceStep(game, now, random) {
       }
       const active = game.players[game.turn.active];
       const noLimit = active.noHandLimit || gameUses(game, "noHandLimitAll", rules => rules.noHandLimitAll) && game.seats.some(id => game.players[id].battlefield.some(card => defOf(game, game.cards[card]).rules?.noHandLimitAll)) || active.battlefield.some(id => defOf(game, game.cards[id]).rules?.noHandLimit);
-      if (active.hand.length > HAND_SIZE && !noLimit) {
-        game.pendingDiscard = { userId: game.turn.active, count: active.hand.length - HAND_SIZE };
+      const handCap = handMax(game, game.turn.active, HAND_SIZE, MECH);
+      if (active.hand.length > handCap && !noLimit) {
+        game.pendingDiscard = { userId: game.turn.active, count: active.hand.length - handCap };
         game.priority = null;
         addLog(game, `${active.name} muss ${game.pendingDiscard.count} Karte${game.pendingDiscard.count === 1 ? "" : "n"} abwerfen (Handkartenlimit).`);
         return;
@@ -3610,6 +3635,7 @@ function passesSpecFilter(game, id, spec, controller, src) {
   if (spec.another && src?.id === id) return false;
   if (spec.modified && !isModified(game, card)) return false;
   if (spec.pumped && !(def.types.creature && powerOf(game, card) > (def.power ?? 0))) return false;
+  if (spec.peak && !peakFits(game, card, def, spec.peak, MECH)) return false;
   if (spec.colorless && colorsOfDef(def).length > 0) return false;
   if (spec.tones && (spec.tones === "many" ? colorsOfDef(def).length < 2 : colorsOfDef(def).length !== 1)) return false;
   if (spec.enchanted !== undefined && spec.enchanted !== Object.values(game.cards).some(other => other.attachedTo === id && onBattlefield(game, other.id) && hasSubtype(defOf(game, other), "aura"))) return false;
@@ -4292,7 +4318,7 @@ function inflictDamage(game, source, targetId, amount, { combat = false } = {}) 
 }
 
 function dealDamage(game, source, targetId, amount) {
-  inflictDamage(game, source, targetId, amount);
+  game.dealtTally = (game.dealtTally ?? 0) + (inflictDamage(game, source, targetId, amount) || 0);
 }
 
 /** Umbra-Rüstung: Statt der verzauberten Kreatur wird die Aura zerstört. */
@@ -4443,7 +4469,7 @@ function fireGlobal(game, event, subject) {
           game.dmgStepFired[key] = true;
         }
         if (!onceAllowed(game, source, trigger)) continue;
-        for (let i = landTriggerTimes(game, source.owner, subject, event); i > 0; i -= 1) game.triggerQueue.push({ controller: source.owner, source: source.id, sourceName: def.name, trigger, ...(event === "youGainLife" ? { damage: game.lastLifeGain ?? 0 } : {}), subject: subjectOwner, subjectCard: typeof subject === "string" ? null : subject.id, ...(event === "youGainLife" ? { damage: game.lastLifeGain } : {}), ...(event === "permanentDies" || event === "permanentLeaves" || event === "creatureDies" ? { subjectCounters: { ...subject.counters } } : {}) });
+        for (let i = landTriggerTimes(game, source.owner, subject, event); i > 0; i -= 1) game.triggerQueue.push({ controller: source.owner, source: source.id, sourceName: def.name, trigger, ...(TRIGGER_CAUSES.cast.has(event) && typeof subject !== "string" ? spellX(game, subject) : {}), ...(event === "youAttack" ? { damage: (game.combat?.attackers ?? []).filter(attacker => game.cards[attacker.id] && (!trigger.attackerSubtype || hasSubtype(defOf(game, game.cards[attacker.id]), trigger.attackerSubtype))).length } : {}), ...(event === "youGainLife" ? { damage: game.lastLifeGain ?? 0 } : {}), subject: subjectOwner, subjectCard: typeof subject === "string" ? null : subject.id, ...(event === "youGainLife" ? { damage: game.lastLifeGain } : {}), ...(event === "permanentDies" || event === "permanentLeaves" || event === "creatureDies" ? { subjectCounters: { ...subject.counters } } : {}) });
       }
     }
   }
@@ -4475,6 +4501,8 @@ function watchFits(game, source, trigger, info) {
   if (trigger.by && trigger.by !== "any" && !watchedPlayer(trigger.by, source, info.by)) return false;
   if ((trigger.spellOnly && !info.spell) || (trigger.abilityOnly && info.spell)) return false;
   if (trigger.firstEachTurn && (info.earlierBy ?? []).some(by => trigger.by === "any" || by === info.by)) return false;
+  if (trigger.notTo && trigger.notTo === info.zone) return false;
+  if (trigger.only && !(info.card && fanOnly(game, trigger.only, source, info.card, MECH))) return false;
   if (trigger.to && !(trigger.to === "graveyardOrExile" ? ["graveyard", "exile"].includes(info.zone) : trigger.to === info.zone)) return false;
   if (trigger.home && !watchedPlayer(trigger.home, source, info.card?.origOwner ?? info.card?.owner)) return false;
   if (trigger.home && info.card?.token && trigger.home === "opp" && info.card.owner === source.owner) return false;
@@ -4861,6 +4889,12 @@ function checkLifeLoss(game) {
   }
 }
 
+/** Das X eines gerade gewirkten Zauberspruchs („Whenever you cast a spell with {X} … put X +1/+1 counters“). */
+const spellX = (game, subject) => {
+  const spell = game.stack.findLast(item => item.kind === "spell" && item.cardId === subject.id);
+  return spell?.x ? { x: spell.x } : {};
+};
+
 /** Wie viel Leben hat ein Spieler in diesem Zug verloren? */
 function lifeLostThisTurn(game, userId) {
   const player = game.players[userId];
@@ -5139,6 +5173,8 @@ const FACT_TOOLS = {
 };
 /** Werkzeuge für mechanics.js. */
 const MECH = {
+  alive: (...args) => alive(...args),
+  lendCard: (...args) => lendCard(...args),
   cardFilterOk: (def, filter) => cardFilterOk(def, filter), runSequence: (...args) => runSequence(...args),
   partyIds: (...args) => partyIds(...args),
   lifeLost: (game, id) => lifeLostThisTurn(game, id),
@@ -5183,6 +5219,7 @@ const MECH = {
     toGraveyard(game, card);
   },
   /** Karte aus Friedhof oder Exil unter der Kontrolle von `userId` ins Spiel bringen. */
+  isGoaded: (game, card) => hasKeyword(game, card, "goaded") || (card.goadedBy?.length ?? 0) > 0 || staticGoaders(game, card).length > 0,
   enterFor: (game, card, userId) => {
     if (card.owner !== userId) {
       card.origOwner ??= card.owner;
@@ -5682,6 +5719,7 @@ function runEffect(game, rawEffect, ctx, rest) {
       });
     }
     case "damage": {
+      game.dealtTally = 0; // „the damage dealt this way“
       const source = sourceCard ?? null;
       const to = effect.to;
       if (effect.nFromDamage) effect = { ...effect, n: Math.max(0, ctx.damage ?? 0) };
@@ -5973,6 +6011,7 @@ function runEffect(game, rawEffect, ctx, rest) {
           // „for each permanent destroyed this way“ (Unzerstörbares/Regeneriertes zählt nicht)
           if (!onBattlefield(game, c.id)) {
             ctx.destroyedCount = (ctx.destroyedCount ?? 0) + 1;
+            if (!c.token) ctx.destroyedNontoken = (ctx.destroyedNontoken ?? 0) + 1;
             if (defOf(game, c)?.types?.creature && !defOf(game, c).types.artifact) ctx.destroyedNonartifactCreatures = (ctx.destroyedNonartifactCreatures ?? 0) + 1;
           }
         }
@@ -6212,6 +6251,10 @@ function runEffect(game, rawEffect, ctx, rest) {
       shuffle(revealed);
       controller.library.unshift(...revealed); // der Rest unter die Bibliothek, in zufälliger Reihenfolge
       const goal = rest.find(item => item.type === "digRest");
+      if (goal?.waste) {
+        controller.library.splice(0, revealed.length);
+        controller.graveyard.push(...revealed);
+      }
       if (found && goal?.to === "battlefield") {
         controller.battlefield.push(found);
         enterBattlefield(game, game.cards[found]);
@@ -6282,7 +6325,7 @@ function runEffect(game, rawEffect, ctx, rest) {
     case "bounceOwn": {
       const options = controller.battlefield.filter(id => {
         const types = defOf(game, game.cards[id]).types;
-        return effect.what === "permanent" ? true : types[effect.what];
+        return !(effect.another && id === ctx.source) && (effect.what === "permanent" || types[effect.what]);
       });
       if (options.length === 0) return false;
       return openChoice(game, {
@@ -7918,6 +7961,7 @@ function runEffect(game, rawEffect, ctx, rest) {
         if (effect.how === "exile") {
           for (const card of cards) game.cards[card].exiledWith = ctx.source;
           ctx.exiledCards = [...(ctx.exiledCards ?? []), ...cards];
+          ctx.lastExiled = [...ctx.exiledCards];
         }
         addLog(game, `${player.name} ${{ discard: "wirft die ganze Hand ab", exile: "schickt die ganze Hand ins Exil", bottom: "legt die ganze Hand unter die Bibliothek", shuffle: "mischt die ganze Hand in die Bibliothek" }[effect.how]} (${cards.length}, ${name}).`);
         if (effect.how === "discard") {
@@ -7970,7 +8014,7 @@ function runEffect(game, rawEffect, ctx, rest) {
       if (ctx.lastIfMet !== false) return false;
       return runSequence(game, effect.effects, ctx, rest);
     case "winGame":
-      for (const id of alive(game)) if (id !== ctx.controller) eliminate(game, id, `${controller.name} gewinnt durch ${name}.`, Date.now());
+      for (const id of alive(game)) if (id !== ctx.controller && !cantLose(game, id, MECH)) eliminate(game, id, `${controller.name} gewinnt durch ${name}.`, Date.now());
       return false;
     case "gainControlAll": {
       const from = effect.ofSubject ? ctx.subject : null;
@@ -8105,6 +8149,7 @@ function runEffect(game, rawEffect, ctx, rest) {
         } else if (effect.act === "damage") dealDamage(game, sourceCard, id, effect.n);
         else if (effect.act === "destroy") {
           destroyCard(game, card);
+          if (!onBattlefield(game, id) && !card.token) ctx.destroyedNontoken = (ctx.destroyedNontoken ?? 0) + 1;
           if (!onBattlefield(game, id)) ctx.destroyedCount = (ctx.destroyedCount ?? 0) + 1; // „for each permanent destroyed this way“
         }
         else if (effect.act === "bounce") {
@@ -8384,8 +8429,8 @@ function runEffect(game, rawEffect, ctx, rest) {
       setMonarch(game, ctx.controller);
       return false;
     case "lookTop": {
-      const n = Math.min(effect.n, controller.library.length);
-      ctx.look = controller.library.slice(-n);
+      const n = Math.min(Math.max(0, effect.n === "X" ? effect.xValue ?? ctx.x ?? 0 : effect.n), controller.library.length);
+      ctx.look = n > 0 ? controller.library.slice(-n) : [];
       addLog(game, `${controller.name} sieht sich die obersten ${n} Karten an (${name}).`);
       return false;
     }
@@ -8599,7 +8644,7 @@ function runEffect(game, rawEffect, ctx, rest) {
       const cards = effect.self ? (sourceCard && onBattlefield(game, sourceCard.id) ? [sourceCard] : [])
         : effect.group ? game.seats.flatMap(id => game.players[id].battlefield).map(id => game.cards[id]).filter(card => (effect.group.scope === "all" || (effect.group.scope === "you") === (card.owner === ctx.controller)) && !(effect.group.another && card.id === ctx.source) && subjectMatches(game, card, effect.group.spec, sourceCard ?? { id: ctx.source, owner: ctx.controller }))
         : targetCard && onBattlefield(game, targetCard.id) ? [targetCard] : [];
-      const x = effect.xRef ? evalQuantity(game, ctx, effect.xRef) : Math.max(0, ctx.x ?? 0);
+      const x = effect.xValue ?? Math.max(0, ctx.x ?? 0);
       const value = word => (word === "X" ? x : word === "-X" ? -x : word);
       for (const card of cards) {
         const [p, th] = [value(pred.p), value(pred.th)];
@@ -9356,6 +9401,7 @@ function chooseAction(game, userId, action, random, now) {
 /** Darf der Spieler diesen Zauber wie mit Aufblitzen wirken (eigenes Flash oder „You may cast <Typ> spells as though they had flash“)? */
 function hasFlashFor(game, userId, def) {
   if (def.keywords.includes("flash") || game.players[userId]?.flashTurn === game.turn.number) return true;
+  if (game.players[userId]?.flashUntil?.some(word => def.types[word])) return true;
   if (def.rules?.flashIf && evalCondition(game, { controller: userId, targets: [] }, def.rules.flashIf)) return true;
   return (game.players[userId]?.battlefield ?? []).some(id => {
     const rule = defOf(game, game.cards[id]).rules?.flashFor;
@@ -9536,7 +9582,7 @@ export function abilityOptions(game, userId, card) {
     return {
       index: ability.index,
       text: ability.summary || ability.text.replace(/~/g, def.name),
-      costLabel: [ability.cost.tap ? "{T}" : "", ability.cost.mana, ability.cost.sacrifice ? "Opfern" : "", ability.cost.loyalty !== undefined ? (ability.cost.loyalty > 0 ? `+${ability.cost.loyalty}` : `${ability.cost.loyalty}`) : ""].filter(Boolean).join(", "),
+      costLabel: [ability.cost.tap ? "{T}" : "", ability.cost.mana, ability.cost.sacrifice ? "Opfern" : "", ability.cost.loyaltyX ? "−{X}" : ability.cost.loyalty !== undefined ? (ability.cost.loyalty > 0 ? `+${ability.cost.loyalty}` : `${ability.cost.loyalty}`) : ""].filter(Boolean).join(", "),
       ok: okNow,
       pays: ability.cost.extra ? payRequirements(game, userId, ability.cost.extra, card.id) : [],
       targets: targetOptions(game, ability.specs, userId, srcOfDef(def, card.id)),
@@ -10237,6 +10283,7 @@ function playLandSide(game, userId, action) {
   if (game.turn.landsPlayed >= 1 + extraLands) return fail("Du hast in diesem Zug schon ein Land gespielt (mit „Manuell bewegen“ trotzdem möglich).");
   found.player[found.zone].splice(found.index, 1);
   found.card.playUntil = undefined;
+  if (found.zone === "exile") delete found.card.faceDown;
   found.card.playBy = undefined;
   delete found.card.onAdventure;
   found.player.battlefield.push(found.card.id);
@@ -10701,7 +10748,7 @@ function activateAction(game, userId, action) {
   if (ability.cost.loyalty !== undefined && game.seats.some(id => game.players[id].battlefield.some(other => defOf(game, game.cards[other]).rules?.noLoyalty))) return fail("Loyalitätsfähigkeiten sind gerade gesperrt.");
   if (ability.cost.loyalty !== undefined) {
     if (card.loyaltyTurn === game.turn.number) return fail("Pro Zug darf nur eine Loyalitätsfähigkeit je Planeswalker benutzt werden.");
-    if ((card.counters.loyalty ?? 0) + ability.cost.loyalty < 0) return fail("Nicht genug Loyalität.");
+    if ((card.counters.loyalty ?? 0) + ability.cost.loyalty - (ability.cost.loyaltyX && isInt(action.x) ? clampInt(action.x, 0, 99) : 0) < 0) return fail("Nicht genug Loyalität.");
   }
   if (ability.specs.length > 0 && !targetsLegal(game, ability.specs, action.targets, userId, { ...srcOfDef(def, card.id), x: isInt(action.x) ? clampInt(action.x, 0, 99) : 0 })) return fail("Wähle gültige Ziele für diese Fähigkeit.");
   if (powerUpUsed(card, ability)) return fail("Diese Fähigkeit ist nur einmal erlaubt.");
@@ -10709,7 +10756,7 @@ function activateAction(game, userId, action) {
   if (ability.activateIf && !evalCondition(game, { controller: userId, source: card.id, targets: [] }, ability.activateIf)) return fail("Die Bedingung dieser Fähigkeit ist nicht erfüllt („Activate only if …“).");
   if (ability.cost.mill && player.library.length < ability.cost.mill) return fail("Deine Bibliothek hat nicht genug Karten zum Millen.");
 
-  const x = (/\{X\}/i.test(ability.cost.mana ?? "") || ability.cost.extra?.some(item => item.n === "X")) && isInt(action.x) ? clampInt(action.x, 0, 99) : 0;
+  const x = (ability.cost.loyaltyX || /\{X\}/i.test(ability.cost.mana ?? "") || ability.cost.extra?.some(item => item.n === "X")) && isInt(action.x) ? clampInt(action.x, 0, 99) : 0;
   const extraPay = resolvePay(game, userId, ability.cost.extra?.map(item => (item.n === "X" ? { ...item, n: x } : item)), action.pay, card.id);
   if (extraPay.error) return fail(extraPay.error);
   let crewed = [];
@@ -10778,7 +10825,7 @@ function activateAction(game, userId, action) {
     }
   }
   if (ability.cost.loyalty !== undefined) {
-    card.counters.loyalty = (card.counters.loyalty ?? 0) + ability.cost.loyalty;
+    card.counters.loyalty = (card.counters.loyalty ?? 0) + ability.cost.loyalty - (ability.cost.loyaltyX ? x : 0);
     card.loyaltyTurn = game.turn.number;
   }
   // Mana-Fähigkeiten (Regel 605) benutzen den Stapel nicht: Das Mana ist sofort da
