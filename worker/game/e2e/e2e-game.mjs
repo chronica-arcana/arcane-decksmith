@@ -239,10 +239,17 @@ check("Unbekannte Karte lässt sich nicht melden", Boolean(await waitFor(() => e
 const reports = (await api("GET", "/api/reports", alice)).body;
 check("Eigene Meldung mit Situation, ohne Namen", reports.entries.length === 1 && reports.entries[0].note === "Testmeldung" && /^Ich: 40 Leben/m.test(reports.entries[0].situation) && !reports.entries[0].situation.includes("Alice"));
 check("Andere Konten sehen sie nicht", (await api("GET", "/api/reports", carol)).body.entries.length === 0);
-await api("POST", "/api/reports/done", carol, { id: reports.entries[0].id });
-check("Fremde können sie nicht löschen", (await api("GET", "/api/reports", alice)).body.entries.length === 1);
-await api("POST", "/api/reports/done", alice, { id: reports.entries[0].id });
-check("Erledigt entfernt die Meldung", (await api("GET", "/api/reports", alice)).body.entries.length === 0);
+check("Neue Meldung ist offen", reports.entries[0].done === false);
+check("Nur der Betreiber ändert den Status", (await api("POST", "/api/reports/status", alice, { id: reports.entries[0].id, done: true })).status === 403);
+if (reports.all === false && process.env.GAME_OWNER === "dave") {
+  const all = (await api("GET", "/api/reports", dave)).body;
+  check("Der Betreiber sieht alle Meldungen", all.all === true && all.entries.length === 1);
+  const issue = mock.issues[0];
+  check("Issue mit Karte, Format und Hinweis, ohne Konto", mock.issues.length === 1 && issue.title.includes(reported.name) && issue.body.includes("Testmeldung") && /Commander|commander/.test(issue.body) && issue.body.includes("Ich: 40 Leben") && !issue.body.includes("Alice") && !issue.body.includes(alice.id), issue.body.slice(0, 160).replace(/\n/g, " "));
+  check("Erledigt schließt das Issue", (await api("POST", "/api/reports/status", dave, { id: reports.entries[0].id, done: true })).status === 200 && issue.state === "closed");
+  const mine = (await api("GET", "/api/reports", alice)).body.entries[0];
+  check("Spieler sieht erledigt und das Issue", mine.done === true && mine.issue.number === 1);
+}
 act(pb, { type: "keep" });
 await waitFor(() => game(pb)?.phase === "playing", 15000);
 await waitFor(() => game(pb).turn.active !== game(pb).you && game(pb).phase === "playing", 500);

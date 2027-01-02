@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RoomView, ServerMessage } from "../gameClient";
 import type { DeckRecord } from "../types";
 
-const api = vi.hoisted(() => ({ getMyRoom: vi.fn(), getHistory: vi.fn(), checkDeck: vi.fn(), createRoom: vi.fn(), joinRoom: vi.fn(), getRoomInfo: vi.fn(), kickPlayer: vi.fn(), leaveRoom: vi.fn(), leaveRoomOnUnload: vi.fn(), getReports: vi.fn(), finishReport: vi.fn() }));
+const api = vi.hoisted(() => ({ getMyRoom: vi.fn(), getHistory: vi.fn(), checkDeck: vi.fn(), createRoom: vi.fn(), joinRoom: vi.fn(), getRoomInfo: vi.fn(), kickPlayer: vi.fn(), leaveRoom: vi.fn(), leaveRoomOnUnload: vi.fn(), getReports: vi.fn(), setReportDone: vi.fn(), openReportIssue: vi.fn() }));
 const socket = vi.hoisted(() => ({ send: vi.fn(), message: (() => undefined) as (message: unknown) => void, status: (() => undefined) as (status: unknown) => void }));
 vi.mock("../gameClient", async original => ({
   ...(await original<typeof import("../gameClient")>()),
@@ -39,7 +39,8 @@ beforeEach(() => {
   api.getMyRoom.mockResolvedValue(null);
   api.getHistory.mockResolvedValue([]);
   api.getReports.mockResolvedValue({ all: false, you: "u", entries: [] });
-  api.finishReport.mockResolvedValue({ ok: true });
+  api.setReportDone.mockResolvedValue({ ok: true });
+  api.openReportIssue.mockResolvedValue({ ok: true });
   api.checkDeck.mockResolvedValue({ ok: true, errors: [], summary: { totalCards: 100 } });
   api.createRoom.mockResolvedValue({ code: "ABC123" });
   api.joinRoom.mockResolvedValue({ code: "XYZ999" });
@@ -111,14 +112,33 @@ describe("Spielen: Auswahl", () => {
     expect(screen.queryByRole("button", { name: "Zufällig" })).toBeNull();
     expect(screen.getByLabelText("Deck des Bots").textContent).toMatch(/Sturm/);
   });
-  it("zeigt gemeldete Karten und räumt erledigte weg", async () => {
-    api.getReports.mockResolvedValue({ all: false, you: "u-1", entries: [{ id: "r1", at: 1, card: "Sol Ring", note: "Kein Mana", situation: "Zug 3" }] });
+  const REPORTS = [
+    { id: "r1", at: 2, card: "Sol Ring", note: "Kein Mana", situation: "Zug 3", done: false },
+    { id: "r2", at: 1, card: "Opt", note: "", situation: "Zug 4", done: true, issue: { number: 7, url: "https://github.com/x/y/issues/7" } }
+  ];
+  it("zeigt Spielern ihre Meldungen mit Status, aber ohne ihn ändern zu können", async () => {
+    api.getReports.mockResolvedValue({ all: false, you: "u-1", entries: REPORTS });
     render(<GamePage uid="u" />);
-    expect(await screen.findByText("Sol Ring")).toBeTruthy();
+    expect((await screen.findByText("Sol Ring")).closest("li")!.textContent).toMatch(/Offen/);
+    expect(screen.getByText("Opt").closest("li")!.textContent).toMatch(/Erledigt/);
+    expect(screen.getByText("Issue #7").getAttribute("href")).toBe("https://github.com/x/y/issues/7");
     expect(screen.getByText("Deine Konto-ID: u-1")).toBeTruthy();
-    click("Erledigt");
-    await waitFor(() => expect(screen.queryByText("Sol Ring")).toBeNull());
-    expect(api.finishReport).toHaveBeenCalledWith("r1");
+    expect(screen.getByText(/1 offen, 1 erledigt · von dir/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Als erledigt markieren", hidden: true })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Issue anlegen", hidden: true })).toBeNull();
+    fireEvent.click(screen.getByLabelText("Erledigte anzeigen"));
+    expect(screen.queryByText("Opt")).toBeNull();
+  });
+  it("lässt den Betreiber Status ändern und Issues nachholen", async () => {
+    api.getReports.mockResolvedValueOnce({ all: true, you: "u-1", entries: REPORTS }).mockResolvedValue({ all: true, you: "u-1", entries: REPORTS.map(entry => ({ ...entry, done: true })) });
+    render(<GamePage uid="u" />);
+    await screen.findByText("Sol Ring");
+    click("Als erledigt markieren");
+    await waitFor(() => expect(screen.getByText(/0 offen, 2 erledigt · von allen Spielern/)).toBeTruthy());
+    expect(api.setReportDone).toHaveBeenCalledWith("r1", true);
+    api.openReportIssue.mockRejectedValueOnce(new Error("GitHub antwortet mit 401"));
+    click("Issue anlegen");
+    expect((await screen.findByRole("alert")).textContent).toBe("GitHub antwortet mit 401");
   });
   it("tritt einem Raum bei; volle Räume bieten kein Beitreten an", async () => {
     api.getRoomInfo.mockResolvedValueOnce({ code: "XYZ999", format: "standard", hostName: "Ana", status: "open", playerCount: 2, maxPlayers: 2 });

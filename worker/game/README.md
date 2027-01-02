@@ -112,6 +112,7 @@ Weiterhin manuell (bewusst nicht automatisiert): Kopieren, Teilen in Stapel (Fac
    - Variable `SITE_URL` ist vorhanden. Optional `GAME_ALLOWED_ORIGINS` (kommagetrennt, ohne Pfad), wenn mehr als die Seite erlaubt sein soll.
    - Nur bei einem Supabase-Projekt mit altem HS256-Schlüssel zusätzlich das Secret `SUPABASE_JWT_SECRET`.
    - Optional die Variable `GAME_OWNER_USER_IDS`: Konto-ID(s), die auf der Seite „Spielen“ alle Meldungen „Karte spielt falsch“ sehen (ohne sie sieht jedes Konto nur die eigenen; die eigene Konto-ID steht dort unter „Gemeldete Karten“).
+   - Optional das Secret `GAME_ISSUES_TOKEN`: Fine-grained Token (GitHub → Settings → Developer settings) nur für dieses Repository mit „Issues: Read and write“. Damit wird jede Meldung „Karte spielt falsch“ ein Issue. Variable `GAME_ISSUES_REPO` (`owner/name`), wenn die Issues in einem anderen, z. B. privaten, Repository landen sollen.
 4. **Actions → „Deploy Spiel-Worker“ → Run workflow.** Beim ersten Lauf legt Cloudflare das Durable Object an.
 5. **Testen:** Im Browser `https://arcane-decksmith-game.<dein-subdomain>.workers.dev/health` öffnen (erwartet `{"ok":true,…}`).
    Danach in der App die versteckte Seite **`#/spielen`** mit zwei Konten in zwei Browsern öffnen: ein Konto erstellt den Raum, das andere tritt mit dem Code bei.
@@ -136,7 +137,8 @@ Mögliche Erweiterungen: Zuschauer, Karten-Zoom per Tastenkürzel, Kartenreihenf
 ## Fremde Züge, Ziele, Meldungen
 - **„Bis zu meinem Zug“** (`skipToTurn`): Der Spieler wird nicht mehr nach Antworten gefragt, bis sein Zug beginnt oder etwas ihn, seine Karten oder seine Zauber als Ziel wählt. Blocken und offene Auswahlen kommen weiterhin.
 - **Zielpfeile:** Stapelobjekte tragen in der Sicht `targets` (Karten, Spieler, andere Stapelobjekte; nie Karten aus Händen oder Bibliotheken).
-- **„Karte spielt falsch“** (`src/reportLogic.js`): speichert Karte, Hinweis und die Situation aus Sicht der meldenden Person, ohne Namen und ohne verdeckte Karten anderer. Höchstens 300 Meldungen insgesamt und 30 je Konto und Tag. Abruf über `GET /api/reports`, Löschen über `POST /api/reports/done`.
+- **„Karte spielt falsch“** (`src/reportLogic.js`): speichert Karte, Hinweis und die Situation aus Sicht der meldenden Person, ohne Namen und ohne verdeckte Karten anderer. Höchstens 300 Meldungen insgesamt und 30 je Konto und Tag. Abruf über `GET /api/reports`; Meldungen haben den Status offen oder erledigt. Der Betreiber ändert ihn über `POST /api/reports/status`.
+- **GitHub-Issues** (`src/reportStore.js`): Mit `ISSUES_TOKEN` und `ISSUES_REPO` entsteht zu jeder neuen Meldung ein Issue mit Karte, Scryfall- und Oracle-ID, Hinweis, Kartentext und Spielsituation, ohne Konto. Status und Issue laufen in beide Richtungen zusammen: Schließen hier schließt dort und umgekehrt (Abgleich beim Abruf, höchstens alle 30 Sekunden). Fehlende Issues legt der Betreiber über `POST /api/reports/issue` nach; ältere Meldungen werden nicht von selbst veröffentlicht.
 
 ## Bots
 - **Decks:** eigene Decks oder fertige Commander-Decks (`precon:<Dateiname>`). Die fertigen holt der Raum selbst bei MTGJSON (`src/preconDeck.js`); der Client nennt nur den Dateinamen.

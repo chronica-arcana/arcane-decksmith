@@ -19,7 +19,8 @@ import { validateDeckForRoom } from "./deckValidation.js";
 import { fetchScryfallFacts } from "./cardFacts.js";
 import { actAsBot, botDelay, botToAct, nextBotAction, isBotId } from "./bot.js";
 import { fetchPrecon, preconFile } from "./preconDeck.js";
-import { addReport, describeSituation, isOwner, reportedCard } from "./reportLogic.js";
+import { describeSituation, isOwner, reportDetails, reportedCard } from "./reportLogic.js";
+import { ReportStore } from "./reportStore.js";
 import { GAME_VERSION, abortGame, applyAction, createGame, gameView, joinGame, playerLeft, splitGame } from "./gameLogic.js";
 import {
   RateLimiter,
@@ -104,22 +105,27 @@ export class History extends DurableObject {
   }
 
   // Meldungen „Karte spielt falsch“: liegen alle in einem gemeinsamen Objekt (siehe reportsOf)
+  get reports() {
+    return (this.reportStore ??= new ReportStore(this.ctx.storage, { token: this.env.ISSUES_TOKEN, repo: this.env.ISSUES_REPO, base: this.env.GITHUB_API_BASE || undefined }));
+  }
+
+  /** Speichert die Meldung; das Issue entsteht danach, damit das Spiel nicht auf GitHub wartet. */
   async addReport(entry) {
-    const result = addReport((await this.ctx.storage.get("reports")) ?? [], entry);
-    if (!result.ok) return result;
-    await this.ctx.storage.put("reports", result.reports);
-    return { ok: true };
+    const result = await this.reports.add(entry);
+    if (result.ok && this.reports.linked) this.ctx.waitUntil(this.reports.openIssue(entry.id));
+    return result;
   }
 
-  /** `userId`: nur die Meldungen dieses Kontos; `null`: alle (Betreiber). */
-  async listReports(userId) {
-    const reports = (await this.ctx.storage.get("reports")) ?? [];
-    return (userId === null ? reports : reports.filter(entry => entry.by === userId)).map(({ by, ...entry }) => entry);
+  listReports(userId) {
+    return this.reports.list(userId);
   }
 
-  async removeReport(id, userId) {
-    const reports = (await this.ctx.storage.get("reports")) ?? [];
-    await this.ctx.storage.put("reports", reports.filter(entry => entry.id !== id || (userId !== null && entry.by !== userId)));
+  setReportDone(id, done) {
+    return this.reports.setDone(id, done);
+  }
+
+  openReportIssue(id) {
+    return this.reports.openIssue(id);
   }
 }
 
@@ -497,7 +503,8 @@ export class GameRoom extends DurableObject {
           break;
         }
         const result = await reportsOf(this.env).addReport({
-          id: crypto.randomUUID(), by: attachment.userId, at: Date.now(), card, note: parsed.message.note, situation: describeSituation(view, isBotId)
+          id: crypto.randomUUID(), by: attachment.userId, at: Date.now(), card, note: parsed.message.note, situation: describeSituation(view, isBotId),
+          details: reportDetails(this.game, this.room, parsed.message.cardId)
         });
         this.send(socket, result.ok ? { type: "reported", card } : { type: "error", message: result.error });
         break;
@@ -826,10 +833,13 @@ async function handleApi(request, env, url) {
       const all = isOwner(env, auth.userId);
       return reply({ all, you: auth.userId, entries: await reportsOf(env).listReports(all ? null : auth.userId) });
     }
-    if (path === "/api/reports/done" && method === "POST") {
+    if ((path === "/api/reports/status" || path === "/api/reports/issue") && method === "POST") {
+      if (!isOwner(env, auth.userId)) throw new ApiError(403, "Das kann nur der Betreiber.");
       const body = await readBody(request);
-      if (typeof body.id !== "string") throw new ApiError(400, "Meldung fehlt.");
-      await reportsOf(env).removeReport(body.id, isOwner(env, auth.userId) ? null : auth.userId);
+      const status = path.endsWith("/status");
+      if (typeof body.id !== "string" || (status && typeof body.done !== "boolean")) throw new ApiError(400, "Meldung fehlt.");
+      const result = status ? await reportsOf(env).setReportDone(body.id, body.done) : await reportsOf(env).openReportIssue(body.id);
+      if (!result.ok) throw new ApiError(502, result.error);
       return reply({ ok: true });
     }
 

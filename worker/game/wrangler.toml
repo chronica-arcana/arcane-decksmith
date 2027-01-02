@@ -29,6 +29,7 @@ SUPABASE_URL = ""
 SUPABASE_ANON_KEY = ""
 ALLOWED_ORIGINS = ""
 OWNER_USER_IDS = ""
+ISSUES_REPO = ""
 
 [observability]
 enabled = false

@@ -50,6 +50,7 @@ const subOf = token => {
 /** Startet den Schein-Server; liefert `{ close, requests }` (requests: Liste der Datenbankabfragen). */
 export function startMockSupabase(port = 8797, anonKey = "anon-test-key") {
   const requests = [];
+  const issues = [];
   const byId = Object.fromEntries(Object.values(USERS).map(user => [user.id, user]));
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, `http://127.0.0.1:${port}`);
@@ -59,6 +60,20 @@ export function startMockSupabase(port = 8797, anonKey = "anon-test-key") {
     // Schein-MTGJSON: ein fertiges Commander-Deck
     if (url.pathname === "/mtgjson/decks/Testdeck_TST.json") return send(200, PRECON);
     if (url.pathname.startsWith("/mtgjson/")) return send(404, {});
+    // Schein-GitHub: Issues zu gemeldeten Karten
+    if (url.pathname.startsWith("/repos/test/meldungen/issues")) {
+      if (token !== "issues-test") return send(401, {});
+      if (req.method === "GET") return send(200, issues);
+      let text = "";
+      req.on("data", part => { text += part; });
+      req.on("end", () => {
+        const data = JSON.parse(text);
+        if (req.method === "PATCH") return send(200, Object.assign(issues[Number(url.pathname.split("/").at(-1)) - 1], data));
+        issues.push({ ...data, number: issues.length + 1, state: "open", html_url: `https://github.com/test/meldungen/issues/${issues.length + 1}`, updated_at: new Date().toISOString() });
+        return send(201, issues.at(-1));
+      });
+      return undefined;
+    }
     if (req.headers.apikey !== anonKey) return send(401, { message: "Invalid API key" });
 
     const me = byId[subOf(token)];
@@ -81,6 +96,6 @@ export function startMockSupabase(port = 8797, anonKey = "anon-test-key") {
     return send(404, { message: "unbekannt" });
   });
   return new Promise(resolve => server.listen(port, "127.0.0.1", () => resolve({
-    requests, close: () => new Promise(done => server.close(done))
+    requests, issues, close: () => new Promise(done => server.close(done))
   })));
 }

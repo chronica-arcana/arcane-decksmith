@@ -32,6 +32,11 @@
 .game-reports pre { max-height: 300px; margin: 6px 0 0; overflow: auto; font-size: 0.78rem; white-space: pre-wrap; }
 .game-reports p { margin: 4px 0; }
 .game-reports-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 14px; }
+.game-report-status { display: inline-block; margin-left: 6px; padding: 1px 8px; border: 1px solid currentColor; border-radius: 999px; font-size: 0.74rem; font-weight: 600; }
+.game-report-status.open { color: #f0c05a; }
+.game-report-status.done { color: #7ddf9d; }
+.game-reports .game-reports-filter { display: flex; flex-direction: row; align-items: center; gap: 6px; font-size: 0.86rem; }
+.game-reports .game-reports-filter input { width: auto; margin: 0; }
 .game-report-actions { display: flex; flex-wrap: wrap; gap: 6px; align-content: start; justify-content: end; }
 @media (max-width: 600px) { .game-reports li { grid-template-columns: minmax(0, 1fr); } .game-report-actions { justify-content: start; } }
 .bot-deck { display: grid; gap: 8px; }

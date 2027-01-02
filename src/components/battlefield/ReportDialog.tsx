@@ -21,7 +21,7 @@ export default function ReportDialog({ card, onSend, onClose }: { card: GameCard
           Was ist passiert, was hätte passieren sollen?
           <textarea value={note} onChange={event => setNote(event.target.value)} maxLength={500} rows={4} autoFocus placeholder="z. B. Hätte zwei Karten ziehen sollen, es war nur eine." />
         </label>
-        <p className="muted">Mitgeschickt wird die aktuelle Spielsituation, so wie du sie siehst, ohne Namen.</p>
+        <p className="muted">Mitgeschickt wird die aktuelle Spielsituation, so wie du sie siehst, ohne Namen. Die Meldung wird öffentlich auf GitHub angelegt, schreib also bitte nichts Persönliches hinein.</p>
         <div className="start-actions">
           <button type="submit" className="primary">Melden</button>
           <button type="button" className="secondary" onClick={onClose}>Abbrechen</button>

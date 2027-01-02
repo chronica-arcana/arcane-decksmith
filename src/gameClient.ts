@@ -277,7 +277,7 @@ export type HistoryEntry = {
 };
 
 /** Meldung „Karte spielt falsch“ mit der Spielsituation als Text (ohne Namen anderer). */
-export type CardReport = { id: string; at: number; card: string; note: string; situation: string };
+export type CardReport = { id: string; at: number; card: string; note: string; situation: string; done?: boolean; issue?: { number: number; url: string } };
 /** `all`: Dieses Konto sieht die Meldungen aller (Betreiber), sonst nur die eigenen. */
 export type CardReports = { all: boolean; you: string; entries: CardReport[] };
 
@@ -555,7 +555,8 @@ export function createGameApi(options: {
     },
     getHistory: async () => (await call<{ entries: HistoryEntry[] }>("GET", "/api/history")).entries,
     getReports: () => call<CardReports>("GET", "/api/reports"),
-    finishReport: (id: string) => call<{ ok: true }>("POST", "/api/reports/done", { id }),
+    setReportDone: (id: string, done: boolean) => call<{ ok: true }>("POST", "/api/reports/status", { id, done }),
+    openReportIssue: (id: string) => call<{ ok: true }>("POST", "/api/reports/issue", { id }),
     kickPlayer: (userId: string) => call<{ ok: true }>("POST", "/api/rooms/kick", { userId })
   };
 }

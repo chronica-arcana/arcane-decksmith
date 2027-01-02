@@ -8,6 +8,8 @@ export default function ReportsPanel({ api }: { api: GameApi }) {
   const [data, setData] = useState<CardReports | null>(null);
   const [copied, setCopied] = useState("");
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const [showDone, setShowDone] = useState(true);
 
   useEffect(() => {
     let active = true;
@@ -28,32 +30,45 @@ export default function ReportsPanel({ api }: { api: GameApi }) {
       setError("Kopieren ist in diesem Browser nicht möglich. Bitte den Text markieren.");
     }
   };
-  const finish = async (id: string) => {
+  /** Ändert auf dem Server und lädt danach neu, damit Status und Issue stimmen. */
+  const change = async (id: string, action: () => Promise<unknown>) => {
+    setBusy(id);
+    setError("");
     try {
-      await api.finishReport(id);
-      setData(current => current && { ...current, entries: current.entries.filter(entry => entry.id !== id) });
-    } catch {
-      setError("Die Meldung konnte nicht gelöscht werden.");
+      await action();
+      setData(await api.getReports());
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Die Meldung konnte nicht geändert werden.");
+    } finally {
+      setBusy("");
     }
   };
+  const open = data.entries.filter(report => !report.done);
+  const shown = showDone ? data.entries : open;
 
   return (
     <details className="panel game-history game-reports">
       <summary>
         <strong>Gemeldete Karten</strong>
-        <span className="muted">{data.entries.length} {data.all ? "von allen Spielern" : "von dir"}</span>
+        <span className="muted">{open.length} offen, {data.entries.length - open.length} erledigt · {data.all ? "von allen Spielern" : "von dir"}</span>
       </summary>
       <div className="game-reports-head">
-        <button type="button" className="secondary" onClick={() => void copy("alle", data.entries.map(asText).join("\n\n"))}>{copied === "alle" ? "Kopiert" : "Alle kopieren"}</button>
+        <button type="button" className="secondary" disabled={open.length === 0} onClick={() => void copy("alle", open.map(asText).join("\n\n"))}>{copied === "alle" ? "Kopiert" : "Offene kopieren"}</button>
+        <label className="game-reports-filter">
+          <input type="checkbox" checked={showDone} onChange={event => setShowDone(event.target.checked)} /> Erledigte anzeigen
+        </label>
         {!data.all && <small className="muted">Deine Konto-ID: {data.you}</small>}
       </div>
       {error && <div className="error" role="alert">{error}</div>}
       <ul aria-label="Gemeldete Karten">
-        {data.entries.map(report => (
+        {shown.map(report => (
           <li key={report.id}>
             <div>
-              <strong>{report.card}</strong>
-              <small className="muted">{new Date(report.at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}</small>
+              <strong>{report.card}</strong> <span className={`game-report-status ${report.done ? "done" : "open"}`}>{report.done ? "Erledigt" : "Offen"}</span>
+              <small className="muted">
+                {new Date(report.at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}
+                {report.issue && <> · <a href={report.issue.url} target="_blank" rel="noreferrer">Issue #{report.issue.number}</a></>}
+              </small>
               {report.note && <p>{report.note}</p>}
               <details>
                 <summary>Spielsituation</summary>
@@ -62,7 +77,12 @@ export default function ReportsPanel({ api }: { api: GameApi }) {
             </div>
             <span className="game-report-actions">
               <button type="button" className="secondary" onClick={() => void copy(report.id, asText(report))}>{copied === report.id ? "Kopiert" : "Kopieren"}</button>
-              <button type="button" className="secondary" onClick={() => void finish(report.id)}>Erledigt</button>
+              {data.all && !report.issue && (
+                <button type="button" className="secondary" disabled={busy !== ""} onClick={() => void change(report.id, () => api.openReportIssue(report.id))}>Issue anlegen</button>
+              )}
+              {data.all && (
+                <button type="button" className="secondary" disabled={busy !== ""} onClick={() => void change(report.id, () => api.setReportDone(report.id, !report.done))}>{report.done ? "Wieder öffnen" : "Als erledigt markieren"}</button>
+              )}
             </span>
           </li>
         ))}

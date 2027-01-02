@@ -26,6 +26,9 @@ VARS=(--var "SUPABASE_URL:${SUPABASE_URL%/}" --var "SUPABASE_ANON_KEY:${SUPABASE
 # Optional: Konten, die alle Kartenmeldungen sehen (ohne: jedes Konto sieht nur die eigenen)
 if [ -n "${OWNER_USER_IDS:-}" ]; then VARS+=(--var "OWNER_USER_IDS:${OWNER_USER_IDS}"); fi
 
+# Optional: Repository (owner/name), in dem Kartenmeldungen als Issue landen
+if [ -n "${ISSUES_REPO:-}" ]; then VARS+=(--var "ISSUES_REPO:${ISSUES_REPO}"); fi
+
 # Cloudflare-Abfrage; gibt nur ausgewählte Felder aus (nie Token, Konto-ID oder Namen anderer Worker).
 api() {
   curl -sS --max-time 30 -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "${CF_API_BASE}$1" 2>&1
@@ -76,5 +79,9 @@ fi
 # Optional: altes HS256-Schlüsselgeheimnis des Supabase-Projekts als Worker-Secret setzen.
 if [ -n "${SUPABASE_JWT_SECRET:-}" ]; then
   printf '%s' "${SUPABASE_JWT_SECRET}" | ${WRANGLER} secret put SUPABASE_JWT_SECRET
+fi
+# Optional: GitHub-Token (nur Issues lesen/schreiben) für die Kartenmeldungen.
+if [ -n "${ISSUES_TOKEN:-}" ]; then
+  printf '%s' "${ISSUES_TOKEN}" | ${WRANGLER} secret put ISSUES_TOKEN || echo "::warning::ISSUES_TOKEN konnte nicht gesetzt werden; Kartenmeldungen bekommen kein Issue."
 fi
 echo "Fertig: Worker veröffentlicht."
