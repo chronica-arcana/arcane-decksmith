@@ -67,7 +67,7 @@ export default function ReportsPanel({ api }: { api: GameApi }) {
               <strong>{report.card}</strong> <span className={`game-report-status ${report.done ? "done" : "open"}`}>{report.done ? "Erledigt" : "Offen"}</span>
               <small className="muted">
                 {new Date(report.at).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}
-                {report.issue && <> · <a href={report.issue.url} target="_blank" rel="noreferrer">Issue #{report.issue.number}</a></>}
+                {data.all && report.issue && <> · <a href={report.issue.url} target="_blank" rel="noreferrer">Issue #{report.issue.number}</a></>}
               </small>
               {report.note && <p>{report.note}</p>}
               <details>

@@ -121,7 +121,7 @@ describe("Spielen: Auswahl", () => {
     render(<GamePage uid="u" />);
     expect((await screen.findByText("Sol Ring")).closest("li")!.textContent).toMatch(/Offen/);
     expect(screen.getByText("Opt").closest("li")!.textContent).toMatch(/Erledigt/);
-    expect(screen.getByText("Issue #7").getAttribute("href")).toBe("https://github.com/x/y/issues/7");
+    expect(screen.queryByText("Issue #7")).toBeNull(); // das Repository ist privat
     expect(screen.getByText("Deine Konto-ID: u-1")).toBeTruthy();
     expect(screen.getByText(/1 offen, 1 erledigt · von dir/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Als erledigt markieren", hidden: true })).toBeNull();
@@ -133,6 +133,7 @@ describe("Spielen: Auswahl", () => {
     api.getReports.mockResolvedValueOnce({ all: true, you: "u-1", entries: REPORTS }).mockResolvedValue({ all: true, you: "u-1", entries: REPORTS.map(entry => ({ ...entry, done: true })) });
     render(<GamePage uid="u" />);
     await screen.findByText("Sol Ring");
+    expect(screen.getByText("Issue #7").getAttribute("href")).toBe("https://github.com/x/y/issues/7");
     click("Als erledigt markieren");
     await waitFor(() => expect(screen.getByText(/0 offen, 2 erledigt · von allen Spielern/)).toBeTruthy());
     expect(api.setReportDone).toHaveBeenCalledWith("r1", true);
