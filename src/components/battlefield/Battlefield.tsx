@@ -44,7 +44,7 @@ const MANA_NAMES: Record<string, string> = { W: "Weiß", U: "Blau", B: "Schwarz"
 /** Zusätzliche Kosten → Beschriftung der Auswahl (siehe TARGET_LABELS in ActionBar). */
 const PAY_KINDS: Record<string, string> = { discard: "payDiscard", tap: "payTap", removeAnyCounter: "payCounter", exileHand: "payExileHand", exileGrave: "payExileGrave", return: "payReturn", reveal: "payReveal", behold: "payReveal", blight: "payBlight", exileOwn: "payExileOwn", untap: "payUntap" };
 /** Kosten ohne Kartenwahl: zahlt der Server selbst. */
-const PAY_WITHOUT_PICK = new Set<string>(["life", "removeCounter", "energy", "exertSelf", "ownCounter", "discardRandom"]);
+const PAY_WITHOUT_PICK = new Set<string>(["life", "removeCounter", "energy", "exertSelf", "ownCounter", "discardRandom", "foeLife", "evidence", "forage", "team"]);
 
 type Menu = { x: number; y: number; items: MenuItem[] } | null;
 type Targeting = { name: string; specs: TargetOption[]; picked: string[]; run: (targets: string[]) => GameAction };

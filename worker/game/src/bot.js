@@ -212,7 +212,7 @@ function payFor(game, botId, pays, gain) {
       if (game.players[botId].life - need.n < 8) return null;
       continue;
     }
-    if (["energy", "removeCounter", "exertSelf", "ownCounter", "discardRandom", "evidence", "forage", "team"].includes(need.kind)) continue;
+    if (["energy", "removeCounter", "exertSelf", "ownCounter", "discardRandom", "foeLife", "evidence", "forage", "team"].includes(need.kind)) continue;
     const cost = id => {
       if (!game.cards[id]) return 99;
       if (need.kind === "tap" || need.kind === "untap" || need.kind === "reveal" || need.kind === "behold") return worth(game, id) / 10;
@@ -693,7 +693,7 @@ function abilityAction(game, botId, me, skip) {
     for (const ability of card.abilities ?? []) {
       if (!ability.ok || ability.manual) continue;
       const rules = abilitiesOf(game, game.cards[card.id])[ability.index];
-      if (!rules || rules.cost.sacrifice || REACTIVE(rules.effects) || onlyTricks(rules.effects)) continue;
+      if (!rules || rules.cost.sacrifice || rules.cost.bounceSelf || REACTIVE(rules.effects) || onlyTricks(rules.effects)) continue;
       if (rules.cost.extra && ability.pays.some(need => !["life", "tap", "energy", "removeCounter"].includes(need.kind))) continue;
       const loyal = rules.cost.loyaltyX ? Math.max(0, (card.counters?.loyalty ?? 0) - 1) : 0; // „−X“: Der Planeswalker soll bleiben
       const x = hasX(rules.cost.mana) ? affordX(game, botId, card.id, ability.index) : loyal;

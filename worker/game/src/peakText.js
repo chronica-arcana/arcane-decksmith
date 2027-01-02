@@ -133,7 +133,7 @@ export function peakQuantity(t, parseSpec, again) {
   if (/^the number of tokens you created this turn$/.test(t)) return { kind: "peak", what: "tokensMade" };
   if ((m = t.match(/^the number of (untapped |tapped )?(creatures|artifacts|lands|permanents) (?:target opponent|defending player|they|that player) controls?$/))) return { kind: "peak", what: "theirs", type: m[2].slice(0, -1), ...(m[1] ? { tapped: m[1] === "tapped " } : {}) };
   if ((m = t.match(/^the number of (white|blue|black|red|green) (creature |artifact |instant |sorcery )?cards? in your graveyard$/))) return { kind: "peak", what: "graveColor", color: { white: "W", blue: "U", black: "B", red: "R", green: "G" }[m[1]], ...(m[2] ? { type: m[2].trim() } : {}) };
-  return rareQuantity(t);
+  return rareQuantity(t, parseSpec);
 }
 
 const MANA = { white: "W", blue: "U", black: "B", red: "R", green: "G", colorless: "C" };
