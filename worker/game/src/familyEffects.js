@@ -1,3 +1,5 @@
+import { runWave, waveAmount, waveHolds, waveStep } from "./waveEffects.js";
+
 /** Wirkungen, Filter, Bedingungen und Mengen zu familyText.js (Kartenpakete 13–20). `undefined` = nicht zuständig. */
 const wordsOf = def => String(def?.typeLine ?? "").split("—")[1]?.trim().toLowerCase().split(/\s+/).filter(Boolean) ?? [];
 const OUTLAWS = ["assassin", "mercenary", "pirate", "rogue", "warlock"];
@@ -141,7 +143,7 @@ export function famHolds(game, ctx, cond, k) {
     }
     case "subjectAdventure": return Boolean(it) && /\bAdventure\b/.test(JSON.stringify([k.defOf(game, it).faces?.map(face => face.typeLine), k.defOf(game, it).layout, it.def?.faces?.map(face => face.typeLine)]));
     case "subjectForeign": return Boolean(it) && (it.origOwner ?? it.owner) !== ctx.controller;
-    default: return false;
+    default: return waveHolds(game, ctx, cond, k) ?? false;
   }
 }
 
@@ -199,7 +201,7 @@ export function famAmount(game, ctx, q, k) {
       for (const def of defs(me.battlefield)) if (def.types.creature) for (const word of new Set(wordsOf(def))) tally[word] = (tally[word] ?? 0) + 1;
       return Math.max(0, ...Object.values(tally));
     }
-    default: return 0;
+    default: return waveAmount(game, ctx, q, k) ?? 0;
   }
 }
 
@@ -308,7 +310,7 @@ export function runFam(game, effect, ctx, rest, k) {
       if (!aim) return false;
       return ask(ctx.controller, LANDS.map(([word]) => word), 1, 1, "Welcher Standardlandtyp?", { what: "famLandType", id: aim.id }, { kind: "yesno", labels: Object.fromEntries(LANDS) });
     }
-    default: return undefined;
+    default: return runWave(game, effect, ctx, rest, k);
   }
 }
 
@@ -373,7 +375,7 @@ export function famStep(game, step, ids, userId, ctx, k) {
     case "famLandType":
       k.runEffects(game, [{ type: "alter", t: 0, pred: { p: 0, th: 0, kws: [], shape: { subtypes: [ids[0]] } }, until: "eot" }], { ...ctx, targets: [step.id] });
       return true;
-    default: return false;
+    default: return waveStep(game, step, ids, userId, ctx, k) ?? false;
   }
 }
 

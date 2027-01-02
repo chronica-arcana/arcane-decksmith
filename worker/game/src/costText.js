@@ -20,18 +20,22 @@ const add = (result, key, value) => {
 /** Filter für „a Dragon“, „a colorless creature“, „an instant or sorcery“; `null`, wenn unbekannt. */
 const cardFilter = (words, h) => (words ? h.castFilter(`${words} spell`) : {});
 
+/** Anzahl in Kosten; „X“ wählt man beim Wirken. */
+const countOf = word => (word === "x" ? "X" : numberOf(word));
+
 /** Ein Bestandteil einer Zusatzkosten-Angabe → { extras } oder { addMana }. */
 function costPart(text, h) {
   let m;
+  if (text === "discard a card at random") return { extras: [{ kind: "discardRandom", n: 1 }] };
   if ((m = text.match(new RegExp(`^pay (${COST})$`)))) return /X|S/.test(m[1]) ? null : { addMana: m[1], extras: [] };
   if ((m = text.match(/^pay (\d+) life$/))) return { extras: [{ kind: "life", n: Number(m[1]) }] };
-  if ((m = text.match(/^discard (\w+) (?:(.+?) )?cards?$/)) && numberOf(m[1])) {
+  if ((m = text.match(/^discard (\w+) (?:(.+?) )?cards?$/)) && countOf(m[1])) {
     const filter = cardFilter(m[2], h);
-    return filter ? { extras: [{ kind: "discard", n: numberOf(m[1]), ...(m[2] ? { filter } : {}) }] } : null;
+    return filter ? { extras: [{ kind: "discard", n: countOf(m[1]), ...(m[2] ? { filter } : {}) }] } : null;
   }
-  if ((m = text.match(/^exile (\w+) (?:(.+?) )?cards? from your (graveyard|hand)$/)) && numberOf(m[1])) {
+  if ((m = text.match(/^exile (\w+) (?:(.+?) )?cards? from your (graveyard|hand)$/)) && countOf(m[1])) {
     const filter = cardFilter(m[2], h);
-    return filter ? { extras: [{ kind: m[3] === "hand" ? "exileHand" : "exileGrave", n: numberOf(m[1]), ...(m[2] ? { filter } : {}) }] } : null;
+    return filter ? { extras: [{ kind: m[3] === "hand" ? "exileHand" : "exileGrave", n: countOf(m[1]), ...(m[2] ? { filter } : {}) }] } : null;
   }
   if ((m = text.match(/^reveal an? (.+?) card from your hand$/))) {
     const filter = cardFilter(m[1], h);
@@ -43,13 +47,13 @@ function costPart(text, h) {
   }
   if ((m = text.match(/^blight (\d+)$/))) return { extras: [{ kind: "blight", n: 1, amount: Number(m[1]), what: "creature" }] };
   if (/^put a -1\/-1 counter on a creature you control$/.test(text)) return { extras: [{ kind: "blight", n: 1, amount: 1, what: "creature" }] };
-  if ((m = text.match(/^(sacrifice|exile|tap|return) (\w+) (?:untapped )?(.+?)(?: you control)?(?: to (?:its|their) owner's hand)?$/)) && numberOf(m[2])) {
+  if ((m = text.match(/^(sacrifice|exile|tap|return) (\w+) (?:untapped )?(.+?)(?: you control)?(?: to (?:its|their) owner's hand)?$/)) && countOf(m[2])) {
     if (/ that | with mana value x|graveyard|hand|library/.test(m[3]) || (m[1] !== "sacrifice" && !/ you control/.test(text))) return null;
     const words = m[3].replace(/,? and\/or |,? and (?=[a-z]+s$)/g, " or ").replace(/, /g, " or ").split(" or ");
     // „artifacts, creatures, and/or lands“: jede Art einzeln, sonst als Ganzes
     const specs = words.map(word => h.groupSpec(word));
     if (specs.some(spec => !spec || !["creature", "myCreature", "artifact", "land", "enchantment", "planeswalker", "permanent"].includes(spec.kind))) return null;
-    return { extras: [{ kind: { sacrifice: "sacrifice", exile: "exileOwn", tap: "tap", return: "return" }[m[1]], n: numberOf(m[2]), what: "permanent", ...(specs.length === 1 ? { spec: specs[0] } : { specs }) }] };
+    return { extras: [{ kind: { sacrifice: "sacrifice", exile: "exileOwn", tap: "tap", return: "return" }[m[1]], n: countOf(m[2]), what: "permanent", ...(specs.length === 1 ? { spec: specs[0] } : { specs }) }] };
   }
   return null;
 }

@@ -233,7 +233,7 @@ const PLAYER_EVENTS = {
 /** Aktivierte Fähigkeiten (keine Manafähigkeiten): die Engine meldet nur Fähigkeiten, die auf den Stapel gehen. */
 function abilityEvent(condition, h) {
   let m;
-  if ((m = condition.match(/^(you|an opponent|a player) activates? an (?:ability(?: that isn't a mana ability)?|(loyalty) ability)$/))) return { event: "w:ability", who: WHO[m[1]], ...(m[2] ? { act: m[2] } : {}) };
+  if ((m = condition.match(/^(you|an opponent|a player) activates? an? (?:ability(?: that isn't a mana ability)?|(loyalty) ability)$/))) return { event: "w:ability", who: WHO[m[1]], ...(m[2] ? { act: m[2] } : {}) };
   if ((m = condition.match(/^you activate an ability of (.+?)(?: that isn't a mana ability)?$/))) {
     const sub = watchSubject(m[1], h);
     return sub ? { event: "w:ability", who: "you", ...withSub(sub) } : null;

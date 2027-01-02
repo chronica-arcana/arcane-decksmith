@@ -1,3 +1,4 @@
+import { waveCost, waveRewrite } from "./waveText.js";
 import { familySpec, setFamilyHelpers } from "./familyText.js";
 import { scriptText } from "./scripts.js";
 import { rareLine } from "./rareText.js";
@@ -140,6 +141,11 @@ const FILTER_KEYWORDS = "flying|reach|trample|haste|deathtouch|lifelink|vigilanc
 
 /** Zielangaben mit Bedingungen: „another target nonland permanent an opponent controls“, „target tapped creature“ … */
 function parseTargetSpec(phrase) {
+  if (/^target nonbasic$/i.test(phrase.trim())) return { kind: "land", nonbasic: true };
+  if (/\bnoncreature tokens?\b/i.test(phrase)) {
+    const token = parseTargetSpec(phrase.replace(/\bnoncreature token/i, "token"));
+    return token && { ...token, nonTypes: [...(token.nonTypes ?? []), "creature"] };
+  }
   return plainTargetSpec(phrase) ?? familySpec(phrase, parseTargetSpec);
 }
 
@@ -1108,8 +1114,8 @@ function parseKnownSentence(raw, specs) {
   if ((m = lower.match(/^look at the top (one|two|three|four|five|six|seven|\d+) cards? of your library$/))) {
     return [{ type: "lookTop", n: num(m[1]) }];
   }
-  if ((m = lower.match(/^you may reveal (an?|up to one|up to two) ([a-z ,-]+?) cards? from among them and put (?:it|them) into your hand$/))) {
-    return [{ type: "lookTake", what: m[2].replace(/ or /g, "|").trim(), count: m[1] === "up to two" ? 2 : 1, optional: true }];
+  if ((m = lower.match(/^you may reveal (an?|up to one|up to two) ([a-z ,-]+?) cards? from among them and put (?:it|them) into your hand$/)) && !/-faced/.test(m[2])) {
+    return [{ type: "lookTake", what: (/ or /.test(m[2]) ? m[2].replace(/,? or |, /g, "|") : m[2]).trim(), count: m[1] === "up to two" ? 2 : 1, optional: true }];
   }
   if ((m = lower.match(/^put (one|two) of them into your hand and the rest on the bottom of your library in (?:a random|any) order$/))) return [{ type: "lookTake", what: "card", count: num(m[1]), optional: false }, { type: "lookRest", to: "bottom" }];
   if ((m = lower.match(/^put (one|two) of them into your hand$/))) return [{ type: "lookTake", what: "card", count: num(m[1]), optional: false }];
@@ -2355,7 +2361,10 @@ function parseAbilityCost(text) {
     } else if (/^Forage$/i.test(part)) cost.extra = [...(cost.extra ?? []), { kind: "forage", n: 1 }];
     else if (/^Collect evidence \d+$/i.test(part)) cost.extra = [...(cost.extra ?? []), { kind: "evidence", n: Number(part.match(/\d+/)[0]) }];
     else if (laterCost(part, COMMON_HELPERS)) cost.extra = [...(cost.extra ?? []), ...laterCost(part, COMMON_HELPERS)];
-    else return null;
+    else if (waveCost(part)) {
+      const { extra, ...more } = waveCost(part);
+      Object.assign(cost, more, extra ? { extra: [...(cost.extra ?? []), extra] } : {});
+    } else return null;
   }
   return cost;
 }
@@ -3324,8 +3333,31 @@ function readable(value) {
   if (Array.isArray(value)) return value.map(readable);
   return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, readable(item)])) : value;
 }
+/** Wirkungen, nach denen „it“ eine andere Karte meint (Spielstein, übernommene oder geholte Karte, Gastgeber). */
+const OTHER_IT = /"type":"(?:token|tokenX|namedToken|copyOf|control|gainControl|reanimate|manifest|manifestDread|amass|zonePick|lookTake|search|withCard|attach|equipSelf)"/;
+const markSelf = value => Array.isArray(value) ? value.map(markSelf) : value && typeof value === "object" ? Object.fromEntries(Object.entries({ ...value, ...(value.type === "countersLast" && value.fallbackT === undefined ? { orSelf: true } : {}) }).map(([key, item]) => [key, markSelf(item)])) : value;
+
 function checkOverload(parsed) {
   const result = /\u27e6/.test(JSON.stringify([parsed.spell, parsed.triggers, parsed.activated, parsed.notes])) ? readable(parsed) : parsed;
+  // Dauerwirkungen aus dem Friedhof („As long as ~ is in your graveyard, …“) gibt es noch nicht
+  for (const [key, list] of Object.entries(result)) {
+    if (!Array.isArray(list) || ["triggers", "activated", "notes"].includes(key) || !JSON.stringify(list).includes('"selfInGrave"')) continue;
+    result[key] = list.filter(item => !JSON.stringify(item).includes('"selfInGrave"'));
+    result.notes.push("Wirkt aus dem Friedhof (von Hand)");
+  }
+  // „if ~ is tapped, put a storage counter on it“: ohne andere Karte im Satz ist „it“ die Quelle selbst
+  for (const ability of [...result.triggers, ...result.activated]) {
+    const json = JSON.stringify(ability.effects ?? []);
+    if (json.includes('"countersLast"') && /~/.test(ability.text ?? "") && !OTHER_IT.test(json)) ability.effects = markSelf(ability.effects);
+  }
+  // „return ~ from your graveyard …“, „if ~ is in your graveyard“: Auslöser wirkt, während die Karte im Friedhof liegt
+  for (const trigger of result.triggers) {
+    if (["dies", "etb", "etbOrAttacks"].includes(trigger.event) || trigger.sub?.self || trigger.sub?.host) continue;
+    const both = JSON.stringify(trigger).includes('"graveOrPlay"');
+    if (!both && !/"returnSelfFromGy"|"selfInGrave"/.test(JSON.stringify(trigger))) continue;
+    trigger.zone = both ? "both" : "graveyard";
+    result.graveWatch = true;
+  }
   const watches = watchesOf(result);
   if (watches.length > 0) result.watches = watches;
   if (result.splice && result.spell && !result.spell.modes && result.spell.unparsed.length === 0) {
@@ -3352,7 +3384,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
   // „Power-up — {6}{G}: …“: nur einmal aktivierbar, und günstiger im Zug des Eintritts (steht nur im Erinnerungstext)
   const exhausts = new Set([...String(oracleText ?? "").matchAll(/^Exhaust — ([^:\n]+):/gm)].map(match => match[1]));
   const powerUps = new Set([...String(oracleText ?? "").matchAll(/^Power-up — ([^:\n]+):/gm)].map(match => match[1]));
-  let rawLines = foldTables(normalizeText(oracleText, name, /\bLegendary\b/.test(typeLine ?? "")).map(mechRewrite));
+  let rawLines = foldTables(normalizeText(oracleText, name, /\bLegendary\b/.test(typeLine ?? "")).map(line => waveRewrite(mechRewrite(line))));
   // Raumschiffe: Zeilen „N+ | …“ gehören zu Ladungsstufen; sie werden getrennt ausgewertet und mit Schwelle versehen.
   const tiers = [];
   let stationAt = null;
@@ -3643,7 +3675,7 @@ export function parseCardText({ name, typeLine, oracleText }) {
         result.changeling = true;
         continue;
       }
-      if (/^(?:prowl|freerunning|web-slinging) \{/i.test(line) && rareLine(line, result, COMMON_HELPERS)) continue;
+      if (/^(?:prowl|freerunning|web-slinging) \{|rather than pay ~'s mana cost\b/i.test(line) && rareLine(line, result, COMMON_HELPERS)) continue;
       const foretell = line.match(/^foretell (\{[^}]+\}(?:\{[^}]+\})*)$/i);
       if (foretell) {
         result.foretell = foretell[1];

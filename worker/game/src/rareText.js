@@ -5,7 +5,9 @@
 import { lower } from "./popularText.js";
 import { describeScript, scriptSentence } from "./scripts.js";
 import { describeFam } from "./familyEffects.js";
-import { familyCondition, familyLine, familyQuantity, familySentence, familyTrigger } from "./familyText.js";
+import { describeWave } from "./waveEffects.js";
+import { waveCondition, waveLine, waveQuantity, waveTrigger } from "./waveText.js";
+import { familyCondition, familyHelpers, familyLine, familyQuantity, familySentence, familyTrigger } from "./familyText.js";
 import { addAlt } from "./keywordText.js";
 
 const clean = raw => raw.trim().replace(/\.$/, "");
@@ -88,7 +90,7 @@ export function rareLine(line, result, h) {
   if ((m = raw.match(/^whenever a counter is put on a creature you control, (.+)$/i))) return [`Whenever one or more counters are put on a creature you control, ${m[1]}`];
   if ((m = raw.match(/^whenever ~ attacks while you have the most life or are tied for most life, (.+)$/i))) return [`Whenever ~ attacks, if no opponent has more life than you, ${m[1]}`];
   if ((m = raw.match(/^whenever you attack a player with one or more creatures with power (\d+) or greater, (.+)$/i))) return [`Whenever one or more creatures you control with power ${m[1]} or greater attack a player, ${m[2]}`];
-  return familyLine(line, result, h);
+  return familyLine(line, result, h) ?? waveLine(line, result, h);
 }
 
 export function rareCondition(raw) {
@@ -102,7 +104,7 @@ export function rareCondition(raw) {
   if (/^no opponent has more life than (you|that player)$/.test(t)) return rare("topLife", { of: /that/.test(t) ? "subject" : "you" });
   if (/^(?:you(?:'ve| have))? ?drawn (?:at most )?two cards or fewer this turn$/.test(t)) return rare("drawsMax", { n: 2 });
   if ((m = t.match(/^you have fewer than (\w+) cards in hand$/)) && numOf(m[1])) return rare("handBelow", { n: numOf(m[1]) });
-  return familyCondition(raw);
+  return familyCondition(raw) ?? (familyHelpers() ? waveCondition(lower(raw), familyHelpers()) : null);
 }
 
 export function rareTrigger(condition, h) {
@@ -121,7 +123,7 @@ export function rareTrigger(condition, h) {
     const swap = value => (Array.isArray(value) && value.length === 2 && value.every(word => m.includes(word)) ? m.slice(1, 5) : value && typeof value === "object" ? (Array.isArray(value) ? value.map(swap) : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, swap(item)]))) : value);
     return found && swap(found);
   }
-  return familyTrigger(condition, h);
+  return familyTrigger(condition, h) ?? waveTrigger(condition, h);
 }
 
 /** Mengenangaben */
@@ -133,7 +135,7 @@ export function rareQuantity(t, parseSpec) {
   if ((m = t.match(/^the number of other ([a-z]+)s, ([a-z]+)s, and ([a-z]+)s you control$/))) return rare("othersOf", { words: m.slice(1, 4) });
   if (/^the number of nontoken creatures? that died this turn$/.test(t)) return rare("diedNontoken");
   if (/^the number of opponents? who drew two or more cards this turn$/.test(t)) return rare("drewTwo");
-  return familyQuantity(t, parseSpec);
+  return familyQuantity(t, parseSpec) ?? (familyHelpers() ? waveQuantity(t, familyHelpers()) : null);
 }
 
 /** Zweck des Manas: wird vom Manaleser übernommen (`{T}: Add … Spend this mana only …`). */
@@ -234,6 +236,6 @@ export function describeRare(effect) {
     case "pumpTheirs": return `Kreaturen des Ziels erhalten ${effect.p}/${effect.th} bis zum Zugende.`;
     case "rad": return `${effect.n} Strahlungsmarken.`;
     case "winGame": return "Du gewinnst das Spiel.";
-    default: return describeFam(effect);
+    default: return describeFam(effect) ?? describeWave(effect, item => describeRare(item));
   }
 }

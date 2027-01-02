@@ -3,6 +3,7 @@
  * zurückgeführt, die das Spiel schon kennt. Letzte Station hinter rareText.js. Wirkungen und Filter stehen in familyEffects.js.
  */
 import { lower } from "./popularText.js";
+import { waveSentence } from "./waveText.js";
 
 const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50 };
 const numOf = word => (/^\d+$/.test(word) ? Number(word) : NUM[word] ?? null);
@@ -14,6 +15,7 @@ const fam = (what, more = {}) => ({ kind: "fam", what, ...more });
 let helpers = null;
 /** Die Helfer des Kartenlesers; gesetzt, sobald sie gebaut sind (die Module laden sich gegenseitig). */
 export const setFamilyHelpers = h => { helpers = h; };
+export const familyHelpers = () => helpers;
 
 // ---------- Zielangaben ----------
 const KIN = { aura: "enchantment" };
@@ -288,7 +290,11 @@ export function familySentence(raw, specs, h) {
   if (active.has(key)) return null;
   active.add(key);
   try {
-    return readSentence(raw, specs, h);
+    const mark = specs.length;
+    const found = readSentence(raw, specs, h);
+    if (found) return found;
+    specs.length = mark;
+    return waveSentence(raw, specs, h);
   } finally {
     active.delete(key);
   }
